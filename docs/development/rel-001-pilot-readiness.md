@@ -30,7 +30,7 @@ The entry phase lands in three PRs:
 | `latency` | AI-02, Z7, Z8 | Each critical screen p95 < 2000 ms and order creation p95 < 3000 ms, at least 100 samples each, nearest-rank | Measured by the rehearsal of each dispatch; `MISSING` if it fails |
 | `restore_vigente` | AI-08, Z9 | The pilot drill `Succeeded`, restore point inside the 14-day PITR window, verified 0 to 7 days before `period_start` (before the record exists: before the report time), row counts matched, `assert` ran `tested_git_sha`; the OPS-002 CI drill passed with the same counts | `MISSING` until the owner runs the drill on the pilot; a certified run from before PR-C has no CI counts (`MISSING`) |
 | `recipient_notices_line` | AI-08 NTF line | Every switch off, or GATE-004 and GATE-007 both resolved | Passes: all six switches off |
-| `release_gates` | AI-10 `release_gates.MVP-1_PILOT` | Each gate has a `Gate resolution` or `Gate scoping` row | Fails: GATE-003 and GATE-010 open (since 2026-12-11 GATE-007 is resolved and GATE-004, 008 and 009 are scoped) |
+| `release_gates` | AI-10 `release_gates.MVP-1_PILOT` | Each gate has a `Gate resolution` or `Gate scoping` row | Fails: GATE-003, 008, 009 and 010 open (since 2026-12-11 GATE-007 is resolved and GATE-004 is scoped) |
 | `delivery_plan` | AI-08, Z12 | The decision record holds 50 to 100 planned deliveries, a period, senders and zones | Pending the owner |
 | `owner_approval` | Z10 | The decision record is valid and anchors this run's commit, Foundation run and drill | Pending the owner |
 

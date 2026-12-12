@@ -40,7 +40,7 @@
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "1cd26c67a4edce17ca8f7aa61049ac5cc2dfcd83e7c20895c41dbac002f100c7"
+      "sha256": "0b7be4357734ce19c151aff01871e52bc99a00c7920dfa7551d9fc28af2ccd65"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
@@ -74,8 +74,8 @@
     },
     {
       "path": "decision-log.md",
-      "bytes": 727998,
-      "sha256": "239849855641e9b674b92f6729efd0a1bd5e2a1fceabab8c68a727b8f3391d2d"
+      "bytes": 728308,
+      "sha256": "54287e58a8261ba9bf91a8dd078bc93ad248474736f50361785d16e58eab93bc"
     },
     {
       "path": "docs/AI-14_TECH_REFERENCES.md",
