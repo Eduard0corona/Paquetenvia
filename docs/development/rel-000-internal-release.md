@@ -927,6 +927,30 @@ El owner decidió T7 "Corregirlos después" y T8 "Admitir el paquete nuevo" (202
 
   Cuando la remediación llegue a `main` se cierran los Issues #324 y #371.
 
+Historia de la remediación:
+
+- **Fusión.** Entró a `main` con #379 (merge `c0839ed`), después de Foundation CI 13/13 en su
+  cabeza `7401abf`; el árbol de ambos commits es el mismo. REL-000 corrió en `SECURITY_REMEDIATION`
+  con `REL000_SECURITY_REMEDIATION_READY_FOR_MERGE`.
+- **Retiro en `main`.** Un PR pequeño a `main`:
+  - movió la autorización al final de `historical_remediations`, después de las dos aceptaciones
+    que retiró, con `status` `MERGED`, `tracked_pull_request` 379 y `validated_target_sha`
+    `7401abf`;
+  - dejó la línea `REL000_REMEDIATION_ID` de ambos flujos sólo con SEC-2026-08, como quedó tras
+    retirar braces (`51c2dd5`): SEC-2026-16 ya está retirada y no se vuelve a mapear;
+  - dejó vacío `remediation_issues` del fixture.
+
+  No tocó `rel000.py`, el lockfile ni archivos normativos. Las pruebas de SEC-2026-18 reproducen
+  ese commit como la autorización activa que fue y leen cada archivo de `validated_target_sha`. La
+  entrada retirada sigue declarando la tabla exacta, las inserciones, la versión conservada y las
+  dos aceptaciones retiradas. La política sólo carga con exactamente esos valores, y mientras la
+  entrada exista ninguna de las dos aceptaciones puede volver a estar activa.
+- **Después del retiro.** Sólo SEC-2026-08 queda activa y no se acepta ningún aviso. El modo normal
+  juzga el grafo fusionado como contenido de la base: un cambio que no toca dependencias es `CLEAN`,
+  y devolver `minimatch` a 10.2.5 o regenerar a 11.0.22 falla cerrado (`DEPENDENCY_FILES_CHANGED`).
+  REL-000 ya no consulta los Issues #324 y #371, así que pueden cerrarse; el #376 se cierra cuando
+  `development` reciba el retiro y la fila del decision-log.
+
 ### Retiro del aviso conocido de braces (SEC-2026-10)
 
 `SEC-2026-10-BRACES-DOS-TRACKED` (Issue #180, rama `fix/security-2026-10-braces-dos-tracked`, base

@@ -43,13 +43,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # (replay_before_sec_2026_18), so SEC_2026_17_ACTIVE_IDS names what such a replay carries after
 # SEC-2026-16.
 SEC_2026_17_ACTIVE_IDS = [rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID]
-# SEC-2026-18 is open in this tree: it follows SEC-2026-08 among the active authorizations, both
-# minimatch acceptances are historical (status MERGED, the pull requests that accepted them, #325
-# and #372), and the checkout's fixture binds only its Issue and no known advisory.
-SEC_2026_18_ACTIVE_IDS = [rel000.MINIMATCH_FIX_REMEDIATION_ID]
-CHECKOUT_REMEDIATION_ISSUES = {
-    rel000.MINIMATCH_FIX_REMEDIATION_ID: rel000.MINIMATCH_FIX_ISSUE,
-}
+# SEC-2026-18 merged (#379) and is historical, like both minimatch acceptances it retired (status
+# MERGED, the pull requests that accepted them, #325 and #372). Only SEC-2026-08 stays active, and
+# the checkout's fixture binds no remediation and no known advisory Issue.
+SEC_2026_18_ACTIVE_IDS: list[str] = []
+CHECKOUT_REMEDIATION_ISSUES: dict[str, int] = {}
 CHECKOUT_KNOWN_ADVISORY_ISSUES: dict[str, int] = {}
 
 
@@ -6059,8 +6057,8 @@ class WebTransitiveRemediationPolicyTests(unittest.TestCase):
 
     def test_web_transitive_authorization_remains_active_and_unchanged(self):
         policy = self.policy()
-        # SEC-2026-18 is open in this tree and retired both minimatch acceptances (SEC-2026-16
-        # and SEC-2026-17's escape acceptance), which are historical now.
+        # SEC-2026-18 retired both minimatch acceptances (SEC-2026-16 and SEC-2026-17's escape
+        # acceptance) and merged (#379); all three are historical now.
         self.assertEqual(
             {rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS},
             {item["id"] for item in policy["active_remediations"]},
@@ -6082,6 +6080,7 @@ class WebTransitiveRemediationPolicyTests(unittest.TestCase):
         self.assertEqual("MERGED", historical[rel000.ZOD_REMEDIATION_ID]["status"])
         self.assertEqual("MERGED", historical[rel000.BRACES_KNOWN_ADVISORY_ID]["status"])
         self.assertEqual("MERGED", historical[rel000.DOTNET_WEB_REMEDIATION_ID]["status"])
+        self.assertEqual("MERGED", historical[rel000.MINIMATCH_FIX_REMEDIATION_ID]["status"])
 
     def test_web_transitive_mode_requires_exact_branch_and_id(self):
         policy = self.policy()
@@ -6363,8 +6362,8 @@ class WebTransitiveRemediationPolicyTests(unittest.TestCase):
             rel000.OPENAPI_YAMLREADER_REMEDIATION_ID, fixture["remediation_issues"]
         )
         self.assertNotIn(rel000.BRACES_KNOWN_ADVISORY_ID, fixture["remediation_issues"])
-        # Only the open SEC-2026-18 binds its Issue; no acceptance is active any more (see
-        # MinimatchFixRemediationPolicyTests).
+        # No remediation or acceptance binds an Issue any more: SEC-2026-18 merged and was retired
+        # (see MinimatchFixRemediationPolicyTests).
         self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
         self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
         self.assertIn("fix/security-2026-08-web-transitives", workflow)
@@ -7579,8 +7578,8 @@ class BracesKnownAdvisoryTests(unittest.TestCase):
             ],
             list(retired)[:8],
         )
-        # The minimatch acceptances were separate; SEC-2026-18, open in this tree after
-        # SEC-2026-08, retired them too.
+        # The minimatch acceptances were separate; SEC-2026-18 retired them too and is retired
+        # itself, so only SEC-2026-08 stays active.
         self.assertEqual(
             [rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS],
             [item["id"] for item in policy["active_remediations"]],
@@ -9021,7 +9020,7 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
             ],
             [item["id"] for item in replay["active_remediations"]],
         )
-        # Braces replayed in the committed policy loads beside the open SEC-2026-18 too.
+        # Braces replayed in the committed policy loads beside SEC-2026-08 alone too.
         self.assertEqual(
             [
                 rel000.WEB_TRANSITIVE_REMEDIATION_ID,
@@ -17346,7 +17345,7 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
         policy = rel000.load_remediation_policy(self.repository_policy_path)
         historical = [item["id"] for item in policy["historical_remediations"]]
         # Retired at the end of the list, right after the retired braces acceptance; only the two
-        # minimatch acceptances SEC-2026-18 retired come after it.
+        # minimatch acceptances SEC-2026-18 retired and SEC-2026-18 itself come after it.
         self.assertEqual(
             historical.index(rel000.BRACES_KNOWN_ADVISORY_ID) + 1,
             historical.index(rel000.DOTNET_WEB_REMEDIATION_ID),
@@ -17356,10 +17355,11 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                 rel000.DOTNET_WEB_REMEDIATION_ID,
                 rel000.MINIMATCH_KNOWN_ADVISORY_ID,
                 rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+                rel000.MINIMATCH_FIX_REMEDIATION_ID,
             ],
-            historical[-3:],
+            historical[-4:],
         )
-        retired = policy["historical_remediations"][-3]
+        retired = policy["historical_remediations"][-4]
         self.assertEqual("MERGED", retired["status"])
         self.assertEqual(372, retired["tracked_pull_request"])
         # The head Foundation CI passed 13/13 on; PR #372 merged it into main as a9c81ec, whose
@@ -17391,7 +17391,7 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
             },
         )
         # The retirement kept exactly the two minimatch acceptances besides SEC-2026-08;
-        # SEC-2026-18, open in this tree, retired them in turn.
+        # SEC-2026-18 retired them in turn, and was retired itself after #379 merged.
         self.assertEqual(
             [
                 rel000.WEB_TRANSITIVE_REMEDIATION_ID,
@@ -17561,11 +17561,28 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
         ("GHSA-g3hv-75wg-m249", ">=7.0.0 <11.0.1", ">=11.0.1"),
     ]
 
+    # The head Foundation CI passed 13/13 on, and its merge commit on main; same tree.
+    VALIDATED_TARGET = "7401abf38692850a127fcdd8a1c3ab2e8b6d5c4b"
+    MERGE_COMMIT = "c0839ed89458feb196c0ae825a4c9de61e22532d"
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="rel000-minimatch-fix-tests-")
         self.root = Path(self.temp.name)
         self.repository_policy_path = REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH
-        self.policy_value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
+        current_policy = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
+        # PR #379 merged, so the authorization is historical; the regression suite replays it as
+        # the active authorization it was while the remediation branch was open: right after
+        # SEC-2026-08, without the retirement fields.
+        remediation = copy.deepcopy(self.retired())
+        for field in RETIREMENT_FIELDS:
+            remediation.pop(field, None)
+        self.policy_value = copy.deepcopy(current_policy)
+        self.policy_value["historical_remediations"] = [
+            item
+            for item in self.policy_value["historical_remediations"]
+            if item["id"] != rel000.MINIMATCH_FIX_REMEDIATION_ID
+        ]
+        self.policy_value["active_remediations"].append(remediation)
         self.policy_path = self.root / "active-policy.json"
         self.policy_path.write_text(json.dumps(self.policy_value), encoding="utf-8")
 
@@ -17608,10 +17625,27 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
         )
 
     @staticmethod
-    def target_file(relative: str) -> bytes:
-        """The remediation's generated file: the checkout, while the branch is open."""
+    def retired() -> dict[str, Any]:
+        policy = json.loads(
+            (REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH).read_text(encoding="utf-8")
+        )
+        return next(
+            item
+            for item in policy["historical_remediations"]
+            if item["id"] == rel000.MINIMATCH_FIX_REMEDIATION_ID
+        )
 
-        return (REPOSITORY_ROOT / relative).read_bytes()
+    def target_file(self, relative: str) -> bytes:
+        """The file exactly as it merged (validated_target_sha), not the checkout.
+
+        Later changes may move the checkout past this graph, so the regression suite replays
+        the head Foundation CI passed 13/13 on, whose tree is the merge commit's.
+        """
+
+        return subprocess.check_output(
+            ["git", "show", f"{self.retired()['validated_target_sha']}:{relative}"],
+            cwd=REPOSITORY_ROOT,
+        )
 
     def dependency_repo(self):
         """A repository at the authorized base web files, then the remediation's lockfile."""
@@ -17763,8 +17797,9 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
 
     def test_policy_carries_the_exact_authorization(self):
         policy = self.policy()
+        # The replay: the authorization as it was active, right after SEC-2026-08.
         self.assertEqual(
-            [rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS],
+            [rel000.WEB_TRANSITIVE_REMEDIATION_ID, rel000.MINIMATCH_FIX_REMEDIATION_ID],
             [item["id"] for item in policy["active_remediations"]],
         )
         authorization = self.authorization()
@@ -18459,19 +18494,16 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
         )
 
     def test_fixture_and_both_workflows_bind_issue_branch_and_remediation(self):
-        fixture = json.loads(
-            (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        # The retirement removed the remediation's binding from the checkout; the tree PR #379
+        # validated (validated_target_sha) carried it in the fixture and in both workflows.
+        fixture = json.loads(self.target_file("tests/fixtures/rel-000/security-tracking.json"))
         self.assertEqual(38, fixture["issue_number"])
         self.assertEqual({rel000.MINIMATCH_FIX_REMEDIATION_ID: 376}, fixture["remediation_issues"])
-        self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
-        # No known advisory Issue is consulted any more.
+        # No known advisory Issue was consulted any more.
         self.assertEqual({}, fixture["known_advisory_issues"])
         lines = []
         for name in ("ci.yml", "pr-validation.yml"):
-            workflow = (REPOSITORY_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            workflow = self.target_file(f".github/workflows/{name}").decode("utf-8")
             line = [item for item in workflow.splitlines() if "REL000_REMEDIATION_ID:" in item]
             with self.subTest(workflow=name):
                 self.assertEqual(1, len(line))
@@ -18483,7 +18515,7 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
                 self.assertNotIn(rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH, workflow)
             lines.append(line[0])
         self.assertEqual(lines[0], lines[1])
-        # The line differs from the base only in the SEC-2026-18 binding, which replaces the
+        # That line differed from the base only in the SEC-2026-18 binding, which replaced the
         # retired SEC-2026-16 one.
         base_line = [
             item
@@ -18498,6 +18530,213 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
             ),
             lines[0],
         )
+        # The checkout binds no remediation and no known advisory Issue, and both workflow lines
+        # map only SEC-2026-08, as after the braces retirement (51c2dd52).
+        fixture = json.loads(
+            (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
+        self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
+        self.assertEqual({}, fixture["remediation_issues"])
+        for name in ("ci.yml", "pr-validation.yml"):
+            workflow = (REPOSITORY_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name, checkout=True):
+                self.assertNotIn(rel000.MINIMATCH_FIX_BRANCH, workflow)
+                self.assertNotIn(rel000.MINIMATCH_FIX_REMEDIATION_ID, workflow)
+                self.assertNotIn(rel000.MINIMATCH_KNOWN_ADVISORY_BRANCH, workflow)
+                self.assertEqual(
+                    [
+                        line
+                        for line in subprocess.check_output(
+                            ["git", "show", f"51c2dd52:.github/workflows/{name}"],
+                            cwd=REPOSITORY_ROOT,
+                            text=True,
+                        ).splitlines()
+                        if "REL000_REMEDIATION_ID:" in line
+                    ],
+                    [line for line in workflow.splitlines() if "REL000_REMEDIATION_ID:" in line],
+                )
+
+    def test_merged_authorization_is_historical_and_not_active(self):
+        policy = rel000.load_remediation_policy(self.repository_policy_path)
+        historical = [item["id"] for item in policy["historical_remediations"]]
+        # Retired at the end of the list, right after the two acceptances it retired.
+        self.assertEqual(
+            [
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
+                rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+                rel000.MINIMATCH_FIX_REMEDIATION_ID,
+            ],
+            historical[-3:],
+        )
+        retired = policy["historical_remediations"][-1]
+        self.assertEqual("MERGED", retired["status"])
+        self.assertEqual(379, retired["tracked_pull_request"])
+        # The head Foundation CI passed 13/13 on; PR #379 merged it into main as c0839ed, whose
+        # tree is the same.
+        self.assertEqual(self.VALIDATED_TARGET, retired["validated_target_sha"])
+        self.assertEqual(
+            retired["validated_target_sha"],
+            subprocess.check_output(
+                ["git", "rev-parse", f"{self.MERGE_COMMIT}^2"], cwd=REPOSITORY_ROOT, text=True
+            ).strip(),
+        )
+        self.assertEqual(
+            *(
+                subprocess.check_output(
+                    ["git", "rev-parse", f"{commit}^{{tree}}"], cwd=REPOSITORY_ROOT, text=True
+                ).strip()
+                for commit in (retired["validated_target_sha"], self.MERGE_COMMIT)
+            )
+        )
+        # Every other field is the active authorization it was, field by field.
+        self.assertEqual(
+            rel000.minimatch_fix_authorization(),
+            {key: value for key, value in retired.items() if key not in RETIREMENT_FIELDS},
+        )
+        # The retirement fields sit where the earlier retirements put them.
+        self.assertEqual(
+            [
+                "id",
+                "mode",
+                "status",
+                "authorized_base_sha",
+                "authorized_source_branch",
+                "validated_target_sha",
+                "tracked_pull_request",
+                "tracked_issue",
+            ],
+            list(retired)[:8],
+        )
+        # Only SEC-2026-08 stays active; nothing is accepted.
+        self.assertEqual(
+            [rel000.WEB_TRANSITIVE_REMEDIATION_ID],
+            [item["id"] for item in policy["active_remediations"]],
+        )
+        # The id no longer opens a remediation run, and its branch resolves to normal mode.
+        self.assert_reason(
+            "REMEDIATION_ID_NOT_ACTIVE",
+            lambda: rel000.resolve_rel000_mode(
+                policy, rel000.MINIMATCH_FIX_BRANCH, rel000.MINIMATCH_FIX_REMEDIATION_ID
+            ),
+        )
+        self.assertEqual(
+            rel000.NORMAL_RELEASE_EVIDENCE,
+            rel000.resolve_rel000_mode(policy, rel000.MINIMATCH_FIX_BRANCH),
+        )
+        # A retired copy with another table, insertion, retirement or metadata does not load, and
+        # the acceptances it retired cannot come back while it is declared.
+        def acceptance_back(value):
+            entry = next(
+                item
+                for item in value["historical_remediations"]
+                if item["id"] == rel000.MINIMATCH_KNOWN_ADVISORY_ID
+            )
+            value["historical_remediations"].remove(entry)
+            for field in RETIREMENT_FIELDS:
+                entry.pop(field)
+            value["active_remediations"].append(entry)
+
+        for name, mutate in {
+            "other addition": lambda value: value["historical_remediations"][-1][
+                "expected_lock_package_additions"
+            ][0].update(version="1.1.10"),
+            "other insertion": lambda value: value["historical_remediations"][-1][
+                "expected_lock_line_insertions"
+            ].pop(),
+            "other kept version": lambda value: value["historical_remediations"][-1][
+                "expected_lock_kept_versions"
+            ].update(minimatch=["3.1.4"]),
+            "other retirement": lambda value: value["historical_remediations"][-1][
+                "retired_known_advisories"
+            ][rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID].update(tracked_pull_request=373),
+            "other metadata": lambda value: value["historical_remediations"][-1][
+                "expected_lock_metadata_changes"
+            ].pop(),
+            "acceptance back": acceptance_back,
+        }.items():
+            with self.subTest(retired=name):
+                value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
+                mutate(value)
+                path = self.root / "retired.json"
+                path.write_text(json.dumps(value), encoding="utf-8")
+                self.assert_reason(
+                    "REMEDIATION_POLICY_INVALID", lambda: rel000.load_remediation_policy(path)
+                )
+
+    def test_normal_mode_judges_the_merged_graph(self):
+        """After the retirement, the merged tree is the base: unrelated changes are CLEAN."""
+
+        policy = rel000.load_remediation_policy(self.repository_policy_path)
+        root, base = self.dependency_repo()
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "merged"], cwd=root, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        (root / "README.md").write_text("unrelated\n", encoding="utf-8")
+        self.assertEqual(
+            "CLEAN",
+            rel000.validate_dependency_diff(root, base, rel000.NORMAL_RELEASE_EVIDENCE, None, [])[
+                "dependency_diff_against_base"
+            ],
+        )
+        # Moving minimatch back, or regenerating to 11.0.22, fails closed.
+        for old, new in (
+            ("      minimatch: 11.0.21\n", "      minimatch: 10.2.5\n"),
+            ("      minimatch: 11.0.21\n", "      minimatch: 11.0.22\n"),
+        ):
+            with self.subTest(new=new.strip()):
+                path = root / self.LOCKFILE
+                original = path.read_bytes()
+                self.rewrite(path, old, new)
+                self.assert_reason(
+                    "DEPENDENCY_FILES_CHANGED",
+                    lambda: rel000.validate_dependency_diff(
+                        root, base, rel000.NORMAL_RELEASE_EVIDENCE, None, []
+                    ),
+                )
+                path.write_bytes(original)
+        # The merged graph audits clean in normal mode with nothing accepted and no known
+        # advisory Issue consulted.
+        lock = self.target_file(self.LOCKFILE)
+        lock_root, lock_base = self.lock_repo(lock, lock)
+        web = next(
+            item
+            for item in policy["active_remediations"]
+            if item["id"] == rel000.WEB_TRANSITIVE_REMEDIATION_ID
+        )
+        tracking = {
+            "number": 38,
+            "state": "CLOSED",
+            "title": web["tracked_issue_title"],
+            "url": "https://github.com/example/issues/38",
+            "tracked_advisory_ids": web["issue_advisories"]["38"],
+            "related_issue": {
+                "number": 40,
+                "state": "CLOSED",
+                "title": web["related_tracked_issue_title"],
+                "url": "https://github.com/example/issues/40",
+                "tracked_advisory_ids": web["issue_advisories"]["40"],
+            },
+            "known_advisory_issues": [],
+        }
+        audit = self.branch_audit()
+        accepted = rel000.resolve_accepted_known_advisories(
+            lock_root, lock_base, policy, tracking, audit, audit
+        )
+        self.assertEqual([], accepted)
+        result = rel000.validate_issue_and_audit(
+            self.issue5(),
+            tracking,
+            audit,
+            audit,
+            {"dependency_diff_against_base": "CLEAN", "vulnerable_lock_versions": []},
+            rel000.NORMAL_RELEASE_EVIDENCE,
+            None,
+            accepted,
+        )
+        self.assertEqual("PASSED", result["dependency_security_status"])
 
 
 class TestedProvenanceResolutionTests(unittest.TestCase):
