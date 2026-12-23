@@ -34,13 +34,13 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 295695,
-      "sha256": "d487c9b51506e4fc56a95444676de6d0e45d53d41f802e42ba882925f70e23e4"
+      "bytes": 298687,
+      "sha256": "cd9b59bf19e945d998f8a472780e7afd99cb812e060f741f31e2fbd373ce07a5"
     },
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "2b8e1b69810a1c4676896483f02849f6d947dfe16505081d6e605b436c80cd89"
+      "sha256": "1ca84f3fd485fba6107dc6b061ddf1465ee5389e2ef7a52af87696df70f0c187"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
@@ -74,8 +74,8 @@
     },
     {
       "path": "decision-log.md",
-      "bytes": 719625,
-      "sha256": "882df90def0578cfdabc20147b374fc95f07490941a83394905a349d5a01a7cf"
+      "bytes": 731565,
+      "sha256": "0a2b4c3eae63dbe009d3327f43521156972f94f08685ee30b2be270e30a41ce1"
     },
     {
       "path": "docs/AI-14_TECH_REFERENCES.md",
