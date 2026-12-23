@@ -1227,7 +1227,7 @@ MINIMATCH_FIX_ISSUE_TITLE = (
     "SEC-2026-18: fix the minimatch advisories (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) "
     "through typescript-eslint"
 )
-MINIMATCH_FIX_BASE_SHA = "2fbd6a72eeca9aa744c09e2336858c4bf52a0804"
+MINIMATCH_FIX_BASE_SHA = "d933451de889e78637582233ca618de5473e39a9"
 # advisory -> (affected package, severity, CVE), as osv.dev and npm's audit report them.
 MINIMATCH_FIX_ADVISORIES = {
     MINIMATCH_KNOWN_ADVISORY["advisory_id"]: ("minimatch", "moderate", "CVE-2026-118764"),

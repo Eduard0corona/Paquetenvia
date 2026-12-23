@@ -838,7 +838,7 @@ Historia de la remediación:
 
 ### Remediación pnpm de typescript-eslint y minimatch (SEC-2026-18)
 
-`SEC-2026-18-MINIMATCH` (Issue #376, rama `fix/security-2026-18-minimatch`, base `2fbd6a7`) corrige
+`SEC-2026-18-MINIMATCH` (Issue #376, rama `fix/security-2026-18-minimatch`, base `d933451`) corrige
 los dos avisos de minimatch que estaban aceptados como conocidos, en lugar de seguir aceptándolos:
 
 - `GHSA-g3hv-75wg-m249` (CVE-2026-118764, moderado, `>=7.0.0 <11.0.1`): SEC-2026-16, Issue #324;
@@ -904,7 +904,7 @@ El owner decidió T7 "Corregirlos después" y T8 "Admitir el paquete nuevo" (202
   braces:
   - `status` `MERGED`, el PR que la aceptó (`tracked_pull_request`) y su cabeza validada
     (`validated_target_sha`): SEC-2026-16 con #325 y `0c0cb87`; la de SEC-2026-17 con #372 y `f98423a`;
-  - cada una conserva todos sus demás campos, igual que estaba activa en `2fbd6a7`.
+  - cada una conserva todos sus demás campos, igual que estaba activa en `d933451`.
 
   Mientras SEC-2026-18 exista, activa o retirada, la política exige ambas retiradas con exactamente
   esos valores (`retired_known_advisories`) y rechaza que alguna vuelva a estar activa. Sin
@@ -916,7 +916,7 @@ El owner decidió T7 "Corregirlos después" y T8 "Admitir el paquete nuevo" (202
   en lugar de la de SEC-2026-16, ya retirada. El fixture vincula SEC-2026-18 con el Issue #376 en
   `remediation_issues` y deja `known_advisory_issues` vacío: ya no se consulta ningún Issue de aviso
   conocido.
-- **Pruebas.** Las de SEC-2026-16 y SEC-2026-17 reproducen la política de `2fbd6a7` con ambas
+- **Pruebas.** Las de SEC-2026-16 y SEC-2026-17 reproducen la política de `d933451` con ambas
   aceptaciones activas y sin SEC-2026-18 (`replay_before_sec_2026_18`), sobre el lockfile de esa base.
 - **Orden.** El de SEC-2026-15:
   1. la remediación a `main` con Foundation 13/13;

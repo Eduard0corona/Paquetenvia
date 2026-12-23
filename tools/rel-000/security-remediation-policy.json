@@ -2674,7 +2674,7 @@
     {
       "id": "SEC-2026-18-MINIMATCH",
       "mode": "SECURITY_REMEDIATION",
-      "authorized_base_sha": "2fbd6a72eeca9aa744c09e2336858c4bf52a0804",
+      "authorized_base_sha": "d933451de889e78637582233ca618de5473e39a9",
       "authorized_source_branch": "fix/security-2026-18-minimatch",
       "tracked_issue": 376,
       "tracked_issue_title": "SEC-2026-18: fix the minimatch advisories (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) through typescript-eslint",

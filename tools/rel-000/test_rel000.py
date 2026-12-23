@@ -110,7 +110,7 @@ def replay_before_sec_2026_18(policy_value: dict[str, Any]) -> list[dict[str, An
 
 
 def policy_before_sec_2026_18(directory: Path) -> Path:
-    """The committed policy as main carried it right before SEC-2026-18 (2fbd6a72)."""
+    """The committed policy as main carried it right before SEC-2026-18 (d933451d)."""
 
     value = json.loads((REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH).read_text(encoding="utf-8"))
     replay_before_sec_2026_18(value)
@@ -8516,7 +8516,7 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="rel000-minimatch-known-tests-")
         self.root = Path(self.temp.name)
         # SEC-2026-18 fixed the advisory and retired the acceptance; the regression suite replays
-        # it as the active authorization it was until then (main 2fbd6a72), on that lockfile.
+        # it as the active authorization it was until then (main d933451d), on that lockfile.
         self.repository_policy_path = policy_before_sec_2026_18(self.root)
         self.policy_value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
 
@@ -9759,7 +9759,7 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
             self.assertNotIn(fragment, exit_condition)
 
     def test_fixture_and_both_workflows_bind_issue_branch_and_remediation(self):
-        """While active (until main 2fbd6a72) the acceptance bound its branch and Issue #324;
+        """While active (until main d933451d) the acceptance bound its branch and Issue #324;
         SEC-2026-18 dropped both bindings when it retired the acceptance."""
 
         def show(relative: str) -> str:
@@ -17309,7 +17309,7 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                 self.assertNotIn(rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH, workflow)
             lines.append(line[0])
         self.assertEqual(lines[0], lines[1])
-        # The retirement put both workflow lines back to their 49af748 form (main 2fbd6a72, the
+        # The retirement put both workflow lines back to their 49af748 form (main d933451d, the
         # base of SEC-2026-18, carries them). The checkout maps neither branch; since SEC-2026-18
         # retired the acceptance, its Issue is no longer among the known advisories either.
         for name in ("ci.yml", "pr-validation.yml"):
@@ -17554,7 +17554,8 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
     GLOBPARTS = "GHSA-g3hv-75wg-m249"
     ESCAPE = "GHSA-c859-jr93-m5j4"
     # The real sanitized REL-000 web audit (pnpm 11.15.1, 2026-12-23) of the authorized base
-    # 2fbd6a72, byte for byte what sanitize-audit produced; the branch audit is empty.
+    # d933451d (lockfile 9bac80f4), byte for byte what sanitize-audit produced; the branch
+    # audit is empty.
     BASE_ADVISORIES = [
         ("GHSA-c859-jr93-m5j4", ">=7.4.0 <=11.0.7", ">=11.0.8"),
         ("GHSA-g3hv-75wg-m249", ">=7.0.0 <11.0.1", ">=11.0.1"),
@@ -17770,9 +17771,9 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
         self.assertEqual(rel000.minimatch_fix_authorization(), authorization)
         self.assertEqual("SEC-2026-18-MINIMATCH", authorization["id"])
         self.assertEqual("fix/security-2026-18-minimatch", authorization["authorized_source_branch"])
-        # The base is main right after SEC-2026-17's retirement (#373).
+        # The base is main after SEC-2026-17's retirement (#373) and the .NET SDK pin (#377).
         self.assertEqual(
-            "2fbd6a72eeca9aa744c09e2336858c4bf52a0804", authorization["authorized_base_sha"]
+            "d933451de889e78637582233ca618de5473e39a9", authorization["authorized_base_sha"]
         )
         self.assertEqual(
             (
@@ -18276,7 +18277,7 @@ class MinimatchFixRemediationPolicyTests(unittest.TestCase):
                     {field: retired[field] for field in RETIREMENT_FIELDS},
                 )
                 # Every other field is the authorization it was while active, exactly as main
-                # 2fbd6a72 carried it.
+                # d933451d carried it.
                 self.assertEqual(
                     last_active,
                     {key: value for key, value in retired.items() if key not in RETIREMENT_FIELDS},
