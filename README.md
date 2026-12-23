@@ -34,7 +34,7 @@ siguen requiriendo autorización normativa explícita.
 
 ## Requisitos
 
-- .NET SDK 10.0.101, fijado por `global.json`.
+- .NET SDK 10.0.405, fijado por `global.json`.
 - Node.js 24.13.0, fijado por `.nvmrc`.
 - pnpm 11.15.1, fijado por `packageManager`.
 - Python 3 para el validador canónico.
