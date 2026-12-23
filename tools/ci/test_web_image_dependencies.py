@@ -156,7 +156,7 @@ class RepositoryLockfileTests(unittest.TestCase):
                 entry = f"{name.replace('/', '+')}@{version}"
                 self.assertEqual([f"{name}@{version}: outside the production graph"],
                                  tool.check(self.store + [entry], self.manifest, self.lockfile).problems)
-        self.assertIn(("vite", "8.1.6"), dev_only)
+        self.assertIn(("vite", "8.1.7"), dev_only)
         self.assertIn(("vitest", "4.1.12"), dev_only)
 
     def test_the_only_dev_dependency_the_production_graph_links_is_the_sharp_peer(self):
