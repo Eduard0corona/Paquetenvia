@@ -1,5 +1,26 @@
 # Changelog
 
+## Remediación de seguridad: los dos avisos de minimatch corregidos con typescript-eslint 8.77.0 (SEC-2026-18-MINIMATCH-FIXED-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T7 y T8), registradas en `decision-log.md` con
+  sus contextos, las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: T7
+  "Corregirlos después (Recommended)" y T8 "Admitir el paquete nuevo (Recommended)".
+- Los dos avisos de minimatch que estaban aceptados como conocidos quedan corregidos: GHSA-g3hv-75wg-m249 (SEC-2026-16,
+  Issue #324) y GHSA-c859-jr93-m5j4 (SEC-2026-17, Issue #371), ambos moderados y sólo de desarrollo (lint).
+- Aplicado en `main` por #379 (`c0839ed`), sólo en `apps/web/pnpm-lock.yaml`, generado el 2026-12-23 con pnpm 11.15.1 y
+  usado tal cual: `typescript-eslint` y los diez `@typescript-eslint/*` pasan de 8.64.0 a 8.77.0 (dentro del `^8.56.0`
+  de `eslint-config-next` 16.4.5, sin override), `minimatch` de 10.2.5 a 11.0.21 y entra `@isaacs/nonrecursive-glob-match`
+  1.1.9 (T8): de 475 a 476 paquetes. `package.json` y `pnpm-workspace.yaml` no cambian y `brace-expansion` sigue en
+  5.0.12; regenerar el lockfile hoy tomaría `minimatch` 11.0.22 y `brace-expansion` 5.1.6, que T8 no admitió.
+- REL-000: autorización exacta `SEC-2026-18-MINIMATCH` con un validador de grafo exacto (movimientos, líneas de metadatos
+  declaradas, el paquete nuevo, integridades del registro npm, hash y 476 paquetes). Las aceptaciones
+  `SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED` y `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` pasaron a `historical_remediations`
+  (`MERGED`, PRs #325 y #372) y ya no se acepta ningún aviso. Audit web: base 2 moderados, rama 0; el lint da el mismo
+  resultado.
+- Retirada en `main` por #381 (`c8252e4`) y sincronizada a `development` por #382 (`8ec521a`). Este PR sólo agrega la
+  fila del decision-log y esta entrada; después se cierran los Issues #324, #371 y #376.
+- Sin cambios en código de la aplicación, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni permisos.
+
 ## Herramientas: SDK de .NET 10.0.405 en `global.json` y en las etapas de compilación de las imágenes (DOTNET-SDK-10.0.405-2026-12-23) — 2026-12-23
 
 - Respuestas literales del project owner (2026-12-23, ronda T, preguntas T5 y T9), registradas en `decision-log.md` con
