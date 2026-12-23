@@ -211,10 +211,19 @@ MINIMATCH_KNOWN_ADVISORY = {
     },
     "unaffected_lock_versions": ["3.1.5"],
     "lockfile": "apps/web/pnpm-lock.yaml",
-    "expected_lockfile_sha256": "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4",
+    # SEC-2026-17 regenerated the lockfile (Next.js 16.4.5 and its overrides), so it rebinds
+    # this hash; the package, versions, parent and paths are unchanged.
+    "expected_lockfile_sha256": "9bac80f4bd54831148719eb1138e59c1d879495086f24fe61cc1acfe232a4a0b",
     "tracked_issue": MINIMATCH_KNOWN_ADVISORY_ISSUE,
     "tracked_issue_title": MINIMATCH_KNOWN_ADVISORY_ISSUE_TITLE,
     "exit_condition": MINIMATCH_KNOWN_ADVISORY_EXIT_CONDITION,
+}
+# The same narrowed acceptance on the lockfile SEC-2026-17 replaced. A tested base whose policy
+# predates SEC-2026-17 carries exactly this; it is accepted only in such a base policy, and
+# SEC-2026-17's own run reads its authorized base against it (its known advisory base binding).
+MINIMATCH_KNOWN_ADVISORY_BEFORE_SEC_2026_17 = {
+    **MINIMATCH_KNOWN_ADVISORY,
+    "expected_lockfile_sha256": "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4",
 }
 # The acceptance as decided in X1 (2026-10-31), before GitHub narrowed the advisory. A tested base
 # whose policy predates the narrowing (SEC-2026-16-MINIMATCH-NARROWED-2026-11-04) carries exactly
@@ -876,6 +885,333 @@ ZOD_KNOWN_ADVISORY_BASE_BINDING = {
     "lock_path": list(BRACES_KNOWN_ADVISORY["lock_path"]),
     "expected_lockfile_sha256": "3f5834c346a1ad3f172fe52481acd748a9d0d05e0752d418220eb075e84c2ddd",
 }
+DOTNET_WEB_REMEDIATION_ID = "SEC-2026-17-NUGET-WEB"
+DOTNET_WEB_BRANCH = "fix/security-2026-17-nuget-web"
+DOTNET_WEB_ISSUE = 370
+DOTNET_WEB_ISSUE_TITLE = (
+    "SEC-2026-17: remediate Microsoft.Bcl.Cryptography, YamlDotNet and web dependency advisories"
+)
+# The advisories SEC-2026-17 remediates (owner decisions T1, "Remediar con la tabla", T4,
+# "Ampliar la tabla", and T6, "Admitir rolldown 1.1.8", 2026-12-23): advisory -> (affected
+# package, severity, CVE). Two NuGet
+# advisories (Microsoft.Bcl.Cryptography 10.0.2 through Microsoft.IdentityModel 8.19.2 in five
+# projects, and YamlDotNet 18.1.0 in ContractTests) and thirteen web advisories (next 16.4.1,
+# vite 8.1.6, cross-spawn 7.0.6, ws 7.5.13 and semver 6.3.1 and 7.8.5).
+DOTNET_WEB_ADVISORIES = {
+    "GHSA-jhxf-6qff-p2jg": ("Microsoft.Bcl.Cryptography", "high", "CVE-2026-128145"),
+    "GHSA-r5w3-c3gf-w53h": ("YamlDotNet", "high", "CVE-2026-142212"),
+    "GHSA-mfr8-8qww-v76h": ("next", "moderate", "CVE-2026-119790"),
+    "GHSA-vc7v-qv4w-wrv8": ("next", "moderate", "CVE-2026-119351"),
+    "GHSA-7qx7-33qx-rqx2": ("next", "moderate", "CVE-2026-119347"),
+    "GHSA-f3mh-rxg3-f5g2": ("next", "moderate", "CVE-2026-119346"),
+    "GHSA-pc58-hwjq-p385": ("next", "moderate", "CVE-2026-119348"),
+    "GHSA-rhh4-g77r-r9qj": ("next", "moderate", "CVE-2026-119349"),
+    "GHSA-vvgp-ww4w-46vf": ("next", "moderate", "CVE-2026-119350"),
+    "GHSA-p4f5-76q4-ffq7": ("vite", "critical", "CVE-2026-140097"),
+    "GHSA-ghv9-86vm-4v8m": ("cross-spawn", "critical", "CVE-2026-137199"),
+    "GHSA-m6qr-m48x-3xhh": ("cross-spawn", "high", "CVE-2026-137198"),
+    "GHSA-w3gc-668g-rf8f": ("cross-spawn", "high", "CVE-2026-137197"),
+    "GHSA-37g9-w4hg-h9qr": ("ws", "high", "CVE-2026-140009"),
+    "GHSA-rfgr-cjwv-66j6": ("semver", "moderate", "CVE-2026-137201"),
+}
+# Each advisory's affected range on the installed line (osv.dev and npm's audit) and each
+# affected package's first patched versions on those lines.
+DOTNET_WEB_ADVISORY_AFFECTED_RANGES = {
+    "GHSA-jhxf-6qff-p2jg": ">=10.0.0 <10.0.16",
+    "GHSA-r5w3-c3gf-w53h": "<18.1.2",
+    "GHSA-mfr8-8qww-v76h": ">=16.3.0 <16.4.5",
+    "GHSA-vc7v-qv4w-wrv8": ">=16.2.0 <16.4.5",
+    "GHSA-7qx7-33qx-rqx2": ">=16.0.0 <16.4.5",
+    "GHSA-f3mh-rxg3-f5g2": ">=16.0.0 <16.4.5",
+    "GHSA-pc58-hwjq-p385": ">=16.0.0 <16.4.5",
+    "GHSA-rhh4-g77r-r9qj": ">=16.0.0 <16.4.5",
+    "GHSA-vvgp-ww4w-46vf": ">=16.4.0 <16.4.5",
+    "GHSA-p4f5-76q4-ffq7": ">=8.0.0 <8.1.7",
+    "GHSA-ghv9-86vm-4v8m": ">=7.0.0 <7.1.0",
+    "GHSA-m6qr-m48x-3xhh": ">=7.0.4 <7.1.0",
+    "GHSA-w3gc-668g-rf8f": ">=7.0.0 <7.1.1",
+    "GHSA-37g9-w4hg-h9qr": ">=7.0.0 <7.5.14",
+    "GHSA-rfgr-cjwv-66j6": ">=6.0.0 <6.3.2 || >=7.0.0 <7.8.6",
+}
+DOTNET_WEB_FIRST_PATCHED_VERSIONS = {
+    "Microsoft.Bcl.Cryptography": ["10.0.16"],
+    "YamlDotNet": ["18.1.2"],
+    "next": ["16.4.5"],
+    "vite": ["8.1.7"],
+    "cross-spawn": ["7.1.1"],
+    "ws": ["7.5.14"],
+    "semver": ["6.3.2", "7.8.6"],
+}
+_DOTNET_WEB_CONTRACT_LOCK = "tests/Paqueteria.ContractTests/packages.lock.json"
+_DOTNET_WEB_UNIT_LOCK = "tests/Paqueteria.UnitTests/packages.lock.json"
+# The five lockfiles that resolve Microsoft.Bcl.Cryptography, plus ContractTests for YamlDotNet.
+DOTNET_WEB_BCL_LOCK_FILES = [
+    "src/Modules/Identity/Identity.Endpoints/packages.lock.json",
+    "src/Paqueteria.Api/packages.lock.json",
+    "tests/Paqueteria.ArchitectureTests/packages.lock.json",
+    "tests/Paqueteria.IntegrationTests/packages.lock.json",
+    _DOTNET_WEB_UNIT_LOCK,
+]
+DOTNET_WEB_NUGET_LOCK_FILES = sorted([*DOTNET_WEB_BCL_LOCK_FILES, _DOTNET_WEB_CONTRACT_LOCK])
+DOTNET_WEB_DEPENDENCY_FILES = [
+    CENTRAL_PACKAGES_PATH,
+    VITE_MANIFEST,
+    VITE_LOCKFILE,
+    VITE_WORKSPACE,
+    *DOTNET_WEB_NUGET_LOCK_FILES,
+]
+# Main-direct like SEC-2026-12 to SEC-2026-15: docs/normative/** stays untouched; the
+# decision-log row and CHANGELOG entry go to development after the back-sync. The one test file
+# outside REL-000 is the web image smoke's repository test, which names vite's version among
+# the development-only packages.
+DOTNET_WEB_NON_DEPENDENCY_FILES = [
+    ".github/workflows/ci.yml",
+    ".github/workflows/pr-validation.yml",
+    "docs/development/rel-000-internal-release.md",
+    "tests/fixtures/rel-000/security-tracking.json",
+    "tools/ci/test_web_image_dependencies.py",
+    "tools/rel-000/rel000.py",
+    "tools/rel-000/security-remediation-policy.json",
+    "tools/rel-000/test_rel000.py",
+]
+# NuGet half of the table: the YamlDotNet line moves in place (18.1.0 -> 18.1.2) and one new
+# pin, Microsoft.Bcl.Cryptography 10.0.16, sits in alphabetical order before
+# Microsoft.EntityFrameworkCore. Transitive pinning is already on (SEC-2026-12).
+DOTNET_WEB_CENTRAL_VERSION_CHANGES = {"YamlDotNet": {"from": "18.1.0", "to": "18.1.2"}}
+DOTNET_WEB_CENTRAL_VERSION_ADDITIONS = [
+    {
+        "id": "Microsoft.Bcl.Cryptography",
+        "version": "10.0.16",
+        "before": "Microsoft.EntityFrameworkCore",
+    }
+]
+# Exact NuGet graph: Microsoft.Bcl.Cryptography turns from Transitive 10.0.2 into
+# CentralTransitive 10.0.16 in its five lockfiles (Microsoft.IdentityModel.Tokens keeps its
+# declared edge to 10.0.2); YamlDotNet stays Direct and moves only in ContractTests.
+DOTNET_WEB_NUGET_PACKAGE_MOVES = {
+    "Microsoft.Bcl.Cryptography": {
+        "from_version": "10.0.2",
+        "from_content_hash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw==",
+        "to_version": "10.0.16",
+        "to_content_hash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA==",
+        "pinned_centrally": True,
+        "lock_files": list(DOTNET_WEB_BCL_LOCK_FILES),
+    },
+    "YamlDotNet": {
+        "from_version": "18.1.0",
+        "from_content_hash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw==",
+        "to_version": "18.1.2",
+        "to_content_hash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w==",
+        "pinned_centrally": False,
+        "lock_files": [_DOTNET_WEB_CONTRACT_LOCK],
+    },
+}
+# Regenerating the UnitTests lockfile also drops one stale Project-node edge that NTF-005
+# (cf89e77) left behind: notifications.infrastructure no longer references
+# Locations.Application. It names no package or version; the permanent package graph check
+# ignores Project nodes, so only this remediation's exact graph declares it.
+DOTNET_WEB_NUGET_PROJECT_EDGE_REMOVALS = {
+    _DOTNET_WEB_UNIT_LOCK: {"notifications.infrastructure": ["Locations.Application"]},
+}
+DOTNET_WEB_NUGET_LOCKFILE_SHA256 = {
+    "src/Modules/Identity/Identity.Endpoints/packages.lock.json": "3cafb244126ee20db0214ef5295d0f778e2df991eab8b76659e7c9fa5d30397c",
+    "src/Paqueteria.Api/packages.lock.json": "d6c82f188a659cd876803d706510e660ad55226e9c080eafaa088da6b281bc92",
+    "tests/Paqueteria.ArchitectureTests/packages.lock.json": "1ee646cd70ceab7454e93f463c27fb456a11c86d274ad5a0d218b0418377705d",
+    "tests/Paqueteria.ContractTests/packages.lock.json": "752f6c279291fafdcf4c71a19be135daa9523fa4d2364e5dbd9438d3c272c210",
+    "tests/Paqueteria.IntegrationTests/packages.lock.json": "eabbf40c55f5789363c72c77d633ed145fd167a5c30dc2fa0a6a265278010416",
+    "tests/Paqueteria.UnitTests/packages.lock.json": "13c0311acf9a91c14cb42dd06dbf27d4d7b3e1f3e7da2891a2ebaa3e40a3bcef",
+}
+# Web half of the table: next (production) and eslint-config-next (development) 16.4.1 ->
+# 16.4.5 in place; the Sharp protection edge follows next and keeps Sharp at 0.35.5; five new
+# overrides sit right before it, as SEC-2026-11 and SEC-2026-15 placed theirs.
+DOTNET_WEB_DIRECT_VERSION_CHANGES = {
+    "next": {"from": "16.4.1", "to": "16.4.5"},
+    "eslint-config-next": {"from": "16.4.1", "to": "16.4.5"},
+}
+DOTNET_WEB_OVERRIDE_CHANGES = {
+    "next@16.4.1>sharp": {"selector": "next@16.4.5>sharp", "from": "0.35.5", "to": "0.35.5"},
+}
+DOTNET_WEB_OVERRIDE_ADDITIONS = [
+    {"selector": selector, "to": version, "before": "next@16.4.5>sharp"}
+    for selector, version in (
+        ("vite@>=8.0.0 <8.1.7", "8.1.7"),
+        ("cross-spawn@>=7.0.0 <7.1.1", "7.1.1"),
+        ("ws@>=7.0.0 <7.5.14", "7.5.14"),
+        ("semver@>=6.0.0 <6.3.2", "6.3.2"),
+        ("semver@>=7.0.0 <7.8.6", "7.8.6"),
+    )
+]
+DOTNET_WEB_ALLOWED_OVERRIDES = {
+    "postcss": "8.5.23",
+    "brace-expansion@<1.1.21": "1.1.21",
+    "brace-expansion@>=4.0.0 <5.0.12": "5.0.12",
+    "nanoid@>=3.0.0 <3.3.18": "3.3.18",
+    "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
+    "browserslist@<=4.28.6": "4.28.7",
+    "baseline-browser-mapping@>=2.0.0 <2.11.0": "2.11.0",
+    "source-map-js@<1.2.2": "1.2.2",
+    "zod@<4.6.6": "4.6.6",
+    "vite@>=8.0.0 <8.1.7": "8.1.7",
+    "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+    "ws@>=7.0.0 <7.5.14": "7.5.14",
+    "semver@>=6.0.0 <6.3.2": "6.3.2",
+    "semver@>=7.0.0 <7.8.6": "7.8.6",
+    "next@16.4.5>sharp": "0.35.5",
+}
+DOTNET_WEB_TARGET_SHARP_VERSION = "0.35.5"
+# vite 8.1.7 requires rolldown ~1.1.7, so rolldown 1.1.5 -> 1.1.8 (the highest in that range)
+# and its fifteen platform bindings move with it (T6, "Admitir rolldown 1.1.8"); they reach the
+# lockfile only through vite (vitest, development only).
+DOTNET_WEB_ROLLDOWN_PACKAGES = (
+    "rolldown",
+    *(
+        f"@rolldown/binding-{platform}"
+        for platform in (
+            "android-arm64",
+            "darwin-arm64",
+            "darwin-x64",
+            "freebsd-x64",
+            "linux-arm-gnueabihf",
+            "linux-arm64-gnu",
+            "linux-arm64-musl",
+            "linux-ppc64-gnu",
+            "linux-s390x-gnu",
+            "linux-x64-gnu",
+            "linux-x64-musl",
+            "openharmony-arm64",
+            "wasm32-wasi",
+            "win32-arm64-msvc",
+            "win32-x64-msvc",
+        )
+    ),
+)
+# Exact web graph: next, eslint-config-next and the ten @next/* packages 16.4.1 -> 16.4.5;
+# vite 8.1.6 -> 8.1.7 with rolldown and its bindings; cross-spawn 7.0.6 -> 7.1.1; ws 7.5.13 ->
+# 7.5.14; semver 6.3.1 -> 6.3.2 and 7.8.5 -> 7.8.6. Their package keys, snapshot keys and every
+# reference follow; every other line keeps its base bytes, and the package count stays 475.
+DOTNET_WEB_LOCK_VERSION_REPLACEMENTS = {
+    **{package: {"from": ["16.4.1"], "to": ["16.4.5"]} for package in VITE_NEXT_PACKAGES},
+    "vite": {"from": ["8.1.6"], "to": ["8.1.7"]},
+    **{package: {"from": ["1.1.5"], "to": ["1.1.8"]} for package in DOTNET_WEB_ROLLDOWN_PACKAGES},
+    "cross-spawn": {"from": ["7.0.6"], "to": ["7.1.1"]},
+    "ws": {"from": ["7.5.13"], "to": ["7.5.14"]},
+    "semver": {"from": ["6.3.1", "7.8.5"], "to": ["6.3.2", "7.8.6"]},
+}
+# The registry integrity of each moved package, exactly as npm publishes it.
+DOTNET_WEB_LOCK_INTEGRITIES = {
+    "next@16.4.5": "sha512-rmdfsWosjTUO+6R0S3KokoIk6Kj0sWDRTe86tZHdqaWH/oXq/udX3/4xb+YQi7aWbyEFoglDU54kaifLCdXbBw==",
+    "eslint-config-next@16.4.5": "sha512-mvh39zYLoNjpT5tVmf8xZu7i5lEOb5jN5cW6qD9OpeCp4GEEOeYta0Z2XyKiD0pYdlvm5/Td6Bi890maPRlIjg==",
+    "@next/env@16.4.5": "sha512-JwSPwpdkZL5VMl2jA/q+JI8MZdweAL3xmw5/tb9y/TLtmS0YXZnmYDzSihwk8xTj1OL+WM53gTqaj96yuLp6Xw==",
+    "@next/eslint-plugin-next@16.4.5": "sha512-dNmc4y4En/34tWxaBFF2tG/R9GeiRwVPf7v8Az/Pqk8FcT4Uv0ePmrZKvWBL2nFy1QprPgJW+6XjfyV6jbRV3Q==",
+    "@next/swc-darwin-arm64@16.4.5": "sha512-W5TniBzWKASbNNwHZ/S/f1MxQUXU/LdjklVMWA0Ujbfl7SZnUzFls45hO0i/sF7Bx1jJBWp7WWmoQajXtX/O8A==",
+    "@next/swc-darwin-x64@16.4.5": "sha512-uWq4qkHapBDS1oFltWS4YxTb9pLHAtLNcpbuK6SmRsebLYZqpBML/j/C0op+50JYGTpZgVL/DWNt/6oWlamrrw==",
+    "@next/swc-linux-arm64-gnu@16.4.5": "sha512-FdRcyOx5u5P51mlAqLB9EXdd8jZO5fsdHtk4BAQSkqOywCsbTNN/rmw+jO7pnmjNdAtu2AG46NzbCL2FPDrrgw==",
+    "@next/swc-linux-arm64-musl@16.4.5": "sha512-cyvmmgtRXR8aGVT86wi9Py53IlfyCx7P2fZxuAXAoTummDnhKtUyjrMeXfapqp4qgD+gT5RqyGD/VfA16jEK7Q==",
+    "@next/swc-linux-x64-gnu@16.4.5": "sha512-hPc+Fl+N22DAvqZHq559NmamXboOX5Lu8I5Wl0DezfrhTk1Zz21NQeYoZDmNI/NjTcrdsVxM72Fzn2lI+Q+vAw==",
+    "@next/swc-linux-x64-musl@16.4.5": "sha512-gbACYE8IP/jlprNTpiWXHb8N9CofOzpnEwH2SrIz1dUbiJf1FbDssDupCAPeP1Taxe8mgG20sGZamJI7KFOdZw==",
+    "@next/swc-win32-arm64-msvc@16.4.5": "sha512-+8gj++ZMo8H20Xh2ijjNqyFk5LPLw0AC4Fs4Tq/G94rjjQXhOjN4jgSWsWKPFsyY26hfIeemJIwKtMxOsp5GBA==",
+    "@next/swc-win32-x64-msvc@16.4.5": "sha512-qNZj66pYXnaWLiF9R9GUbfBdrCv7kC6TaZfIwB2KH5WPc/8pEM3nVOj8hpQhWJU8S94rlH5MPDcX15+RrgUhiw==",
+    "vite@8.1.7": "sha512-VUfShUOzJPHXz1o6YpAy92kkbuke3SWfEnHzFKg6oIc+tfXHgSiIz36RhKR4UP0FvJaY8Ku/NPFjMRodAccWWg==",
+    "rolldown@1.1.8": "sha512-YvKOji41VFBeXSo2yPDwZDI+0k4MY6zpRDDHjVdfeiVJB2KvOfGuXAKlLtrS2cgMNd9kCBxM9Z+gmuc0H84UOw==",
+    "@rolldown/binding-android-arm64@1.1.8": "sha512-yBy+BGoNYRh7qdsPTT8fj9nSrwEB/2LkIY9s0s9/PCsTNbrmJi0G0jS3PKJQ5NEbjnjbzkHqT7SN1ubuAykZ9w==",
+    "@rolldown/binding-darwin-arm64@1.1.8": "sha512-U/K7P+QWIVDhPKZwky0hZU3tSDZ8CW9BQp96ebyc8A9R5WumAgJxnNAm/85HmYNBmdoCpliRrL90nk61lBE/UQ==",
+    "@rolldown/binding-darwin-x64@1.1.8": "sha512-JBU0CYfyaKsTCJeTGVutZIY97nK+NqOXV534xiSiJI4Q60ZbxY8ouSb108pK9VRZXgIRg2g06dj5l8dHMXCtuw==",
+    "@rolldown/binding-freebsd-x64@1.1.8": "sha512-pZGUfncYS01m4QVGsZn686UDTAVvG+McN/l7y6NXYU7o1AG+yelH0aQmwD2ahNT7fJUQ9OOLNxKI4AUXTV+stw==",
+    "@rolldown/binding-linux-arm-gnueabihf@1.1.8": "sha512-VXquzD6435ouqkDS6WaB5pMfMKNR6X/hW5d5VcImYrPKU26QGo8pa27+WBpT+qVCxLLOuNekevcIClz4fFY/Qg==",
+    "@rolldown/binding-linux-arm64-gnu@1.1.8": "sha512-vv/iS1diZtqRuezB1SX01YOhn7zoR1So38V6JlpzSaPi84vkBTuNj9fOwo8PlEYewLu2UnSYfGJTWt82wE2zkQ==",
+    "@rolldown/binding-linux-arm64-musl@1.1.8": "sha512-aZnX74L/zcKgZ4LwoAfRLkysIBzU2bpNszR7y8UCkABiTlaUsAM90NAfsV/Wn6kDU9TwMWQsxiqDL7q4pzVv4Q==",
+    "@rolldown/binding-linux-ppc64-gnu@1.1.8": "sha512-jv4AgWy8oNcXF4bqjlgpSB4mPzbitcA9DYusT3HKXRli/5+W2uBQCMrcC9v6IvyFgOTIcbck2gklp74wnogGYA==",
+    "@rolldown/binding-linux-s390x-gnu@1.1.8": "sha512-xsB9p1k2D7WBPInrjl2SrDbJcOA9OK58JRarNxy0EW7Eir2NFkpt/CqB0TSl5hOhZbMbaOz27F0MGFh8vnY8Lw==",
+    "@rolldown/binding-linux-x64-gnu@1.1.8": "sha512-TDdWNZPFqSwp103hVxTWQZi6iwOrwB+BJzw+Xsc0DjKrRI7HSfc2CxhafZi0cSa3Xb+Dkf88rvPaeRWgkvY8rA==",
+    "@rolldown/binding-linux-x64-musl@1.1.8": "sha512-eh4qd+nhy+hBVGb/g+1c8iXMny985/kpyp5bcwfCiHd+G6+pbZAHhWfP7bDSQfe8rbKkU1BDAAu/yc3tSqKv+A==",
+    "@rolldown/binding-openharmony-arm64@1.1.8": "sha512-Krg6+XkBZYLQLhTMwM9nLVCoawzwOBqsMP0ID2GsFMjmFCFg/lot8bUP1Dsup8hAfSPzbEekupVtAW3mJ1mydA==",
+    "@rolldown/binding-wasm32-wasi@1.1.8": "sha512-e9eQU3d7fcxLVgChl2ptJsPqBg+4R46n8u8PNm5iovRGFyEfsZdSpyHoVzwGr6pqJzByzgkh/PgQXYHriPr6Eg==",
+    "@rolldown/binding-win32-arm64-msvc@1.1.8": "sha512-s+I5YiLU2lUp4lw4WLPDjImKWRlGDhOZoXiNsDHyjXOJrt4X9NZGGP6cCC8Cu+DxSd4j0L6m1mImtr5qlGDx/g==",
+    "@rolldown/binding-win32-x64-msvc@1.1.8": "sha512-nOq87ZXHflxsdEWeNTkD3KjqV5+QxvM/nRYyZlbnlpkxdlUvnifC+oM2hVxQ02SFztT7ReqoqMyvcM4T9T/BQg==",
+    "cross-spawn@7.1.1": "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==",
+    "ws@7.5.14": "sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==",
+    "semver@6.3.2": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
+    "semver@7.8.6": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+}
+# pnpm applies the vite override to peer ranges too (as SEC-2026-15 recorded for zod), so the
+# vite peer range the lockfile records for vitest@4.1.12 and @vitest/mocker@4.1.12 becomes
+# the override target. Those two lines are the only metadata that changes.
+DOTNET_WEB_LOCK_METADATA_CHANGES = [
+    {
+        "package": package,
+        "from": "      vite: ^6.0.0 || ^7.0.0 || ^8.0.0",
+        "to": "      vite: 8.1.7",
+    }
+    for package in ("@vitest/mocker@4.1.12", "vitest@4.1.12")
+]
+DOTNET_WEB_LOCKFILE_SHA256 = "9bac80f4bd54831148719eb1138e59c1d879495086f24fe61cc1acfe232a4a0b"
+DOTNET_WEB_PREVIOUS_LOCKFILE_SHA256 = (
+    "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4"
+)
+# GHSA-c859-jr93-m5j4 (minimatch 10.2.5, moderate, development only) has no patched 10.x
+# release, so T4 accepts it as a known advisory alongside SEC-2026-16's. An accepted advisory
+# lives in its own active authorization with its own open Issue, so it outlives the
+# remediation's retirement: SEC-2026-17-MINIMATCH-ESCAPE-TRACKED, shaped exactly like
+# SEC-2026-16 and never run on its own branch.
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID = "SEC-2026-17-MINIMATCH-ESCAPE-TRACKED"
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH = "fix/security-2026-17-minimatch-escape-tracked"
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE = 371
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE_TITLE = (
+    "SEC-2026-17: track minimatch escape advisory until a compatible patched release ships"
+)
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_EXIT_CONDITION = (
+    "@typescript-eslint/typescript-estree 8.73.0 (2026-11-16) and later accept minimatch "
+    "^11.0.1, which resolves to a release that fixes this advisory (>=11.0.8); the owner decided "
+    "(T7, 2026-12-23) to move them in a separate security PR after the SEC-2026-17 back-sync. "
+    "When that merges, or a patched minimatch 10.x is published on npm: remediate it through the "
+    "SEC-2026-15 (zod) route. When GitHub withdraws "
+    "GHSA-c859-jr93-m5j4: retire this acceptance as SEC-2026-10 (braces) was retired. Then "
+    f"verify the audit, retire this accepted known advisory and close Issue "
+    f"#{MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE}."
+)
+MINIMATCH_ESCAPE_KNOWN_ADVISORY = {
+    "advisory_id": "GHSA-c859-jr93-m5j4",
+    "package": "minimatch",
+    "severity": "moderate",
+    "installed_versions": ["10.2.5"],
+    "affected_range": ">=7.4.0 <=11.0.7",
+    "patched_range": ">=11.0.8",
+    "direct_or_transitive": "transitive",
+    "dependency_path_count": 11,
+    "dependency_scope": "dev",
+    "lock_parents": {
+        "10.2.5": ["@typescript-eslint/typescript-estree@8.64.0"],
+    },
+    "unaffected_lock_versions": ["3.1.5"],
+    "lockfile": "apps/web/pnpm-lock.yaml",
+    "expected_lockfile_sha256": DOTNET_WEB_LOCKFILE_SHA256,
+    "tracked_issue": MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE,
+    "tracked_issue_title": MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE_TITLE,
+    "exit_condition": MINIMATCH_ESCAPE_KNOWN_ADVISORY_EXIT_CONDITION,
+}
+MINIMATCH_ESCAPE_KNOWN_ADVISORY_TOTALS = MINIMATCH_KNOWN_ADVISORY_TOTALS
+# SEC-2026-17 regenerates the lockfile both minimatch acceptances are pinned to, so its own run
+# reads its authorized base against the previous bytes, for each acceptance (same parents and
+# paths). Only this remediation declares base bindings for two acceptances.
+DOTNET_WEB_KNOWN_ADVISORY_BASE_BINDINGS = [
+    {
+        "remediation_id": remediation_id,
+        "advisory_id": accepted["advisory_id"],
+        "lockfile": accepted["lockfile"],
+        "lock_parents": copy.deepcopy(accepted["lock_parents"]),
+        "expected_lockfile_sha256": DOTNET_WEB_PREVIOUS_LOCKFILE_SHA256,
+    }
+    for remediation_id, accepted in (
+        (MINIMATCH_KNOWN_ADVISORY_ID, MINIMATCH_KNOWN_ADVISORY),
+        (MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID, MINIMATCH_ESCAPE_KNOWN_ADVISORY),
+    )
+]
+NUGET_REMEDIATION_GRAPHS[DOTNET_WEB_REMEDIATION_ID] = (
+    DOTNET_WEB_NUGET_PACKAGE_MOVES,
+    DOTNET_WEB_CENTRAL_VERSION_CHANGES,
+    DOTNET_WEB_CENTRAL_VERSION_ADDITIONS,
+    False,
+)
 # The only authorizations that may rebind a known advisory, active or retired, each with
 # exactly its own base binding.
 KNOWN_ADVISORY_BASE_BINDINGS = {
@@ -888,6 +1224,7 @@ KNOWN_ADVISORY_BASE_BINDINGS = {
 LOCK_METADATA_CHANGES = {
     VITE_REMEDIATION_ID: VITE_LOCK_METADATA_CHANGES,
     ZOD_REMEDIATION_ID: ZOD_LOCK_METADATA_CHANGES,
+    DOTNET_WEB_REMEDIATION_ID: DOTNET_WEB_LOCK_METADATA_CHANGES,
 }
 EXPECTED_MVP0_P0_COUNT = 29
 FIN001_EXPECTED_DEPENDENCIES = {"DSP-002", "EXT-001", "RTE-001"}
@@ -1228,6 +1565,100 @@ def load_json(path: Path) -> Any:
         fail("JSON_INPUT_INVALID", f"Unable to load JSON input {path.name}.", error=str(exc))
 
 
+DOTNET_WEB_BASE_SHA = "49af7486056e264a00ee4692b2cc0da9e5aac3d8"
+
+
+def dotnet_web_authorization() -> dict[str, Any]:
+    """The exact active SEC-2026-17 authorization, field by field (owner decisions T1, T4, T6).
+
+    One authorization covers both ecosystems, as SEC-2026-08 did: the NuGet half (the
+    Microsoft.Bcl.Cryptography pin and the YamlDotNet line, six regenerated lockfiles) and the
+    web half (next and eslint-config-next 16.4.5, the re-anchored Sharp edge, five overrides and
+    the regenerated pnpm lockfile). The two minimatch advisories stay in both audits, accepted.
+    """
+
+    tracked = list(DOTNET_WEB_ADVISORIES)
+    accepted = [MINIMATCH_ESCAPE_KNOWN_ADVISORY, MINIMATCH_KNOWN_ADVISORY]
+    return {
+        "id": DOTNET_WEB_REMEDIATION_ID,
+        "mode": SECURITY_REMEDIATION,
+        "authorized_base_sha": DOTNET_WEB_BASE_SHA,
+        "authorized_source_branch": DOTNET_WEB_BRANCH,
+        "tracked_issue": DOTNET_WEB_ISSUE,
+        "tracked_issue_title": DOTNET_WEB_ISSUE_TITLE,
+        "issue_advisories": {str(DOTNET_WEB_ISSUE): tracked},
+        "expected_base_advisories": [*tracked, *(item["advisory_id"] for item in accepted)],
+        "expected_base_packages": {
+            **{advisory: package for advisory, (package, _, _) in DOTNET_WEB_ADVISORIES.items()},
+            **{item["advisory_id"]: item["package"] for item in accepted},
+        },
+        "expected_base_severities": {
+            **{advisory: severity for advisory, (_, severity, _) in DOTNET_WEB_ADVISORIES.items()},
+            **{item["advisory_id"]: item["severity"] for item in accepted},
+        },
+        "expected_base_totals": {"total": 17, "critical": 2, "high": 5, "moderate": 10, "low": 0},
+        "expected_branch_totals": {"total": 2, "critical": 0, "high": 0, "moderate": 2, "low": 0},
+        "expected_cves": {advisory: cve for advisory, (_, _, cve) in DOTNET_WEB_ADVISORIES.items()},
+        "advisory_affected_ranges": copy.deepcopy(DOTNET_WEB_ADVISORY_AFFECTED_RANGES),
+        "first_patched_versions": copy.deepcopy(DOTNET_WEB_FIRST_PATCHED_VERSIONS),
+        "allowed_direct_packages": [*DOTNET_WEB_CENTRAL_VERSION_CHANGES, *DOTNET_WEB_DIRECT_VERSION_CHANGES],
+        "allowed_dependency_files": list(DOTNET_WEB_DEPENDENCY_FILES),
+        "required_dependency_files": list(DOTNET_WEB_DEPENDENCY_FILES),
+        "allowed_non_dependency_files": list(DOTNET_WEB_NON_DEPENDENCY_FILES),
+        "expected_central_version_changes": copy.deepcopy(DOTNET_WEB_CENTRAL_VERSION_CHANGES),
+        "expected_central_version_additions": copy.deepcopy(DOTNET_WEB_CENTRAL_VERSION_ADDITIONS),
+        "central_package_transitive_pinning_required": False,
+        "expected_nuget_package_moves": copy.deepcopy(DOTNET_WEB_NUGET_PACKAGE_MOVES),
+        "expected_nuget_project_edge_removals": copy.deepcopy(
+            DOTNET_WEB_NUGET_PROJECT_EDGE_REMOVALS
+        ),
+        "expected_nuget_lockfile_sha256": copy.deepcopy(DOTNET_WEB_NUGET_LOCKFILE_SHA256),
+        "expected_direct_version_changes": copy.deepcopy(DOTNET_WEB_DIRECT_VERSION_CHANGES),
+        "expected_override_changes": copy.deepcopy(DOTNET_WEB_OVERRIDE_CHANGES),
+        "expected_override_additions": copy.deepcopy(DOTNET_WEB_OVERRIDE_ADDITIONS),
+        "allowed_overrides": copy.deepcopy(DOTNET_WEB_ALLOWED_OVERRIDES),
+        "expected_lock_version_replacements": copy.deepcopy(DOTNET_WEB_LOCK_VERSION_REPLACEMENTS),
+        "allowed_lock_metadata_additions": [],
+        "expected_lock_metadata_changes": copy.deepcopy(DOTNET_WEB_LOCK_METADATA_CHANGES),
+        "expected_lock_integrities": copy.deepcopy(DOTNET_WEB_LOCK_INTEGRITIES),
+        "known_advisory_base_bindings": copy.deepcopy(DOTNET_WEB_KNOWN_ADVISORY_BASE_BINDINGS),
+        "expected_lock_package_count": 475,
+        "expected_lockfile_sha256": DOTNET_WEB_LOCKFILE_SHA256,
+        "target_sharp_version": DOTNET_WEB_TARGET_SHARP_VERSION,
+        "require_sharp_runtime_smoke": True,
+        "prohibited_prereleases": True,
+        "manual_lockfile_edits_allowed": False,
+    }
+
+
+def minimatch_escape_authorization() -> dict[str, Any]:
+    """The exact active acceptance of GHSA-c859-jr93-m5j4, shaped like SEC-2026-16."""
+
+    advisory = MINIMATCH_ESCAPE_KNOWN_ADVISORY["advisory_id"]
+    return {
+        "id": MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+        "mode": SECURITY_REMEDIATION,
+        "authorized_base_sha": DOTNET_WEB_BASE_SHA,
+        "authorized_source_branch": MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH,
+        "tracked_issue": MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE,
+        "tracked_issue_title": MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE_TITLE,
+        "issue_advisories": {str(MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE): [advisory]},
+        "expected_base_advisories": [advisory],
+        "expected_base_packages": {advisory: MINIMATCH_ESCAPE_KNOWN_ADVISORY["package"]},
+        "expected_base_totals": dict(MINIMATCH_ESCAPE_KNOWN_ADVISORY_TOTALS),
+        "expected_branch_totals": dict(MINIMATCH_ESCAPE_KNOWN_ADVISORY_TOTALS),
+        "allowed_direct_packages": [],
+        "allowed_dependency_files": [MINIMATCH_ESCAPE_KNOWN_ADVISORY["lockfile"]],
+        "required_dependency_files": [],
+        "allowed_non_dependency_files": list(DOTNET_WEB_NON_DEPENDENCY_FILES),
+        "accepted_known_advisory": copy.deepcopy(MINIMATCH_ESCAPE_KNOWN_ADVISORY),
+        "target_sharp_version": DOTNET_WEB_TARGET_SHARP_VERSION,
+        "require_sharp_runtime_smoke": True,
+        "prohibited_prereleases": True,
+        "manual_lockfile_edits_allowed": False,
+    }
+
+
 def load_remediation_policy(path: Path) -> dict[str, Any]:
     return validate_remediation_policy(load_json(path))
 
@@ -1255,12 +1686,15 @@ def _retired_braces_accepted_known_advisory_is_exact(accepted: Any) -> bool:
 def _minimatch_accepted_known_advisory_is_exact(accepted: Any, *, base_policy: bool) -> bool:
     """The SEC-2026-16 entry declares exactly its accepted known advisory.
 
-    The tree under test must carry the narrowed acceptance (X3). A tested base whose policy
-    predates the narrowing may carry, exactly, the X1 acceptance it replaced; nothing else.
+    The tree under test must carry the narrowed acceptance (X3), bound to the lockfile SEC-2026-17
+    generated. A tested base whose policy predates the narrowing may carry, exactly, the X1
+    acceptance it replaced, and one that predates SEC-2026-17 the narrowed acceptance on the
+    previous lockfile; nothing else.
     """
 
     return accepted == MINIMATCH_KNOWN_ADVISORY or (
-        base_policy and accepted == MINIMATCH_KNOWN_ADVISORY_X1
+        base_policy
+        and accepted in (MINIMATCH_KNOWN_ADVISORY_X1, MINIMATCH_KNOWN_ADVISORY_BEFORE_SEC_2026_17)
     )
 
 
@@ -2049,17 +2483,46 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                     "REMEDIATION_POLICY_INVALID",
                     "The zod remediation authorization is incomplete or inconsistent.",
                 )
+        if (
+            authorization.get("id") == DOTNET_WEB_REMEDIATION_ID
+            and authorization != dotnet_web_authorization()
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "The SEC-2026-17 NuGet and web remediation authorization is incomplete or "
+                "inconsistent.",
+            )
+        if (
+            authorization.get("id") == MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID
+            and authorization != minimatch_escape_authorization()
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "The minimatch escape accepted known advisory authorization is incomplete or "
+                "inconsistent.",
+            )
     # An accepted known advisory exists only under its own exact authorization: the braces
     # acceptance (SEC-2026-10, historical since its retirement and checked exactly above while
-    # active) or SEC-2026-16, each with exactly its own accepted advisory in either registry.
+    # active), SEC-2026-16 or the SEC-2026-17 minimatch escape acceptance, each with exactly its
+    # own accepted advisory in either registry.
     for authorization in [*historical, *active]:
         if "accepted_known_advisory" in authorization and authorization.get("id") not in (
             BRACES_KNOWN_ADVISORY_ID,
             MINIMATCH_KNOWN_ADVISORY_ID,
+            MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
         ):
             fail(
                 "REMEDIATION_POLICY_INVALID",
-                "Only the exact braces or SEC-2026-16 authorization may declare an accepted "
+                "Only the exact braces, SEC-2026-16 or SEC-2026-17 minimatch escape authorization "
+                "may declare an accepted known advisory.",
+            )
+        if (
+            authorization.get("id") == MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID
+            and authorization.get("accepted_known_advisory") != MINIMATCH_ESCAPE_KNOWN_ADVISORY
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "The SEC-2026-17 minimatch escape authorization must declare exactly its accepted "
                 "known advisory.",
             )
         if (
@@ -2092,15 +2555,35 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                 "REMEDIATION_POLICY_INVALID",
                 "Only the exact SEC-2026-11 authorization may cite a known advisory.",
             )
-        # Changing lockfile metadata lines of a package exists only under the exact SEC-2026-14
-        # or SEC-2026-15 authorization, active or retired, each with its own exact lines.
+        # Changing lockfile metadata lines of a package exists only under the exact SEC-2026-14,
+        # SEC-2026-15 or SEC-2026-17 authorization, active or retired, each with its own lines.
         if "expected_lock_metadata_changes" in authorization and authorization.get(
             "expected_lock_metadata_changes"
         ) != LOCK_METADATA_CHANGES.get(str(authorization.get("id"))):
             fail(
                 "REMEDIATION_POLICY_INVALID",
-                "Only the exact SEC-2026-14 or SEC-2026-15 authorization may change lockfile "
-                "metadata lines, each with its own lines.",
+                "Only the exact SEC-2026-14, SEC-2026-15 or SEC-2026-17 authorization may change "
+                "lockfile metadata lines, each with its own lines.",
+            )
+        # Rebinding two accepted graphs at once, and dropping a stale NuGet Project-node edge,
+        # exist only under the exact SEC-2026-17 authorization, active or retired.
+        if "known_advisory_base_bindings" in authorization and (
+            authorization.get("id") != DOTNET_WEB_REMEDIATION_ID
+            or authorization.get("known_advisory_base_bindings")
+            != DOTNET_WEB_KNOWN_ADVISORY_BASE_BINDINGS
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "Only the exact SEC-2026-17 authorization may rebind two known advisories.",
+            )
+        if "expected_nuget_project_edge_removals" in authorization and (
+            authorization.get("id") != DOTNET_WEB_REMEDIATION_ID
+            or authorization.get("expected_nuget_project_edge_removals")
+            != DOTNET_WEB_NUGET_PROJECT_EDGE_REMOVALS
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "Only the exact SEC-2026-17 authorization may drop a NuGet Project-node edge.",
             )
         # Rebinding an accepted graph exists only under the exact SEC-2026-11, SEC-2026-14 or
         # SEC-2026-15 authorization, active or retired, and only with its own exact binding.
@@ -2113,8 +2596,8 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                 "rebind a known advisory, each with its own base binding.",
             )
         # A NuGet graph moved through the security route exists only under the exact
-        # SEC-2026-12 or SEC-2026-13 authorization, active or retired, and only with its own
-        # exact moves: the permanent package graph check reads it (see
+        # SEC-2026-12, SEC-2026-13 or SEC-2026-17 authorization, active or retired, and only with
+        # its own exact moves: the permanent package graph check reads it (see
         # security_remediation_nuget_graphs).
         graph = NUGET_REMEDIATION_GRAPHS.get(str(authorization.get("id")))
         if any(field in authorization for field in NUGET_REMEDIATION_GRAPH_FIELDS) and (
@@ -2126,7 +2609,8 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
         ):
             fail(
                 "REMEDIATION_POLICY_INVALID",
-                "Only the exact SEC-2026-12 or SEC-2026-13 authorization may move a NuGet graph.",
+                "Only the exact SEC-2026-12, SEC-2026-13 or SEC-2026-17 authorization may move a "
+                "NuGet graph.",
             )
     validate_dependency_admission_registry(policy, identifiers, branches)
     return policy
@@ -8303,11 +8787,20 @@ def resolve_accepted_known_advisories(
     """Bind each accepted known advisory present in an audit to its open Issue and lock graph.
 
     Base and branch lockfiles must both carry the accepted graph. The only exception is the
-    active remediation that rebound it: its exact ``known_advisory_base_binding`` names the
-    graph its authorized base still carries, and only that run reads the base against it.
+    active remediation that rebound it: its exact ``known_advisory_base_binding`` (or, for
+    SEC-2026-17, one of its ``known_advisory_base_bindings``) names the graph its authorized
+    base still carries, and only that run reads the base against it.
     """
 
-    base_binding = (remediation or {}).get("known_advisory_base_binding")
+    remediation = remediation or {}
+    base_bindings = [
+        *(
+            [remediation["known_advisory_base_binding"]]
+            if remediation.get("known_advisory_base_binding") is not None
+            else []
+        ),
+        *(remediation.get("known_advisory_base_bindings") or []),
+    ]
     present = _audit_advisory_ids(base_audit) | _audit_advisory_ids(branch_audit)
     known_issues = tracking_issue.get("known_advisory_issues") or []
     if not isinstance(known_issues, list) or not all(
@@ -8356,10 +8849,24 @@ def resolve_accepted_known_advisories(
         if base_lock.returncode:
             fail("KNOWN_ADVISORY_LOCK_GRAPH_CHANGED", "The base lockfile is missing.")
         base_accepted = accepted
-        if base_binding is not None and base_binding["remediation_id"] == authorization["id"]:
+        matching_bindings = [
+            item for item in base_bindings if item["remediation_id"] == authorization["id"]
+        ]
+        if len(matching_bindings) > 1:
+            fail(
+                "KNOWN_ADVISORY_LOCK_GRAPH_CHANGED",
+                "More than one base binding names the same accepted known advisory.",
+                remediation_id=authorization["id"],
+            )
+        if matching_bindings:
+            base_binding = matching_bindings[0]
+            # A binding names the same kind of graph its acceptance declares: a linear
+            # lock_path (braces) or the parent set of each affected version (minimatch).
+            graph_key = "lock_parents" if "lock_parents" in accepted else "lock_path"
             if (
                 base_binding["advisory_id"] != accepted["advisory_id"]
                 or base_binding["lockfile"] != lockfile
+                or graph_key not in base_binding
             ):
                 fail(
                     "KNOWN_ADVISORY_LOCK_GRAPH_CHANGED",
@@ -8368,7 +8875,7 @@ def resolve_accepted_known_advisories(
                 )
             base_accepted = {
                 **accepted,
-                "lock_path": base_binding["lock_path"],
+                graph_key: base_binding[graph_key],
                 "expected_lockfile_sha256": base_binding["expected_lockfile_sha256"],
             }
         validate_known_advisory_lock_graph(base_lock.stdout, base_accepted, "base")
@@ -9355,6 +9862,77 @@ def validate_nuget_security_remediation_diff(
             expected=sorted(required),
             actual=changed_dependency_files,
         )
+    graph = validate_nuget_remediation_graph(
+        repository_root,
+        base_main_sha,
+        authorization,
+        lock_files,
+        authorization["expected_lockfile_sha256"],
+        label,
+    )
+    return {
+        "remediation_id": authorization["id"],
+        "dependency_manifest_changed": True,
+        "dependency_lockfile_changed": True,
+        "dependency_workspace_changed": False,
+        "dependency_diff_against_base": "AUTHORIZED_SECURITY_REMEDIATION",
+        "changed_dependency_files": changed_dependency_files,
+        "lockfile_consistency_verified": True,
+        "vulnerable_lock_versions": [],
+        **graph,
+    }
+
+
+def nuget_remediation_project_edges_dropped(
+    relative: str, lock: dict[str, Any], removals: dict[str, dict[str, list[str]]] | None
+) -> dict[str, Any]:
+    """Drop exactly the declared stale edges of Project nodes from an expected lockfile.
+
+    SEC-2026-17 only (the loader rejects the field elsewhere). In every framework, each named
+    Project node must exist and carry each declared edge, which is removed; anything else fails
+    closed, so the regenerated file can lose nothing else.
+    """
+
+    declared = (removals or {}).get(relative)
+    if not declared:
+        return lock
+    for framework, nodes in lock["dependencies"].items():
+        for project, dependencies in declared.items():
+            node = nodes.get(project) if isinstance(nodes, dict) else None
+            edges = node.get("dependencies") if isinstance(node, dict) else None
+            if (
+                not isinstance(node, dict)
+                or node.get("type") != "Project"
+                or not isinstance(edges, dict)
+                or any(dependency not in edges for dependency in dependencies)
+            ):
+                fail(
+                    "BASE_LOCK_GRAPH_UNEXPECTED",
+                    "The base NuGet lockfile no longer carries a declared stale Project edge.",
+                    file=relative,
+                    framework=framework,
+                    project=project,
+                )
+            for dependency in dependencies:
+                del edges[dependency]
+    return lock
+
+
+def validate_nuget_remediation_graph(
+    repository_root: Path,
+    base_main_sha: str,
+    authorization: dict[str, Any],
+    lock_files: list[str],
+    expected_lock_hashes: dict[str, str],
+    label: str,
+) -> dict[str, Any]:
+    """Prove the NuGet tree is the base plus only the authorization's exact central edits.
+
+    ``Directory.Packages.props`` must equal the base lines after only the declared version
+    edits and new pins. Each lockfile must equal the base graph after only the declared node
+    moves (and, for SEC-2026-17, its declared stale Project edge), with the exact target content
+    hashes, and must be byte-identical to its pinned generated file.
+    """
 
     moves = authorization["expected_nuget_package_moves"]
     targets = [
@@ -9401,7 +9979,11 @@ def validate_nuget_security_remediation_diff(
             base_lock = json.loads(run_git(repository_root, "show", f"{base_main_sha}:{lock_path}"))
         except json.JSONDecodeError as exc:
             fail("BASE_DEPENDENCY_LOCK_INVALID", "The base NuGet lockfile is invalid.", error=str(exc))
-        expected_lock = nuget_remediation_expected_lock(lock_path, base_lock, moves)
+        expected_lock = nuget_remediation_project_edges_dropped(
+            lock_path,
+            nuget_remediation_expected_lock(lock_path, base_lock, moves),
+            authorization.get("expected_nuget_project_edge_removals"),
+        )
         lock_bytes = (repository_root / lock_path).read_bytes()
         try:
             current_lock = json.loads(lock_bytes.decode("utf-8"))
@@ -9415,30 +9997,318 @@ def validate_nuget_security_remediation_diff(
                 **_first_nuget_node_difference(expected_lock, current_lock),
             )
         lock_hash = hashlib.sha256(lock_bytes).hexdigest()
-        if lock_hash != authorization["expected_lockfile_sha256"][lock_path]:
+        if lock_hash != expected_lock_hashes[lock_path]:
             fail(
                 "LOCKFILE_GENERATED_GRAPH_INVALID",
                 "The NuGet lockfile differs from the exact authorized generated file.",
                 file=lock_path,
-                expected=authorization["expected_lockfile_sha256"][lock_path],
+                expected=expected_lock_hashes[lock_path],
                 actual=lock_hash,
             )
         lock_hashes[lock_path] = lock_hash
 
     return {
-        "remediation_id": authorization["id"],
-        "dependency_manifest_changed": True,
-        "dependency_lockfile_changed": True,
-        "dependency_workspace_changed": False,
-        "dependency_diff_against_base": "AUTHORIZED_SECURITY_REMEDIATION",
-        "changed_dependency_files": changed_dependency_files,
-        "lockfile_consistency_verified": True,
-        "vulnerable_lock_versions": [],
         "nuget_lockfiles_regenerated": list(lock_files),
         "nuget_lockfile_sha256": lock_hashes,
         "nuget_versions": {package: move["to_version"] for package, move in moves.items()},
         "central_package_transitive_pinning": CENTRAL_TRANSITIVE_PINNING_LINE
         in {line.strip() for line in current_props.splitlines()},
+    }
+
+
+def validate_web_remediation_graph(
+    repository_root: Path,
+    base_main_sha: str,
+    authorization: dict[str, Any],
+    label: str,
+) -> dict[str, Any]:
+    """Prove the web tree is the base plus only the authorization's exact table (SEC-2026-17).
+
+    The manifest changes only in the authorized pins, in place (as SEC-2026-14). The workspace
+    renames only the authorized override selectors in place and gains only the new overrides,
+    each right before its anchor (as SEC-2026-15). Every lockfile line must equal the base line
+    after the table's moves (package keys, snapshot keys and each reference), the override
+    rename and insertions and the declared metadata lines; the only other admitted difference
+    is each moved package's registry integrity, which must be exactly the declared one. The
+    lockfile is then pinned byte for byte, by package count, target versions, importer pins and
+    the protected Sharp edge.
+    """
+
+    replacements = authorization["expected_lock_version_replacements"]
+    version_changes = authorization["expected_direct_version_changes"]
+    override_changes = authorization["expected_override_changes"]
+    override_additions = authorization["expected_override_additions"]
+    for package, versions in [
+        *((package, replacement["to"]) for package, replacement in replacements.items()),
+        *((package, [change["to"]]) for package, change in version_changes.items()),
+        *((addition["selector"], [addition["to"]]) for addition in override_additions),
+    ]:
+        if any(_semver_tuple(version) is None for version in versions):
+            fail(
+                "PRERELEASE_DEPENDENCY_REJECTED",
+                "Prerelease dependency versions are forbidden.",
+                package=package,
+            )
+
+    # Git output is stripped, so the manifest is compared line by line: each authorized pin
+    # moves in place, in its own section, and every other line keeps its base bytes.
+    base_manifest = run_git(repository_root, "show", f"{base_main_sha}:{VITE_MANIFEST}")
+    current_manifest = (repository_root / VITE_MANIFEST).read_text(encoding="utf-8")
+    try:
+        base_package = json.loads(base_manifest)
+        current_package = json.loads(current_manifest)
+    except json.JSONDecodeError as exc:
+        fail("BASE_DEPENDENCY_MANIFEST_INVALID", "A web package manifest is invalid.", error=str(exc))
+    expected_manifest = base_manifest.splitlines()
+    for package, change in version_changes.items():
+        sections = [
+            section
+            for section in ("dependencies", "devDependencies")
+            if package in (base_package.get(section) or {})
+        ]
+        if len(sections) != 1 or base_package[sections[0]][package] != change["from"]:
+            fail(
+                "SECURITY_REMEDIATION_VERSION_INVALID",
+                "A base direct dependency differs from its exact authorization.",
+                package=package,
+            )
+        if (current_package.get(sections[0]) or {}).get(package) != change["to"]:
+            fail(
+                "SECURITY_REMEDIATION_VERSION_INVALID",
+                "A direct dependency differs from its exact authorized target.",
+                package=package,
+            )
+        old_lines = [
+            index
+            for index, line in enumerate(expected_manifest)
+            if re.fullmatch(rf'\s+"{re.escape(package)}": "{re.escape(change["from"])}",?', line)
+        ]
+        if len(old_lines) != 1:
+            fail(
+                "SECURITY_REMEDIATION_VERSION_INVALID",
+                "A base direct dependency line is missing or duplicated.",
+                package=package,
+            )
+        expected_manifest[old_lines[0]] = expected_manifest[old_lines[0]].replace(
+            f'"{change["from"]}"', f'"{change["to"]}"'
+        )
+    if current_manifest.splitlines() != expected_manifest or not current_manifest.endswith("\n"):
+        fail(
+            "UNAUTHORIZED_DEPENDENCY_MANIFEST_CHANGE",
+            "Only the exact authorized pins may change in the web manifest.",
+        )
+
+    # The workspace too: renames in place, then each new override right before its anchor.
+    base_workspace = run_git(repository_root, "show", f"{base_main_sha}:{VITE_WORKSPACE}")
+    current_workspace = (repository_root / VITE_WORKSPACE).read_text(encoding="utf-8")
+    base_overrides = _workspace_overrides(base_workspace)
+    if any(
+        base_overrides.get(selector) != change["from"]
+        for selector, change in override_changes.items()
+    ) or any(addition["selector"] in base_overrides for addition in override_additions):
+        fail(
+            "SECURITY_REMEDIATION_OVERRIDE_INVALID",
+            "A base override differs from its exact authorization.",
+        )
+    line_changes = {
+        f'  "{selector}": {change["from"]}': f'  "{change["selector"]}": {change["to"]}'
+        for selector, change in override_changes.items()
+    }
+    expected_workspace = [line_changes.get(line, line) for line in base_workspace.splitlines()]
+    for addition in override_additions:
+        anchors = [
+            index
+            for index, line in enumerate(expected_workspace)
+            if line.startswith(f'  "{addition["before"]}": ')
+        ]
+        if len(anchors) != 1:
+            fail(
+                "SECURITY_REMEDIATION_OVERRIDE_INVALID",
+                "The anchor of an authorized new override is missing or duplicated.",
+                override=addition["selector"],
+            )
+        expected_workspace.insert(anchors[0], f'  "{addition["selector"]}": {addition["to"]}')
+    current_overrides = _workspace_overrides(current_workspace)
+    if (
+        current_overrides != authorization["allowed_overrides"]
+        or current_workspace.splitlines() != expected_workspace
+        or not current_workspace.endswith("\n")
+    ):
+        fail(
+            "SECURITY_REMEDIATION_OVERRIDE_INVALID",
+            "The workspace overrides differ from the exact remediation authorization.",
+            expected=authorization["allowed_overrides"],
+            actual=current_overrides,
+        )
+
+    lock_bytes = (repository_root / VITE_LOCKFILE).read_bytes()
+    lock_text = lock_bytes.decode("utf-8")
+    validate_next_sharp_sourcemap_exact_lock_graph(
+        run_git(repository_root, "show", f"{base_main_sha}:{VITE_LOCKFILE}"),
+        lock_text,
+        authorization,
+        label,
+    )
+    for key, expected_integrity in authorization["expected_lock_integrities"].items():
+        integrity = _lock_resolution_integrity(lock_text, key)
+        if integrity != expected_integrity:
+            fail(
+                "LOCKFILE_GENERATED_GRAPH_INVALID",
+                "A moved package differs from its exact authorized registry integrity.",
+                package=key,
+                expected=expected_integrity,
+                actual=integrity,
+            )
+    moved_keys = {
+        f"{package}@{version}"
+        for package, replacement in replacements.items()
+        for version in replacement["to"]
+    }
+    if set(authorization["expected_lock_integrities"]) != moved_keys:
+        fail(
+            "LOCKFILE_GENERATED_GRAPH_INVALID",
+            "Every moved package needs exactly one declared registry integrity.",
+        )
+    lock_hash = hashlib.sha256(lock_bytes).hexdigest()
+    if lock_hash != authorization["expected_lockfile_sha256"]:
+        fail(
+            "LOCKFILE_GENERATED_GRAPH_INVALID",
+            "The pnpm lockfile differs from the exact authorized generated graph.",
+            expected=authorization["expected_lockfile_sha256"],
+            actual=lock_hash,
+        )
+    lock_keys = _lock_package_keys(lock_text)
+    if len(lock_keys) != authorization["expected_lock_package_count"]:
+        fail(
+            "LOCKFILE_PACKAGE_COUNT_CHANGED",
+            "The remediation lockfile package count changed.",
+            expected=authorization["expected_lock_package_count"],
+            actual=len(lock_keys),
+        )
+    for package, replacement in replacements.items():
+        versions = _lock_key_versions(lock_text, package)
+        if versions != set(replacement["to"]):
+            fail(
+                "SECURITY_REMEDIATION_LOCK_VERSION_INVALID",
+                "A security target differs from its exact authorized lockfile version.",
+                package=package,
+                expected=sorted(replacement["to"]),
+                actual=sorted(versions),
+            )
+    for package, change in version_changes.items():
+        if not re.search(
+            rf"^      {re.escape(package)}:\n        specifier: {re.escape(change['to'])}\n",
+            lock_text,
+            re.MULTILINE,
+        ):
+            fail(
+                "LOCKFILE_INCONSISTENT",
+                "The lockfile importer does not match the authorized manifest pin.",
+                package=package,
+            )
+    lock_lines = lock_text.splitlines()
+    target_sharp = authorization["target_sharp_version"]
+    sharp_edges = [
+        selector
+        for selector, version in authorization["allowed_overrides"].items()
+        if selector.endswith(">sharp") and version == target_sharp
+    ]
+    if (
+        _lock_key_versions(lock_text, "sharp") != {target_sharp}
+        or len(sharp_edges) != 1
+        or f"  {sharp_edges[0]}: {target_sharp}" not in lock_lines
+        or any(
+            f"  {change['selector']}: {change['to']}" not in lock_lines
+            for change in override_changes.values()
+        )
+        or any(
+            f"  {addition['selector']}: {addition['to']}" not in lock_lines
+            for addition in override_additions
+        )
+    ):
+        fail(
+            "LOCKFILE_INCONSISTENT",
+            "The lockfile does not keep Sharp on its exact protected edge and the new overrides.",
+            expected=target_sharp,
+            actual=sorted(_lock_key_versions(lock_text, "sharp")),
+        )
+    return {
+        "lockfile_sha256": lock_hash,
+        "lock_package_count": len(lock_keys),
+        "sharp_versions": [target_sharp],
+        "sharp_override_selector": sharp_edges[0],
+        "override_selectors_added": [addition["selector"] for addition in override_additions],
+        "web_versions": {
+            package: sorted(_lock_key_versions(lock_text, package))
+            for package in ("next", "vite", "cross-spawn", "ws", "semver")
+        },
+    }
+
+
+def validate_dotnet_web_remediation_diff(
+    repository_root: Path,
+    base_main_sha: str,
+    all_changed: list[str],
+    changed_dependency_files: list[str],
+    authorization: dict[str, Any],
+) -> dict[str, Any]:
+    """SEC-2026-17: prove the NuGet and web trees are the base plus only the owner's table.
+
+    One authorization covers both ecosystems, as SEC-2026-08 did. The file scope and the
+    dependency scope are checked once over both halves; then the NuGet half must pass the
+    exact NuGet graph check (the Microsoft.Bcl.Cryptography pin and the YamlDotNet line, six
+    lockfiles, the declared stale Project edge) and the web half the exact web graph check
+    (next and eslint-config-next 16.4.5, the re-anchored Sharp edge, five new overrides, the
+    declared moves, metadata lines and integrities). Each half pins its generated files byte
+    for byte; any other file, line, node, version or integrity fails closed.
+    """
+
+    label = "NuGet and web"
+    allowed_all = set(authorization["allowed_dependency_files"]) | set(
+        authorization["allowed_non_dependency_files"]
+    )
+    unexpected = sorted(set(all_changed) - allowed_all)
+    if unexpected:
+        fail(
+            "SECURITY_REMEDIATION_FILE_SCOPE_INVALID",
+            f"The {label} remediation changed a file outside its exact authorization.",
+            files=unexpected,
+        )
+    required = set(authorization["required_dependency_files"])
+    if set(changed_dependency_files) != required:
+        fail(
+            "SECURITY_REMEDIATION_DEPENDENCY_SCOPE_INVALID",
+            f"The {label} remediation dependency files do not match the exact authorization.",
+            expected=sorted(required),
+            actual=changed_dependency_files,
+        )
+    if set(authorization["allowed_direct_packages"]) != set(
+        authorization["expected_central_version_changes"]
+    ) | set(authorization["expected_direct_version_changes"]):
+        fail(
+            "SECURITY_REMEDIATION_DIRECT_SCOPE_INVALID",
+            "The direct dependency authorization is inconsistent.",
+        )
+    nuget = validate_nuget_remediation_graph(
+        repository_root,
+        base_main_sha,
+        authorization,
+        sorted(authorization["expected_nuget_lockfile_sha256"]),
+        authorization["expected_nuget_lockfile_sha256"],
+        label,
+    )
+    web = validate_web_remediation_graph(repository_root, base_main_sha, authorization, label)
+    return {
+        "remediation_id": authorization["id"],
+        "dependency_manifest_changed": True,
+        "dependency_lockfile_changed": True,
+        "dependency_workspace_changed": True,
+        "dependency_diff_against_base": "AUTHORIZED_SECURITY_REMEDIATION",
+        "changed_dependency_files": changed_dependency_files,
+        "lockfile_consistency_verified": True,
+        "vulnerable_lock_versions": [],
+        **nuget,
+        **web,
     }
 
 
@@ -9722,6 +10592,25 @@ def validate_dependency_diff(
         return validate_zod_remediation_diff(
             repository_root,
             base_main_sha,
+            all_changed,
+            changed,
+            authorization,
+        )
+    if authorization is not None and authorization.get("id") == DOTNET_WEB_REMEDIATION_ID:
+        return validate_dotnet_web_remediation_diff(
+            repository_root,
+            base_main_sha,
+            all_changed,
+            changed,
+            authorization,
+        )
+    if (
+        authorization is not None
+        and authorization.get("id") == MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID
+    ):
+        # Shaped exactly like SEC-2026-16: a tracking-only run changes no dependency file.
+        return validate_minimatch_known_advisory_diff(
+            repository_root,
             all_changed,
             changed,
             authorization,
