@@ -1106,10 +1106,11 @@ without waiting for NTF-008 by owner answer T3, MDM-001-PILOT-INFRA-2026-12-23):
   `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`: it administers the role but no member of the migrator may be able to use
   the loader); nothing is written before that check.
 - The PLATFORM organization exists (§6.1 step 10) and you know its `organization_id`, and the `organization_id` of each
-  organization whose data you load (`https://paquetenvia.com/api/v1/me/organization-contexts` lists the organizations
-  you belong to).
+  organization whose data you load. `https://paquetenvia.com/api/v1/me/organization-contexts` lists the organizations of
+  whoever is signed in: you see the PLATFORM organization there, and a member of each business sees that business.
 
-**Runbook.** In Azure Cloud Shell (bash), with the GitHub CLI signed in for steps 1 and 7:
+**Runbook.** In Azure Cloud Shell (bash). Steps 1 and 7 set a variable of the `azure-pilot` environment, with the
+GitHub CLI as shown or on the environment's page in GitHub (*Settings → Environments → azure-pilot*):
 
 1. **Opt in and redeploy.** Set the `azure-pilot` variable and run the workflow as in §6.2:
 
@@ -1225,8 +1226,9 @@ without waiting for NTF-008 by owner answer T3, MDM-001-PILOT-INFRA-2026-12-23):
    re-run of the same file changes no master data.
    - Driver profiles, only once GATE-007 is closed: step 2 with `--gate-007-closed`, then
      `mdm_run --dry-run --allow-real-driver-profiles` and `mdm_run --delete-after-load --allow-real-driver-profiles`.
-   - Exit codes (the execution shows `Failed` for any but 0): 2 the arguments (nothing was read); 5 a startup failure,
-     such as the Key Vault connection while opted out or before RBAC applied; 8 the file (unreadable blob, size, SHA-256
+   - Exit codes (the execution shows `Failed` for any but 0): 2 the arguments (nothing was read); 5 a failure outside
+     the loader's own checks, such as reading the Key Vault connection (never opted in, or RBAC not applied yet) or
+     connecting with a login that no longer exists (opted out); 8 the file (unreadable blob, size, SHA-256
      or content: `MDM001_VALIDATION_ERROR section[n].field: CODE` lines); 9 the database refused it (nothing written);
      10 a gate (GATE-007, or a login that is not the operator login); 11 the load committed but the blob could not be
      deleted: delete it by hand as above, before step 6.
