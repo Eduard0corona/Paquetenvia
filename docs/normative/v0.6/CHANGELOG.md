@@ -1,5 +1,18 @@
 # Changelog
 
+## Piloto: GATE-008 y GATE-009 acotados para los negocios con repartidor propio (GATE-008-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, GATE-009-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, AI-10 release_gates) — 2026-12-23
+
+- Respuesta literal del project owner (ronda T, pregunta T2, 2026-12-23), registrada en `decision-log.md` en dos filas
+  `Gate scoping` con el contexto, la pregunta, la respuesta, el texto de la opción y la opción no elegida con su texto:
+  T2 "Confirmar ambos (Recommended)". Confirma las propuestas GATE-008-PILOT-OWN-DRIVERS-2026-12-11 y
+  GATE-009-PILOT-OWN-DRIVERS-2026-12-11, que se quedan sin cambios como historia: en el piloto de
+  PILOT-OWN-DRIVER-BUSINESSES-2026-12-11 cada repartidor es el dueño o un empleado de un negocio del piloto, y esos
+  negocios entregan sus propios productos con sus propios vehículos, así que para el piloto no aplican la clasificación,
+  los contratos y el IMSS de los repartidores (GATE-008) ni los seguros de vehículo, responsabilidad, accidentes y carga
+  (GATE-009). Los dos siguen abiertos para repartidores de la plataforma, ofertas externas (EXT-001) y cualquier entrega
+  que opere la plataforma. REL-001 `release_gates` lee GATE-008 y GATE-009 como acotados (SCOPED) y solo quedan abiertos
+  GATE-003 y GATE-010. Sin cambios en contratos, código ni configuración.
+
 ## Remediación de seguridad NuGet y web: Microsoft.Bcl.Cryptography 10.0.16, YamlDotNet 18.1.2 y Next.js 16.4.5 (SEC-2026-17-NUGET-REMEDIATION-2026-12-23) — 2026-12-23
 
 - Respuestas literales del project owner (2026-12-23, ronda T, preguntas T1, T4 y T6), registradas en

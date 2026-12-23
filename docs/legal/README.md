@@ -1,8 +1,31 @@
-# Documentos legales: borradores
+# Documentos legales
 
-**Estado: BORRADORES. No resuelven nada.** Ningún dato personal real entra al piloto hasta que el owner registre su
-aprobación en el decision log, y ningún texto de términos y condiciones está vigente hasta que el abogado del owner lo
-apruebe.
+**Estado:** el [aviso de privacidad versión 2026-12-11](aviso-de-privacidad.md) está **aprobado por el owner** sin
+revisión de abogado (`GATE-007-PRIVACY-NOTICE-2026-12-11` en el decision log). Antes de tratar datos reales falta que el
+owner llene sus datos de responsable, lo publique en su URL y ponga esa versión en el despliegue. Los demás archivos de
+esta carpeta siguen siendo **borradores** y no resuelven nada; ningún texto de términos y condiciones está vigente
+todavía.
+
+### Aprobación del aviso (2026-12-11)
+
+Conversación de voz del owner con Claude, 2026-12-11. Respuestas literales del owner:
+
+> "No hace falta que alguien lo revise, sinceramente confío, confío completamente en el criterio que tienen ustedes
+> ahorita en el punto en el que se encuentran. que hasta estoy casi seguro que pueden hacer el trabajo mejor que un
+> abogado, así que eliminemos el abogado, por favor."
+>
+> "Más bien es adaptar lo que ellos ya hicieron a lo que yo necesito."
+>
+> "Sí, por favor, puedes subirlo a donde van."
+
+El aviso aprobado adapta el [borrador integral](aviso-de-privacidad-integral-borrador.md) al piloto acordado ese día:
+negocios que usan a su propio repartidor (`PILOT-OWN-DRIVER-BUSINESSES-2026-12-11`). La plataforma queda como
+responsable de todos los datos, también los de destinatarios que captura el negocio, para que los negocios del piloto no
+necesiten un aviso propio. Lo que el piloto deja apagado (avisos por WhatsApp o correo, llamadas enmascaradas,
+geocodificación con un proveedor, ubicación y documentos del repartidor) no aparece en el aviso: encender cualquiera
+exige una versión nueva.
+
+## Antecedentes
 
 Los avisos de privacidad y las reglas de retención existen por esta decisión del owner
 (`docs/normative/v0.6/decision-log.md`):
@@ -31,12 +54,13 @@ Los redactó Claude para que los revise el abogado del owner. No son normativos:
 
 | Archivo | Contenido |
 | --- | --- |
+| [`aviso-de-privacidad.md`](aviso-de-privacidad.md) | **Aprobado (versión 2026-12-11).** Aviso integral del piloto, con su versión corta para la página de seguimiento y para WhatsApp. Faltan los datos del responsable y la URL |
 | [`aviso-de-privacidad-integral-borrador.md`](aviso-de-privacidad-integral-borrador.md) | Aviso integral: responsable, datos por tipo de titular, finalidades, fundamento, encargados y transferencias, ARCO, revocación, cookies, cambios y fuentes legales |
 | [`aviso-de-privacidad-simplificado-borrador.md`](aviso-de-privacidad-simplificado-borrador.md) | Tres avisos simplificados: asistente de órdenes, página de seguimiento y alta del repartidor |
 | [`reglas-de-retencion-borrador.md`](reglas-de-retencion-borrador.md) | Plazos propuestos por dato, con tabla y columna, justificación, método de borrado y qué existe hoy en el código; tablas de solo inserción; trabajo técnico pendiente |
 | [`terminos-y-condiciones-borrador.md`](terminos-y-condiciones-borrador.md) | Términos del servicio con los clientes que envían (decisión D1): aceptación, servicio, precio con IVA incluido, cobro contra entrega, artículos prohibidos, intentos y devolución, fotos de entrega, avisos al destinatario, llamadas enmascaradas, responsabilidad y reclamaciones, datos personales, suspensión, versiones y jurisdicción; notas legales para el abogado y fuentes |
 
-Convenciones de los cuatro archivos:
+Convenciones de los cuatro borradores (el aviso aprobado usa las mismas marcas para los datos del owner):
 
 - `[RAZÓN SOCIAL]`, `[DOMICILIO]`, `[CORREO ARCO]`, `[CORREO DE ATENCIÓN]`, `[NOMBRE DEL SERVICIO]`, `[URL DEL AVISO]`,
   `[URL DE LOS TÉRMINOS]`, `[VERSIÓN]` y `[FECHA]` son espacios para datos del owner. No se inventaron.
