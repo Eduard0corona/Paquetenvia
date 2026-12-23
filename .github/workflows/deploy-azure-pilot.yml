@@ -29,7 +29,7 @@ on:
           - none
           - bind
       rotate_runtime_logins:
-        description: Generate new runtime LOGIN passwords for the API, the Worker and the API realtime dispatchers (new secret versions, re-keyed logins, restarted revisions).
+        description: Generate new runtime LOGIN passwords for the API, the Worker and the API realtime dispatchers (new secret versions, re-keyed logins, restarted revisions), and for the master-data login while PILOT_MASTER_DATA_LOADS is enabled.
         required: false
         type: boolean
         default: false
@@ -179,6 +179,9 @@ jobs:
       # OPS-002-RESTORE-FOLLOWS-SERVER-2026-10-20: the PostgreSQL server the pilot uses. Empty = the first server (the
       # platform.bicep default); after a real restore the owner sets the restored server (README §6.4).
       PILOT_POSTGRES_SERVER_NAME: ${{ vars.PILOT_POSTGRES_SERVER_NAME }}
+      # MDM-001 route S2 (README §6.8): `enabled` while the owner plans master-data loads, so this run writes the
+      # master-data login credential and the logins job creates pv_pilot_master_data; empty or `disabled` drops that login.
+      PILOT_MASTER_DATA_LOADS: ${{ vars.PILOT_MASTER_DATA_LOADS }}
     steps:
       - name: Validate inputs and environment variables
         shell: bash
@@ -191,6 +194,7 @@ jobs:
           [[ "${PILOT_BUDGET_START_DATE}" =~ ^20[0-9]{2}-(0[1-9]|1[0-2])-01$ ]] || { echo "::error::PILOT_BUDGET_START_DATE must be YYYY-MM-01"; exit 1; }
           [[ -z "${PILOT_BUDGET_EMAILS}" || "${PILOT_BUDGET_EMAILS}" =~ ^[A-Za-z0-9._%+@,-]+$ ]] || { echo "::error::PILOT_BUDGET_EMAILS must be a comma-separated list"; exit 1; }
           [[ -z "${PILOT_TRACKING_SUPPORT_URL}" || "${PILOT_TRACKING_SUPPORT_URL}" =~ ^https://[A-Za-z0-9./_-]+$ ]] || { echo "::error::PILOT_TRACKING_SUPPORT_URL must be an https URL"; exit 1; }
+          [[ -z "${PILOT_MASTER_DATA_LOADS}" || "${PILOT_MASTER_DATA_LOADS}" == "enabled" || "${PILOT_MASTER_DATA_LOADS}" == "disabled" ]] || { echo "::error::PILOT_MASTER_DATA_LOADS must be empty, enabled or disabled"; exit 1; }
 
       - name: Check out tested_git_sha
         uses: actions/checkout@v5
@@ -437,6 +441,42 @@ jobs:
             echo "Generated runtime login credential for ${role}."
           done
           echo "runtime_logins_changed=${changed}" >> "${GITHUB_OUTPUT}"
+          # MDM-001 route S2 (S6 "Nadie la ve ni la teclea"): only while PILOT_MASTER_DATA_LOADS is enabled, the operator login
+          # pv_pilot_master_data gets a generated password, its connection for job-pv-pilot-mdm and its SCRAM verifier for the
+          # logins job, kept and regenerated like a runtime login above (never printed). It is not a runtime credential, so the
+          # apps are not restarted for it. Opted out, this step writes nothing and stage 3 tells jobs.bicep false, so the
+          # logins job drops the login; the two secrets stay unused in Key Vault.
+          master_data_loads=false
+          if [[ "${PILOT_MASTER_DATA_LOADS:-}" == "enabled" ]]; then
+            master_data_loads=true
+            generate=true
+            if [[ "${ROTATE_RUNTIME_LOGINS}" != "true" ]] && has_secret pg-master-data-connection && has_secret pg-master-data-login-verifier; then
+              master_kept="$(az keyvault secret show --vault-name "${VAULT}" --name pg-master-data-connection --query value -o tsv)"
+              echo "::add-mask::${master_kept}"
+              master_kept_password="${master_kept#*Password=}"
+              echo "::add-mask::${master_kept_password%%;*}"
+              master_host="$(printf '%s' "${master_kept}" | python3 ./tools/azr-001/env001_pilot_guards.py connection-host)"
+              unset master_kept master_kept_password
+              if [[ "${master_host}" == "${PGHOST_FQDN}" ]]; then
+                generate=false
+              else
+                echo "The master-data login credential names another PostgreSQL server; generating one for ${PGHOST_FQDN}."
+              fi
+            fi
+            if [[ "${generate}" == "true" ]]; then
+              password="$(openssl rand -hex 32)"
+              echo "::add-mask::${password}"
+              # One connection per run; the loader bounds its own statement at 300 s, so the client waits a little longer.
+              printf 'Host=%s;Database=paqueteria;Username=pv_pilot_master_data;Password=%s;Maximum Pool Size=2;Minimum Pool Size=0;SSL Mode=VerifyFull;Timeout=15;Command Timeout=330' \
+                "${PGHOST_FQDN}" "${password}" > "${RUNNER_TEMP}/s"
+              put_secret pg-master-data-connection "${RUNNER_TEMP}/s"
+              printf '%s' "${password}" | python3 ./tools/azr-001/env001_pilot_guards.py scram-verifier | tr -d '\n' > "${RUNNER_TEMP}/s"
+              put_secret pg-master-data-login-verifier "${RUNNER_TEMP}/s"
+              unset password
+              echo "Generated the master-data login credential."
+            fi
+          fi
+          echo "master_data_loads=${master_data_loads}" >> "${GITHUB_OUTPUT}"
           if ! has_secret authcenter-paquetenvia-client-secret; then
             echo "::error::Key Vault ${VAULT} lacks authcenter-paquetenvia-client-secret. Store the AuthCenter client secret (README 'Secrets the owner writes') and re-run."
             exit 1
@@ -538,15 +578,19 @@ jobs:
             --build-arg "NEXT_PUBLIC_TRACKING_SUPPORT_URL=${support_url}")"
           echo "web=${image}" >> "${GITHUB_OUTPUT}"
 
-      - name: Stage 3 - migration, runtime-login and verify jobs (jobs.bicep), then run them
+      # MDM-001 route S2: jobs.bicep also deploys job-pv-pilot-mdm on this run's db-ops image, but nothing here starts it;
+      # the owner runs it by hand (README §6.8). masterDataLoads comes from the connections step, which wrote its secrets.
+      - name: Stage 3 - migration, runtime-login, verify and master-data jobs (jobs.bicep), then run all but the master-data job
         shell: bash
         env:
           DBOPS_IMAGE: ${{ steps.images.outputs.dbops }}
+          MASTER_DATA_LOADS: ${{ steps.connections.outputs.master_data_loads }}
         run: |
           set -euo pipefail
           [[ "${DBOPS_IMAGE##*@}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::db-ops image is not digest-pinned"; exit 1; }
+          [[ "${MASTER_DATA_LOADS}" == "true" || "${MASTER_DATA_LOADS}" == "false" ]] || { echo "::error::the connections step gave no master_data_loads"; exit 1; }
           az deployment group create --resource-group "${PILOT_RESOURCE_GROUP}" --name env001-jobs \
-            --template-file "${RUNNER_TEMP}/arm/jobs.json" --parameters "dbOpsImage=${DBOPS_IMAGE}" \
+            --template-file "${RUNNER_TEMP}/arm/jobs.json" --parameters "dbOpsImage=${DBOPS_IMAGE}" "masterDataLoads=${MASTER_DATA_LOADS}" \
             --only-show-errors --output none
           run_job() {
             local job="$1" execution status
@@ -739,6 +783,7 @@ jobs:
           WORKER_SOURCE: ${{ steps.images.outputs.worker_source }}
           DBOPS_SOURCE: ${{ steps.images.outputs.dbops_source }}
           WEB_SOURCE: ${{ steps.images.outputs.web_source }}
+          MASTER_DATA_LOADS: ${{ steps.connections.outputs.master_data_loads }}
         run: |
           {
             echo "## ENV-001 pilot deployment"
@@ -746,6 +791,8 @@ jobs:
             echo "- PostgreSQL server: \`${POSTGRES_NAME:-not deployed}\`"
             echo "- route FQDN: \`${ROUTE_FQDN:-not deployed}\`"
             echo "- custom domain phase: \`${CUSTOM_DOMAIN_PHASE}\`"
+            # MDM-001 route S2: whether this run asked the logins job for pv_pilot_master_data (true) or to drop it (false).
+            echo "- master-data loads (MDM-001, README §6.8): \`${MASTER_DATA_LOADS:-not reached}\`"
             echo ""
             # ENV-001 F-05/F-06: the digests this run deploys, whether each was built now or reused from an earlier run
             # of this commit (ENV-001-ROLLBACK-REUSES-IMAGE-2026-10-21), and the revision of each app that is ready,
@@ -756,7 +803,7 @@ jobs:
             echo "| API | \`${API_IMAGE:-none}\` | ${API_SOURCE:-no image} | \`${API_REVISION:-not verified}\` |"
             echo "| Worker | \`${WORKER_IMAGE:-none}\` | ${WORKER_SOURCE:-no image} | \`${WORKER_REVISION:-not verified}\` |"
             echo "| Web | \`${WEB_IMAGE:-none}\` | ${WEB_SOURCE:-no image} | \`${WEB_REVISION:-not verified}\` |"
-            echo "| DB ops (migrate, logins and verify jobs) | \`${DBOPS_IMAGE:-none}\` | ${DBOPS_SOURCE:-no image} | job image, no revision |"
+            echo "| DB ops (migrate, logins, verify and master-data jobs) | \`${DBOPS_IMAGE:-none}\` | ${DBOPS_SOURCE:-no image} | job image, no revision |"
             echo ""
             echo "### DNS records for ${PILOT_HOST} (create at the DNS host, then re-run with custom_domain_phase=bind)"
             echo "| Type | Host | Value |"

@@ -8,7 +8,7 @@ guards; they check the pilot's own owner decisions against the compiled ARM outp
 (`bicep build`) and the workflow. They never contact Azure.
 
 Commands:
-  check            evaluate every pilot guard (P00..P27)
+  check            evaluate every pilot guard (P00..P28)
   settings-check   validate deploy/azure/pilot/apps.settings.json (fails while an owner value is missing)
   observability-check  validate deploy/azure/pilot/observability.parameters.json (OBS-002 alert e-mail)
   web-check        validate deploy/azure/pilot/web.parameters.json (UI-001 accepted terms/privacy versions)
@@ -51,8 +51,10 @@ WEB_APP = "ca-pv-pilot-web"
 MIGRATE_JOB = "job-pv-pilot-migrate"
 LOGINS_JOB = "job-pv-pilot-logins"
 VERIFY_JOB = "job-pv-pilot-verify"
-AUTHORIZED_WORKLOADS = {API_APP, WORKER_APP, WEB_APP, MIGRATE_JOB, LOGINS_JOB, VERIFY_JOB}
-DOTNET_WORKLOADS = {API_APP, WORKER_APP, MIGRATE_JOB, LOGINS_JOB, VERIFY_JOB}
+# MDM-001 route S2 ("Contenedor privado + job"): the manual master-data load job, started only by the owner (P28).
+MASTER_DATA_JOB = "job-pv-pilot-mdm"
+AUTHORIZED_WORKLOADS = {API_APP, WORKER_APP, WEB_APP, MIGRATE_JOB, LOGINS_JOB, VERIFY_JOB, MASTER_DATA_JOB}
+DOTNET_WORKLOADS = {API_APP, WORKER_APP, MIGRATE_JOB, LOGINS_JOB, VERIFY_JOB, MASTER_DATA_JOB}
 API_PREFIXES = ("/api", "/hubs", "/auth")
 API_EXACT_PATHS = ("/signin-authcenter",)
 
@@ -95,8 +97,17 @@ REQUIRED_SECRET_MAPPINGS = {
         "PAQUETERIA_REALTIME_LOGIN_VERIFIER": "pg-realtime-login-verifier",
     },
     VERIFY_JOB: {"PAQUETERIA_MIGRATION_CONNECTION": "pg-migrate-connection"},
+    # MDM-001 route S2: the operator connection of pv_pilot_master_data and nothing else (never the migration connection).
+    MASTER_DATA_JOB: {"PAQUETERIA_MASTER_DATA_CONNECTION": "pg-master-data-connection"},
 }
-ALLOWED_SECRETS = {name: set(mapping.values()) for name, mapping in REQUIRED_SECRET_MAPPINGS.items()}
+# MDM-001 route S2 (S6): mappings a workload receives only while the owner opts in to master-data loads, that is while
+# jobs.bicep `masterDataLoads` is true (P28 checks that nothing else adds them). The logins job then creates the operator
+# login pv_pilot_master_data from its SCRAM verifier; without the mapping it drops the login.
+OPT_IN_SECRET_MAPPINGS = {
+    LOGINS_JOB: {"PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER": "pg-master-data-login-verifier"},
+}
+ALLOWED_SECRETS = {name: set(mapping.values()) | set(OPT_IN_SECRET_MAPPINGS.get(name, {}).values())
+                   for name, mapping in REQUIRED_SECRET_MAPPINGS.items()}
 # Template variable holding the secrets that get a per-secret Key Vault Secrets User assignment for the
 # identity of each workload; it must equal the workload's mapped secret set.
 SECRET_RBAC_VARIABLE = {
@@ -105,10 +116,15 @@ SECRET_RBAC_VARIABLE = {
     MIGRATE_JOB: ("jobs", "migrateSecretNames"),
     VERIFY_JOB: ("jobs", "migrateSecretNames"),
     LOGINS_JOB: ("jobs", "loginsSecretNames"),
+    MASTER_DATA_JOB: ("jobs", "masterDataSecretNames"),
+}
+# The same for the opt-in mappings: a separate variable whose assignment loop runs only while `masterDataLoads` (P28).
+OPT_IN_SECRET_RBAC_VARIABLE = {
+    LOGINS_JOB: ("jobs", "masterDataVerifierSecretNames"),
 }
 MAPPING_KEY = re.compile(r"^KeyVaultSecrets__Mappings__(\d+)__(SecretName|ConfigurationKey)$")
 SENSITIVE_SETTINGS = re.compile(
-    r"^(ConnectionStrings__.*|.*Secret|EmailLookup__Keys__.*|PublicTracking__LinkKeys__.*|TelemetryPseudonym__Keys__.*|PAQUETERIA_MIGRATION_CONNECTION|.*_VERIFIER|.*Password.*|.*ApiKey.*|.*Token)$")
+    r"^(ConnectionStrings__.*|.*Secret|EmailLookup__Keys__.*|PublicTracking__LinkKeys__.*|TelemetryPseudonym__Keys__.*|PAQUETERIA_MIGRATION_CONNECTION|PAQUETERIA_MASTER_DATA_CONNECTION|.*_VERIFIER|.*Password.*|.*ApiKey.*|.*Token)$")
 
 AUTHORIZED_RESOURCE_TYPES = frozenset(
     {
@@ -536,7 +552,10 @@ def guard_06_secrets(ctx: Context) -> GuardResult:
                 failures.append(f"{workload.name} uses secretRef for {key}")
             if SENSITIVE_SETTINGS.match(key):
                 failures.append(f"{workload.name} sets sensitive setting {key} in its environment; map it from Key Vault instead")
-        expected = REQUIRED_SECRET_MAPPINGS.get(workload.name, {})
+        required = REQUIRED_SECRET_MAPPINGS.get(workload.name, {})
+        opt_in = OPT_IN_SECRET_MAPPINGS.get(workload.name, {})
+        # The env collected here holds the opt-in mappings as if they were on: P28 checks that only `masterDataLoads` adds them.
+        expected = {**required, **opt_in}
         mappings = secret_mappings(workload)
         if isinstance(mappings, str):
             failures.append(f"{workload.name}: {mappings}")
@@ -548,14 +567,17 @@ def guard_06_secrets(ctx: Context) -> GuardResult:
                 failures.append(f"{workload.name} maps Key Vault secrets without KeyVaultSecrets__VaultUri")
             if workload.env.get("AZURE_CLIENT_ID") is None:
                 failures.append(f"{workload.name} must name its user-assigned identity in AZURE_CLIENT_ID")
-            template, variable = SECRET_RBAC_VARIABLE[workload.name]
-            granted = ctx.templates[template].get("variables", {}).get(variable)
-            if not isinstance(granted, list) or len(granted) != len(set(granted)) or set(granted) != set(expected.values()):
-                failures.append(f"{workload.name}: {template}.{variable} (per-secret Key Vault Secrets User) is {granted}, expected {sorted(set(expected.values()))}")
-            assignments = [r for _, r in ctx.resources("Microsoft.Authorization/roleAssignments")
-                           if _copy_count_variable(r) == variable and reader_role in json.dumps(ctx.templates[template].get("variables", {}))]
-            if not assignments:
-                failures.append(f"{workload.name}: no per-secret Key Vault Secrets User assignment loops over {variable}")
+            grants = [(SECRET_RBAC_VARIABLE[workload.name], required)]
+            if opt_in:
+                grants.append((OPT_IN_SECRET_RBAC_VARIABLE[workload.name], opt_in))
+            for (template, variable), secrets in grants:
+                granted = ctx.templates[template].get("variables", {}).get(variable)
+                if not isinstance(granted, list) or len(granted) != len(set(granted)) or set(granted) != set(secrets.values()):
+                    failures.append(f"{workload.name}: {template}.{variable} (per-secret Key Vault Secrets User) is {granted}, expected {sorted(set(secrets.values()))}")
+                assignments = [r for _, r in ctx.resources("Microsoft.Authorization/roleAssignments")
+                               if _copy_count_variable(r) == variable and reader_role in json.dumps(ctx.templates[template].get("variables", {}))]
+                if not assignments:
+                    failures.append(f"{workload.name}: no per-secret Key Vault Secrets User assignment loops over {variable}")
     return _result(6, "Key Vault secrets read by the application, least privilege", failures,
                    "no Container Apps secrets; mappings match per-secret RBAC")
 
@@ -612,7 +634,12 @@ def guard_09_migrations(ctx: Context) -> GuardResult:
     verify = ctx.workload(VERIFY_JOB)
     if [str(a) for c in verify.containers for a in (c.get("args", []) or [])][:1] != ["assert"]:
         failures.append(f"{VERIFY_JOB} must run the read-only `assert`")
-    for job in (migrate, logins, verify):
+    # MDM-001 route S2: the master-data job runs the loader only; each run's source and flags come from the owner's
+    # `job start` override, never from the template (P28 pins the exact arguments).
+    master_data = ctx.workload(MASTER_DATA_JOB)
+    if [str(a) for c in master_data.containers for a in (c.get("args", []) or [])][:1] != ["master-data-load"]:
+        failures.append(f"{MASTER_DATA_JOB} must run `master-data-load`")
+    for job in (migrate, logins, verify, master_data):
         invocation = " ".join(str(p) for c in job.containers for p in c.get("command", []) or [])
         if "Paqueteria.DatabaseMigrator" not in invocation:
             failures.append(f"{job.name} does not invoke the canonical DatabaseMigrator")
@@ -627,7 +654,8 @@ def guard_09_migrations(ctx: Context) -> GuardResult:
     pilot_dbops = (ctx.repo_root / PILOT_DIR / "Dockerfile.db-ops").read_text(encoding="utf-8")
     if "DevSeed" in "\n".join(line for line in pilot_dbops.splitlines() if not line.lstrip().startswith("#")):
         failures.append("pilot db-ops image must not package the synthetic DevSeed tool")
-    return _result(9, "migrations only through the canonical migrator job", failures, "apply, runtime-logins and assert jobs, no startup migration")
+    return _result(9, "migrations only through the canonical migrator job", failures,
+                   "apply, runtime-logins, assert and master-data-load jobs, no startup migration")
 
 
 def guard_10_same_origin_routing(ctx: Context) -> GuardResult:
@@ -703,6 +731,16 @@ def guard_11_private_postgres(ctx: Context) -> GuardResult:
 # billed as stored data, and a different period needs a new owner decision.
 PROOF_SOFT_DELETE_DAYS = 30
 PROOF_SOFT_DELETE_POLICIES = ("deleteRetentionPolicy", "containerDeleteRetentionPolicy")
+PROOF_CONTAINER = "proofs"
+MASTER_DATA_CONTAINER = "master-data"
+STORAGE_CONTAINERS = (PROOF_CONTAINER, MASTER_DATA_CONTAINER)
+CONTAINER_NAME = re.compile(r"^\[format\('\{0\}/\{1\}/\{2\}', format\('stpvpilot\{0\}', take\(variables\('suffix'\), 13\)\), 'default', '([a-z0-9-]+)'\)\]$")
+
+
+def _container_name(container: dict[str, Any]) -> str:
+    """The container name of `<the pilot account>/default/<name>`, else the raw ARM name (which never matches)."""
+    match = CONTAINER_NAME.match(str(container.get("name", "")))
+    return match.group(1) if match else str(container.get("name", ""))
 
 
 def _proof_soft_delete_failures(service_properties: dict[str, Any]) -> list[str]:
@@ -737,7 +775,11 @@ def guard_12_storage(ctx: Context) -> GuardResult:
         failures.extend(_proof_soft_delete_failures(service_properties))
     containers = ctx.resources("Microsoft.Storage/storageAccounts/blobServices/containers")
     if not containers or any((c.get("properties", {}) or {}).get("publicAccess") != "None" for _, c in containers):
-        failures.append("proof container must be private")
+        failures.append("every blob container (proofs, master-data) must be private")
+    # The proof photos and, since MDM-001 route S2, the owner's reviewed master-data files (P28); no other container.
+    names = sorted(_container_name(c) for _, c in containers)
+    if names != sorted(STORAGE_CONTAINERS):
+        failures.append(f"blob containers must be exactly {sorted(STORAGE_CONTAINERS)}, found {names}")
     defenders = ctx.resources("Microsoft.Security/defenderForStorageSettings")
     if len(defenders) != 1:
         failures.append("Defender for Storage settings must be declared once")
@@ -1829,6 +1871,209 @@ def guard_27_image_reuse(ctx: Context) -> GuardResult:
                    "an existing paquetenvia-<name>:<tested sha> is reused, never rebuilt, and every tag is locked")
 
 
+# ---------------------------------------------------------------------------------------------- MDM-001 route S2 (P28)
+# MDM-001-DRIVER-SUB-2026-11-06: owner answers S2 "Contenedor privado + job (Recommended)" and S6 "Nadie la ve ni la teclea
+# (Recommended)"; built without waiting for NTF-008 by owner answer T3 "Construirla ya (Recommended)"
+# (MDM-001-PILOT-INFRA-2026-12-23). The owner uploads a reviewed file to the private master-data container and runs the
+# manual master-data job, which reads it with its own identity and loads it as the operator login pv_pilot_master_data,
+# whose password the workflow generates only while the owner opts in.
+MASTER_DATA_IDENTITY = "id-pv-pilot-mdm"
+MASTER_DATA_PARAMETER = "masterDataLoads"
+MASTER_DATA_VARIABLE = "PILOT_MASTER_DATA_LOADS"
+MASTER_DATA_CONNECTION_KEY = "PAQUETERIA_MASTER_DATA_CONNECTION"
+MASTER_DATA_CONNECTION_SECRET = "pg-master-data-connection"
+MASTER_DATA_VERIFIER_KEY = "PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER"
+MASTER_DATA_VERIFIER_SECRET = "pg-master-data-login-verifier"
+MASTER_DATA_LOGIN = "pv_pilot_master_data"
+# The template names no source and no flag: each run's file, hash, organization and flags come from the owner's
+# `az containerapp job start --yaml` override, so a run without one stops at its command line before any read.
+MASTER_DATA_JOB_ARGS = ["master-data-load", "--connection-env", MASTER_DATA_CONNECTION_KEY]
+MIGRATOR_COMMAND = ["dotnet", "/app/migrator/Paqueteria.DatabaseMigrator.dll"]
+MASTER_DATA_VERIFIER_ENV_VARIABLE = "loginsMasterDataVerifierEnv"
+MASTER_DATA_OPT_IN_ENV = (f"if(parameters('{MASTER_DATA_PARAMETER}'), variables('{MASTER_DATA_VERIFIER_ENV_VARIABLE}'), "
+                          "createArray())")
+MASTER_DATA_CONDITION = f"[parameters('{MASTER_DATA_PARAMETER}')]"
+MASTER_DATA_RBAC = {
+    # copy variable: (secret names, principal identity)
+    "masterDataVerifierSecretNames": ([MASTER_DATA_VERIFIER_SECRET], "id-pv-pilot-logins"),
+    "masterDataSecretNames": ([MASTER_DATA_CONNECTION_SECRET], MASTER_DATA_IDENTITY),
+}
+KEY_VAULT_SECRETS_USER = "4633458b-17de-408a-b874-0445c86b69e6"
+STORAGE_BLOB_DATA_CONTRIBUTOR = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+MASTER_DATA_CONTAINER_SCOPE = ("[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', "
+                               f"format('stpvpilot{{0}}', take(variables('suffix'), 13)), 'default', '{MASTER_DATA_CONTAINER}')]")
+MASTER_DATA_VARIABLE_ENV = f"${{{{ vars.{MASTER_DATA_VARIABLE} }}}}"
+MASTER_DATA_LOADS_OUTPUT_ENV = "${{ steps.connections.outputs.master_data_loads }}"
+MASTER_DATA_OPT_IN_TEST = f'if [[ "${{{MASTER_DATA_VARIABLE}:-}}" == "enabled" ]]; then'
+MASTER_DATA_VALIDATION = f"{MASTER_DATA_VARIABLE} must be empty, enabled or disabled"
+RUN_JOB_CALL = re.compile(r"^\s*run_job\s+(\S+)\s*$", re.MULTILINE)
+
+
+def _identity_reference(name: str) -> str:
+    return f"resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', '{name}')"
+
+
+def _master_data_template_failures(ctx: Context) -> list[str]:
+    failures: list[str] = []
+    jobs = ctx.templates.get("jobs", {})
+    parameter = (jobs.get("parameters", {}) or {}).get(MASTER_DATA_PARAMETER)
+    if not isinstance(parameter, dict) or parameter.get("type") != "bool" or parameter.get("defaultValue") is not False:
+        failures.append(f"jobs.bicep must take {MASTER_DATA_PARAMETER} as a bool that defaults to false")
+    for template, variable in (("security", "identityNames"), ("platform", "pullIdentityNames")):
+        names = (ctx.templates.get(template, {}).get("variables", {}) or {}).get(variable)
+        if not isinstance(names, list) or names.count(MASTER_DATA_IDENTITY) != 1:
+            failures.append(f"{template}.{variable} must list {MASTER_DATA_IDENTITY} once (its own identity, image pull)")
+
+    # The job: its own identity only, manual, one replica, no retries, the canonical migrator with no source or flag.
+    job = ctx.workload(MASTER_DATA_JOB)
+    identity = job.resource.get("identity", {}) or {}
+    keys = list((identity.get("userAssignedIdentities", {}) or {}).keys())
+    reference = _identity_reference(MASTER_DATA_IDENTITY)
+    if identity.get("type") != "UserAssigned" or len(keys) != 1 or reference not in keys[0]:
+        failures.append(f"{MASTER_DATA_JOB} must run as {MASTER_DATA_IDENTITY} only")
+    configuration = job.configuration
+    registries = configuration.get("registries", []) or []
+    if len(registries) != 1 or registries[0].get("identity") != f"[{reference}]":
+        failures.append(f"{MASTER_DATA_JOB} must pull its image with {MASTER_DATA_IDENTITY}")
+    if configuration.get("triggerType") != "Manual" or configuration.get("replicaRetryLimit") != 0 \
+            or configuration.get("manualTriggerConfig") != {"parallelism": 1, "replicaCompletionCount": 1} \
+            or "scheduleTriggerConfig" in configuration or "eventTriggerConfig" in configuration:
+        failures.append(f"{MASTER_DATA_JOB} must be a manual job of one replica, without retries, schedule or event trigger")
+    containers = job.containers
+    if len(containers) != 1 or containers[0].get("command") != MIGRATOR_COMMAND or containers[0].get("args") != MASTER_DATA_JOB_ARGS:
+        failures.append(f"{MASTER_DATA_JOB} must run exactly {MIGRATOR_COMMAND + MASTER_DATA_JOB_ARGS} (each run's source and "
+                        "flags come from the owner's job start override)")
+    raw_env = json.dumps([c.get("env") for c in containers])
+    if f"'AZURE_CLIENT_ID', 'value', reference({reference}" not in raw_env:
+        failures.append(f"{MASTER_DATA_JOB} must read Key Vault and Blob Storage as {MASTER_DATA_IDENTITY} (AZURE_CLIENT_ID)")
+    for workload in ctx.workloads:
+        if workload.name != MASTER_DATA_JOB and MASTER_DATA_IDENTITY in json.dumps(workload.resource):
+            failures.append(f"{workload.name} uses {MASTER_DATA_IDENTITY}; only {MASTER_DATA_JOB} may")
+
+    # The logins job receives the verifier only through `masterDataLoads`.
+    logins = ctx.workload(LOGINS_JOB)
+    logins_env = json.dumps([c.get("env") for c in logins.containers])
+    everywhere = json.dumps(ctx.templates)
+    if logins_env.count(MASTER_DATA_OPT_IN_ENV) != 1 or everywhere.count(f"variables('{MASTER_DATA_VERIFIER_ENV_VARIABLE}')") != 1:
+        failures.append(f"{LOGINS_JOB} must append {MASTER_DATA_VERIFIER_ENV_VARIABLE} only as {MASTER_DATA_OPT_IN_ENV}")
+    index = len(REQUIRED_SECRET_MAPPINGS[LOGINS_JOB])
+    expected_env = [{"name": f"KeyVaultSecrets__Mappings__{index}__SecretName", "value": MASTER_DATA_VERIFIER_SECRET},
+                    {"name": f"KeyVaultSecrets__Mappings__{index}__ConfigurationKey", "value": MASTER_DATA_VERIFIER_KEY}]
+    if (jobs.get("variables", {}) or {}).get(MASTER_DATA_VERIFIER_ENV_VARIABLE) != expected_env:
+        failures.append(f"jobs.{MASTER_DATA_VERIFIER_ENV_VARIABLE} must be exactly {expected_env}")
+    for workload in ctx.workloads:
+        if MASTER_DATA_VERIFIER_SECRET in json.dumps(workload.resource) or MASTER_DATA_VERIFIER_KEY in json.dumps(workload.resource):
+            failures.append(f"{workload.name} names {MASTER_DATA_VERIFIER_SECRET} outside {MASTER_DATA_VERIFIER_ENV_VARIABLE}")
+
+    # Key Vault Secrets User on each master-data secret only while `masterDataLoads` (the workflow writes them only then).
+    variables = jobs.get("variables", {}) or {}
+    for variable, (secrets, principal) in MASTER_DATA_RBAC.items():
+        loops = [r for _, r in ctx.resources("Microsoft.Authorization/roleAssignments") if _copy_count_variable(r) == variable]
+        if variables.get(variable) != secrets:
+            failures.append(f"jobs.{variable} must be exactly {secrets}")
+        if len(loops) != 1 or loops[0].get("condition") != MASTER_DATA_CONDITION \
+                or _identity_reference(principal) not in str((loops[0].get("properties", {}) or {}).get("principalId", "")) \
+                or _resolve_role_id(str((loops[0].get("properties", {}) or {}).get("roleDefinitionId", "")), variables) != KEY_VAULT_SECRETS_USER:
+            failures.append(f"one Key Vault Secrets User assignment for {principal} must loop over jobs.{variable} with "
+                            f"condition {MASTER_DATA_CONDITION}")
+    for template, assignment in ctx.resources("Microsoft.Authorization/roleAssignments"):
+        looped = (ctx.templates[template].get("variables", {}) or {}).get(_copy_count_variable(assignment) or "")
+        if ("pg-master-data-" in json.dumps(assignment) or "pg-master-data-" in json.dumps(looped)) \
+                and assignment.get("condition") != MASTER_DATA_CONDITION:
+            failures.append(f"a role assignment in {template}.bicep on a master-data secret is not conditional on {MASTER_DATA_PARAMETER}")
+
+    # The private master-data container, in the one account and blob service, and one role on it for the job's identity.
+    containers = [(t, c) for t, c in ctx.resources("Microsoft.Storage/storageAccounts/blobServices/containers")
+                  if _container_name(c) == MASTER_DATA_CONTAINER]
+    if len(containers) != 1 or containers[0][0] != "platform" or containers[0][1].get("properties") != {"publicAccess": "None"}:
+        failures.append(f"platform.bicep must declare the private container {MASTER_DATA_CONTAINER} (publicAccess None, "
+                        "nothing else) in the pilot storage account")
+    scoped = [r for _, r in ctx.resources("Microsoft.Authorization/roleAssignments") if r.get("scope") == MASTER_DATA_CONTAINER_SCOPE]
+    platform_variables = ctx.templates.get("platform", {}).get("variables", {}) or {}
+    if len(scoped) != 1 or "condition" in scoped[0] or "copy" in scoped[0] \
+            or _identity_reference(MASTER_DATA_IDENTITY) not in str((scoped[0].get("properties", {}) or {}).get("principalId", "")) \
+            or _resolve_role_id(str((scoped[0].get("properties", {}) or {}).get("roleDefinitionId", "")), platform_variables) != STORAGE_BLOB_DATA_CONTRIBUTOR:
+        failures.append(f"exactly one role on the {MASTER_DATA_CONTAINER} container: Storage Blob Data Contributor for "
+                        f"{MASTER_DATA_IDENTITY} (read, and delete for --delete-after-load)")
+    for template, assignment in ctx.resources("Microsoft.Authorization/roleAssignments"):
+        variable = _copy_count_variable(assignment)
+        looped = (ctx.templates[template].get("variables", {}) or {}).get(variable or "")
+        direct = _identity_reference(MASTER_DATA_IDENTITY) in str((assignment.get("properties", {}) or {}).get("principalId", ""))
+        allowed = (direct and (assignment.get("scope") == MASTER_DATA_CONTAINER_SCOPE or variable == "masterDataSecretNames")) \
+            or (not direct and (template, variable) == ("platform", "pullIdentityNames"))
+        if (direct or (isinstance(looped, list) and MASTER_DATA_IDENTITY in looped)) and not allowed:
+            failures.append(f"{MASTER_DATA_IDENTITY} holds a role in {template}.bicep beyond the {MASTER_DATA_CONTAINER} "
+                            "container, its Key Vault secret and image pull")
+    return failures
+
+
+def _master_data_workflow_failures(ctx: Context) -> list[str]:
+    failures: list[str] = []
+    deploy = (ctx.workflow.get("jobs", {}) or {}).get("deploy", {}) or {}
+    steps = [s for s in deploy.get("steps", []) or [] if isinstance(s, dict)]
+    run = lambda step: str(step.get("run", ""))  # noqa: E731
+    env = lambda step: step.get("env", {}) or {}  # noqa: E731
+    if (deploy.get("env", {}) or {}).get(MASTER_DATA_VARIABLE) != MASTER_DATA_VARIABLE_ENV \
+            or ctx.workflow_text.count(f"vars.{MASTER_DATA_VARIABLE}") != 1:
+        failures.append(f"the deploy job must read {MASTER_DATA_VARIABLE} once, into its env, from {MASTER_DATA_VARIABLE_ENV}")
+    login = _step_index(steps, lambda s: "azure/login" in str(s.get("uses", "")))
+    validate = _step_index(steps, lambda s: MASTER_DATA_VALIDATION in run(s))
+    if len(validate) != 1 or not login or validate[0] > login[0] \
+            or f'"${{{MASTER_DATA_VARIABLE}}}" == "enabled"' not in run(steps[validate[0]]) \
+            or f'"${{{MASTER_DATA_VARIABLE}}}" == "disabled"' not in run(steps[validate[0]]):
+        failures.append(f"the deploy job must accept only an empty, enabled or disabled {MASTER_DATA_VARIABLE} before azure/login")
+    connections = _step_index(steps, lambda s: s.get("id") == "connections")
+    if len(connections) != 1:
+        failures.append("one deploy step (id connections) must write the master-data credential")
+    else:
+        text = run(steps[connections[0]])
+        opt_in = text.find(MASTER_DATA_OPT_IN_TEST)
+        output = text.find('echo "master_data_loads=${master_data_loads}" >> "${GITHUB_OUTPUT}"')
+        block = text[opt_in:output] if 0 <= opt_in < output else ""
+        writes = [m.start() for m in re.finditer(r"put_secret pg-master-data-", text)]
+        if not block or text.count(MASTER_DATA_OPT_IN_TEST) != 1 or "master_data_loads=false\n" not in text[:opt_in] \
+                or "master_data_loads=true\n" not in block or len(writes) != 2 or any(not opt_in < w < output for w in writes) \
+                or f"put_secret {MASTER_DATA_CONNECTION_SECRET} " not in block or f"put_secret {MASTER_DATA_VERIFIER_SECRET} " not in block:
+            failures.append(f"the connections step must write {MASTER_DATA_CONNECTION_SECRET} and {MASTER_DATA_VERIFIER_SECRET} "
+                            f"only inside `{MASTER_DATA_OPT_IN_TEST}` and report master_data_loads")
+        for fragment in (f"Username={MASTER_DATA_LOGIN};", "env001_pilot_guards.py scram-verifier", "env001_pilot_guards.py connection-host",
+                         '"${master_host}" == "${PGHOST_FQDN}"', '"${ROTATE_RUNTIME_LOGINS}" != "true"', "openssl rand -hex 32"):
+            if fragment not in block:
+                failures.append(f"the master-data credential must be generated and kept like a runtime login: {fragment}")
+        if re.search(r"\bchanged=", block):
+            failures.append("the master-data credential must not restart the apps (runtime_logins_changed)")
+    for index, step in enumerate(steps):
+        if "pg-master-data-" in run(step) and index not in connections:
+            failures.append(f"step '{step.get('name')}' names a master-data secret; only the connections step writes them")
+    stage3 = _step_index(steps, lambda s: '"${RUNNER_TEMP}/arm/jobs.json"' in run(s))
+    if len(stage3) != 1 or env(steps[stage3[0]]).get("MASTER_DATA_LOADS") != MASTER_DATA_LOADS_OUTPUT_ENV \
+            or f'"{MASTER_DATA_PARAMETER}=${{MASTER_DATA_LOADS}}"' not in run(steps[stage3[0]]) \
+            or '[[ "${MASTER_DATA_LOADS}" == "true" || "${MASTER_DATA_LOADS}" == "false" ]]' not in run(steps[stage3[0]]) \
+            or ctx.workflow_text.count(f"{MASTER_DATA_PARAMETER}=") != 1:
+        failures.append(f"stage 3 must pass {MASTER_DATA_PARAMETER}=<connections master_data_loads, true or false> to jobs.bicep")
+    started = RUN_JOB_CALL.findall(ctx.workflow_text)
+    if started != [MIGRATE_JOB, LOGINS_JOB, VERIFY_JOB] or ctx.workflow_text.count("az containerapp job start") != 1:
+        failures.append(f"the workflow must start only {MIGRATE_JOB}, {LOGINS_JOB} and {VERIFY_JOB}, never {MASTER_DATA_JOB}; "
+                        f"found {started}")
+    return failures
+
+
+def guard_28_master_data_job(ctx: Context) -> GuardResult:
+    """MDM-001 route S2 (owner S2, S6; built now by T3, MDM-001-PILOT-INFRA-2026-12-23). Templates: jobs.bicep takes the
+    bool `masterDataLoads` (default false); job-pv-pilot-mdm runs as id-pv-pilot-mdm only (pull, Key Vault and Blob), is
+    manual with one replica and no retries, and runs exactly `master-data-load --connection-env
+    PAQUETERIA_MASTER_DATA_CONNECTION` (no source or flag); the logins job gets the master-data verifier mapping only as
+    `if(parameters('masterDataLoads'), ...)`, and both Key Vault Secrets User loops on the master-data secrets carry that
+    condition; the private master-data container sits in the one storage account, and its only role is Storage Blob Data
+    Contributor for the job's identity, which holds no other role but AcrPull and its secret. Workflow: the deploy job reads
+    PILOT_MASTER_DATA_LOADS once and refuses anything but empty, enabled or disabled before Azure; the connections step writes
+    the two master-data secrets only when it is enabled, like a runtime login and without restarting the apps; stage 3 passes
+    the step's master_data_loads to jobs.bicep; and the workflow never starts the master-data job."""
+    failures = _master_data_template_failures(ctx) + _master_data_workflow_failures(ctx)
+    return _result(28, "MDM-001 master-data job, private container and opt-in login (route S2)", failures,
+                   "manual job on its own identity, no source in the template, opt-in login, private container, never started by the workflow")
+
+
 def guard_20_guard_tool_dependencies(ctx: Context) -> GuardResult:
     """Every job that runs a guard tool (both import PyYAML at module scope) installs the pinned PyYAML
     with actions/setup-python first, in the same job."""
@@ -1886,6 +2131,7 @@ GUARDS: tuple[Callable[[Context], GuardResult], ...] = (
     guard_25_postgres_server_setting,
     guard_26_revision_check,
     guard_27_image_reuse,
+    guard_28_master_data_job,
 )
 
 

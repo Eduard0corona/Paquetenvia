@@ -14,7 +14,7 @@ files (`deploy/azure/*.bicep`, `deploy-core.ps1`, `deploy-azure-dev.yml`) or gua
 | OBS-002 alert e-mail (owner) | `deploy/azure/pilot/observability.parameters.json` |
 | Accepted terms and privacy versions for the web (owner, UI-001) | `deploy/azure/pilot/web.parameters.json` |
 | Deployment workflow | `.github/workflows/deploy-azure-pilot.yml` (`workflow_dispatch`, GitHub Environment `azure-pilot`) |
-| Static guards | `tools/azr-001/env001_pilot_guards.py` (28 guards) and `test_env001_pilot_guards.py` |
+| Static guards | `tools/azr-001/env001_pilot_guards.py` (29 guards) and `test_env001_pilot_guards.py` |
 | Restore drill and real restore | `deploy/azure/pilot/restore-drill.sh` (§6.4) |
 | One-time bootstrap (owner) | [`bootstrap.md`](bootstrap.md) |
 
@@ -73,21 +73,22 @@ Otherwise the deploy job stops before logging in to Azure.
                         |
         snet-postgres (delegated) -- PostgreSQL 18 Flexible Server B1ms, private access only
                         ^
-   job-pv-pilot-migrate / job-pv-pilot-logins / job-pv-pilot-verify (manual Container Apps Jobs)
+   job-pv-pilot-migrate / job-pv-pilot-logins / job-pv-pilot-verify (manual Container Apps Jobs, run by the workflow)
+   job-pv-pilot-mdm (manual, run only by the owner) <-- Blob Storage "master-data" (private; MDM-001, §6.8)
 ```
 
 | Resource | Name (suffix = `uniqueString(subscription, resource group)`) |
 |---|---|
-| Identities | `id-pv-pilot-api`, `id-pv-pilot-worker`, `id-pv-pilot-web`, `id-pv-pilot-migrate` (migrate and verify jobs), `id-pv-pilot-logins` (logins job) |
+| Identities | `id-pv-pilot-api`, `id-pv-pilot-worker`, `id-pv-pilot-web`, `id-pv-pilot-migrate` (migrate and verify jobs), `id-pv-pilot-logins` (logins job), `id-pv-pilot-mdm` (master-data job) |
 | Key Vault | `kv-pvp-<suffix13>`: RBAC, soft delete 90 days, purge protection, firewall `Deny` with only the Container Apps subnet admitted (PILOT-KEYVAULT-PRIVATE-APP-READ) |
 | VNet / subnets | `vnet-pv-pilot`: `snet-containerapps` `10.60.0.0/23` (service endpoints Storage and Key Vault), `snet-postgres` `10.60.2.0/28` |
 | Private DNS | `pv-pilot.private.postgres.database.azure.com` |
 | Log Analytics | `law-pv-pilot-<suffix>`: 30 days, 0.3 GB/day cap |
 | Registry | `pvpilot<suffix>`: Basic, admin disabled, pulls by managed identity only |
-| Storage | `stpvpilot<suffix13>` / container `proofs`: Standard LRS, versioning off, blob and container soft delete 30 days (§6.4) |
+| Storage | `stpvpilot<suffix13>` / containers `proofs` and `master-data` (MDM-001, §6.8): Standard LRS, versioning off, blob and container soft delete 30 days (§6.4) |
 | PostgreSQL | the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>` (§6.4): 18, Burstable B1ms, 32 GB with auto-grow, 14-day PITR backups, `require_secure_transport=ON`, `azure.extensions=POSTGIS,PGCRYPTO`, `password_encryption=SCRAM-SHA-256` |
 | Container Apps environment | `cae-pv-pilot-<suffix>` |
-| Apps / jobs | `ca-pv-pilot-{api,worker,web}`, `job-pv-pilot-{migrate,logins,verify}` |
+| Apps / jobs | `ca-pv-pilot-{api,worker,web}`, `job-pv-pilot-{migrate,logins,verify,mdm}` |
 | Alerts (OBS-002, §10) | `sqr-pv-pilot-{outbox-lag,outbox-dead,job-failure,readiness,api-5xx}`, action group `ag-pv-pilot-ops` (e-mail only), workbook *Paquetenvia pilot operations (OBS-002)* |
 | PostgreSQL connection alerts (SCL-007, §10.2) | `mar-pv-pilot-pg-connections-{warning,critical}` (metric alerts on the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>`, same action group) |
 | PostgreSQL resource alerts (SCL-007, §10.3) | `mar-pv-pilot-pg-{cpu,memory,storage,cpu-credits}-warning` (metric alerts on the same server, `PILOT_POSTGRES_SERVER_NAME`, same action group) |
@@ -137,6 +138,15 @@ Otherwise the deploy job stops before logging in to Azure.
   `pv_pilot_api` → `paqueteria_app`, `pv_pilot_worker` → `paqueteria_worker` and `pv_pilot_realtime` →
   `paqueteria_realtime` as `LOGIN NOINHERIT NOBYPASSRLS` with exactly one membership. It receives
   **SCRAM-SHA-256 verifiers only**, so no plaintext runtime password reaches PostgreSQL or its logs.
+  MDM-001 route S2 (S6 "Nadie la ve ni la teclea"): while the `azure-pilot` variable `PILOT_MASTER_DATA_LOADS` is
+  `enabled`, the workflow also passes `jobs.bicep` `masterDataLoads=true`, and the job also receives the verifier of the
+  operator login `pv_pilot_master_data` → `paqueteria_master_data_loader` and creates or re-keys it the same way; on the
+  first run without it, it drops that login (§6.8).
+- `job-pv-pilot-mdm` (MDM-001 route S2, "Contenedor privado + job") runs `master-data-load` as `pv_pilot_master_data`
+  with its own identity `id-pv-pilot-mdm`, which reads its one Key Vault secret and the reviewed file from the private
+  `master-data` container. Every deployment updates it to the run's db-ops image, but the workflow never starts it: the
+  owner starts each run with its own arguments (§6.8). Its template arguments name no file, so a run without them stops
+  at its command line (exit 2) before it reads anything.
 - RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12 (owner: "Rol propio y mínimo (Recommended)"): the API runs the
   realtime outbox dispatchers in process (`Realtime__OutboxDispatcher__Provider=PostgreSql`) with its **own**
   login, `pv_pilot_realtime`, never the Worker's. Its role `paqueteria_realtime` (NOLOGIN NOBYPASSRLS, created by
@@ -201,7 +211,7 @@ Every secret lives only in Key Vault. The vault firewall denies public traffic (
 
 Container Apps Key Vault *references* are **not used**. The platform, not the app, resolves those, and
 there is a public report that they fail behind such a firewall (microsoft/azure-container-apps#1287).
-Instead, API, Worker and the three database jobs read their secrets **themselves** at startup, from
+Instead, API, Worker and the four database jobs read their secrets **themselves** at startup, from
 inside the VNet, with their managed identity (`AZURE_CLIENT_ID`). They use the ADP-001 Key Vault
 secrets source ("Key Vault secrets read by the application" in
 `docs/development/adp-001-production-adapters.md`):
@@ -222,7 +232,8 @@ Guard P06 checks three things:
 | API (`id-pv-pilot-api`) | `pg-api-runtime-connection` → `ConnectionStrings:Paqueteria`; `authcenter-paquetenvia-client-secret` → `AuthCenter:ClientSecret`; `paquetenvia-email-lookup-key-1` → `EmailLookup:Keys:1`; `google-maps-api-key` → `Locations:GoogleMaps:ApiKey`; `public-tracking-link-key` → `PublicTracking:LinkKeys:1`; `pg-realtime-runtime-connection` → `ConnectionStrings:PaqueteriaRealtime` (the in-process realtime dispatchers; never the Worker's connection); `paquetenvia-telemetry-pseudonym-key-1` → `TelemetryPseudonym:Keys:1` (OBS-003) |
 | Worker (`id-pv-pilot-worker`) | `pg-worker-runtime-connection` → `ConnectionStrings:PaqueteriaWorker` and `ConnectionStrings:Paqueteria` (one secret, read once, mapped to both keys); `paquetenvia-telemetry-pseudonym-key-1` → `TelemetryPseudonym:Keys:1` (OBS-003) |
 | Migrate and verify jobs (`id-pv-pilot-migrate`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION` |
-| Logins job (`id-pv-pilot-logins`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION`; `pg-api-login-verifier` → `PAQUETERIA_API_LOGIN_VERIFIER`; `pg-worker-login-verifier` → `PAQUETERIA_WORKER_LOGIN_VERIFIER`; `pg-realtime-login-verifier` → `PAQUETERIA_REALTIME_LOGIN_VERIFIER` |
+| Logins job (`id-pv-pilot-logins`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION`; `pg-api-login-verifier` → `PAQUETERIA_API_LOGIN_VERIFIER`; `pg-worker-login-verifier` → `PAQUETERIA_WORKER_LOGIN_VERIFIER`; `pg-realtime-login-verifier` → `PAQUETERIA_REALTIME_LOGIN_VERIFIER`; only while `masterDataLoads`: `pg-master-data-login-verifier` → `PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER` |
+| Master-data job (`id-pv-pilot-mdm`) | `pg-master-data-connection` → `PAQUETERIA_MASTER_DATA_CONNECTION` (its *Key Vault Secrets User* assignment, like the logins job's on the verifier, exists only while `masterDataLoads`: before the owner first opts in neither secret exists) |
 
 The GitHub runner is outside the VNet. `deploy/azure/pilot/kv-firewall.sh` opens a temporary `/32`
 rule for the runner's public IP only around its secret reads and writes, and an `always()` step closes
@@ -240,6 +251,8 @@ new PostgreSQL server (OPS-002-RESTORE-FOLLOWS-SERVER-2026-10-20), and starts ei
 | `pg-migrate-connection` | workflow (every run, derived from the admin password and the server in service, `postgresHost`) | migrate, logins and verify jobs |
 | `pg-api-runtime-connection` / `pg-worker-runtime-connection` / `pg-realtime-runtime-connection` | workflow (generated once, 64 hex chars; again with `rotate_runtime_logins` or when its host is not the server in service) | API / Worker / API realtime dispatchers |
 | `pg-api-login-verifier` / `pg-worker-login-verifier` / `pg-realtime-login-verifier` | workflow (SCRAM of the above) | logins job (its own identity) |
+| `pg-master-data-connection` | workflow, only while `PILOT_MASTER_DATA_LOADS` is `enabled` (generated once, 64 hex chars, login `pv_pilot_master_data`; again with `rotate_runtime_logins` or when its host is not the server in service); kept, unused, after the owner opts out | master-data job (its own identity) |
+| `pg-master-data-login-verifier` | workflow (SCRAM of the above, same rule) | logins job, only while `masterDataLoads` |
 | `paquetenvia-email-lookup-key-1` | workflow (generated once: 32 random bytes, base64) | API (`EmailLookup__Keys__1`) |
 | `authcenter-paquetenvia-client-secret` | **owner** (AuthCenter hands it over once) | API (`AuthCenter__ClientSecret`) |
 | `google-maps-api-key` | **owner** (Google Cloud Console, GATE-003-PROVIDER-GOOGLE) | API (`Locations__GoogleMaps__ApiKey`) |
@@ -1119,6 +1132,10 @@ Details, format and error codes: `docs/development/mdm-001-master-data-loader.md
     so that switching `defaultAction` to `Deny` later keeps the workloads' access and cuts off only
     browsers.
   - A private endpoint (about 7.30 USD per month) would not help: phones are not in the VNet.
+  - The private `master-data` container (MDM-001 route S2) has one role: *Storage Blob Data Contributor* for
+    `id-pv-pilot-mdm`, the smallest allowlisted role that can read a file and delete it (`--delete-after-load`). The API
+    can sign user-delegation SAS only within its own roles, and it has none on that container, so no SAS it signs
+    reaches it. The owner uploads with a temporary role of their own (§6.8).
 - **Key Vault (PILOT-KEYVAULT-PRIVATE-APP-READ):** `defaultAction: Deny`, `bypass: None`, and only the
   Container Apps subnet admitted.
   - The apps and jobs read their secrets themselves with their managed identities (§4).
@@ -1139,11 +1156,11 @@ Details, format and error codes: `docs/development/mdm-001-master-data-loader.md
 
 ## 8. Static guards (`tools/azr-001/env001_pilot_guards.py`)
 
-The 28 guards (P00–P27) run on the compiled ARM output, the workflow, the pilot Dockerfiles and the restore drill
+The 29 guards (P00–P28) run on the compiled ARM output, the workflow, the pilot Dockerfiles and the restore drill
 script:
 
-- **Resources:** only authorized resource types and exactly six workloads. Redis, Azure SignalR,
-  Front Door and PostgreSQL firewall rules are rejected.
+- **Resources:** only authorized resource types and exactly seven workloads (since MDM-001, `job-pv-pilot-mdm`). Redis,
+  Azure SignalR, Front Door and PostgreSQL firewall rules are rejected.
 - **Workflow:**
   - `workflow_dispatch` only, `permissions: {}`, the `azure-pilot` environment and concurrency, and
     every third-party action pinned by SHA.
@@ -1152,17 +1169,21 @@ script:
   - Every job that runs a guard tool first sets up Python and installs `PyYAML==6.0.3` (P20).
 - **Secrets and settings:**
   - Secrets come only from Key Vault, read by the application. The per-workload mappings equal the per-secret RBAC, and there are no Container Apps secrets or `secretRef`.
+    The master-data verifier mapping of the logins job is an opt-in mapping: P06 compares it with its own RBAC array
+    (`masterDataVerifierSecretNames`), and P28 checks that only `masterDataLoads` adds it.
     P06 includes `TelemetryPseudonym:Keys:1` for the API and the Worker and treats `TelemetryPseudonym__Keys__*` as
     sensitive, so the key can never be a plain setting.
   - Workloads run as `Production`/`PILOT_REAL_PEOPLE`, with no Mock or Synthetic values.
 - **Replicas and migrations:** a single API and Worker replica on `InProcess`. Migrations run only
-  through the canonical migrator jobs, and the pilot db-ops image contains no DevSeed.
+  through the canonical migrator jobs (`apply`, `runtime-logins`, `assert` and `master-data-load`, each manual and
+  without retries), and the pilot db-ops image contains no DevSeed.
 - **Routing:** the exact same-origin rules, with internal ingress for API and Web.
 - **Data services:**
   - PostgreSQL is private, version 18, with ≥ 7-day backups, secure transport and the extension
     allowlist, in a VNet-injected Consumption environment.
   - Storage flags and Defender scanning are set. Blob versioning is off, and blob and container soft delete are on
-    for exactly 30 days with no permanent delete (P12, ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20).
+    for exactly 30 days with no permanent delete (P12, ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20). The blob containers
+    are exactly `proofs` and `master-data`, both private.
   - Key Vault denies public traffic (only the Container Apps subnet, no bypass, no standing IP rule) and has RBAC, purge protection and wrap-only RSA keys of at least 3072 bits.
 - **RBAC:** role assignments stay within the allowlist.
 - **Cost:** the 100 USD budget exists and the log cap is set.
@@ -1266,6 +1287,31 @@ script:
   commit are built; a push over an existing locked tag is refused and stops the step; a tag that does not read back
   locked on the digest stops it; a failing registry read stops it before any build; a failed build stops it; a
   checkout other than `tested_git_sha` stops it before the registry.
+- **Master-data job, container and opt-in login (P28, MDM-001 route S2):**
+  - `jobs.bicep` takes the bool `masterDataLoads`, `false` by default. `job-pv-pilot-mdm` runs as `id-pv-pilot-mdm`
+    only (image pull, Key Vault and Blob Storage); no other workload uses that identity. It is manual, with one replica
+    and no retries, schedule or event trigger, and runs exactly
+    `dotnet /app/migrator/Paqueteria.DatabaseMigrator.dll master-data-load --connection-env PAQUETERIA_MASTER_DATA_CONNECTION`:
+    no file, blob, hash, organization or flag in the template;
+  - the logins job appends the variable `loginsMasterDataVerifierEnv` (exactly mapping 4,
+    `pg-master-data-login-verifier` → `PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER`) only as
+    `if(parameters('masterDataLoads'), ..., createArray())`, and no workload names that secret elsewhere; the two
+    *Key Vault Secrets User* loops on the master-data secrets carry the condition `[parameters('masterDataLoads')]`,
+    one for the logins identity on the verifier and one for `id-pv-pilot-mdm` on its connection;
+  - `platform.bicep` declares the private `master-data` container (only `publicAccess: None`) in the pilot account, so
+    the account's soft delete covers it; the only role on it is *Storage Blob Data Contributor* for `id-pv-pilot-mdm`,
+    which holds no other role than that, AcrPull and its Key Vault secret;
+  - the deploy job reads `PILOT_MASTER_DATA_LOADS` once and accepts only empty, `enabled` or `disabled` before
+    `azure/login`; the connections step writes `pg-master-data-connection` and `pg-master-data-login-verifier` only
+    inside its `enabled` branch, with a generated password, a SCRAM verifier and the same keep, rotate and server rules
+    as a runtime login, never touching `runtime_logins_changed`, and reports `master_data_loads`; no other step names
+    those secrets; stage 3 passes that output (only `true` or `false`) as `masterDataLoads`; and the workflow starts
+    only the migrate, logins and verify jobs, never `job-pv-pilot-mdm`.
+
+  The unit tests also run the connections step (opted out, opting in, kept, rotated, another server, a missing
+  verifier, opting out again), stage 3 (the parameter reaches the deployment, the master-data job is never started,
+  any other value stops before Azure) and the input check with a stand-in `az`, and mutate the compiled templates and
+  the workflow for every rule above.
 
 The unit tests compile the real templates whenever the pinned Bicep CLI is present (the azr-static CI
 job installs it). They mutate the ARM output to prove that each guard fails closed.
@@ -1278,7 +1324,7 @@ The AZR-001 guards only glob `deploy/azure/*` and never read `deploy/azure/pilot
 **Verified without Azure:**
 
 - `bicep build` and `bicep lint` pass with the pinned v0.47.16, with no warnings.
-- 28/28 pilot guards (P00–P27) and 31/31 AZR-001 guards pass, along with the guard unit tests and the CI
+- 29/29 pilot guards (P00–P28) and 31/31 AZR-001 guards pass, along with the guard unit tests and the CI
   tooling tests. The gitleaks scan was not re-run for OBS-002.
 - The SCL-007 PostgreSQL connection and resource alerts build and lint with no diagnostic, and P21 pins them.
 - The OBS-002 alert and workbook queries parse and type-check offline (Kusto language service).
