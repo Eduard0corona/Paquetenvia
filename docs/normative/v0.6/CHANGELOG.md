@@ -1,5 +1,36 @@
 # Changelog
 
+## Remediación de seguridad NuGet y web: Microsoft.Bcl.Cryptography 10.0.16, YamlDotNet 18.1.2 y Next.js 16.4.5 (SEC-2026-17-NUGET-REMEDIATION-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T1, T4 y T6), registradas en
+  `decision-log.md` con sus contextos, las preguntas, los textos de las opciones y las opciones no elegidas: T1
+  "Remediar con la tabla (Recommended)", T4 "Ampliar la tabla (Recommended)" y T6 "Admitir rolldown 1.1.8
+  (Recommended)", por la ruta de SEC-2026-15.
+- Desde el 2026-12-10 todo PR fallaba en `dotnet restore` (NU1903) por GHSA-jhxf-6qff-p2jg (CVE-2026-128145, alto) en
+  `Microsoft.Bcl.Cryptography` 10.0.2, transitivo de `Microsoft.IdentityModel` 8.19.2. Al aplicar esa tabla aparecieron
+  GHSA-r5w3-c3gf-w53h (CVE-2026-142212, alto) en `YamlDotNet` 18.1.0 y trece avisos web sin seguimiento (dos
+  críticos). Como REL-000 toma un solo id de remediación por corrida, una sola autorización cubre NuGet y web, como
+  SEC-2026-08. Issue #370.
+- NuGet: pin central nuevo `Microsoft.Bcl.Cryptography` 10.0.16 y `YamlDotNet` 18.1.0 → 18.1.2. Seis lockfiles
+  regenerados con `dotnet restore --force-evaluate`; en UnitTests la regeneración además quita una arista vieja de
+  un nodo `Project` (`notifications.infrastructure` → `Locations.Application`, desde NTF-005), sin paquete ni versión.
+- Web: `next` y `eslint-config-next` 16.4.1 → 16.4.5, con la arista de Sharp re-anclada a `next@16.4.5>sharp` (Sharp
+  sigue en 0.35.5), y overrides nuevos para vite 8.1.7, cross-spawn 7.1.1, ws 7.5.14 y semver 6.3.2 y 7.8.6. El
+  lockfile, regenerado con pnpm 11.15.1, sigue con 475 paquetes, ninguno nuevo; `rolldown` y sus 15 bindings pasan de
+  1.1.5 a 1.1.8 porque `vite` 8.1.7 pide `~1.1.7` (T6), y el rango peer de `vite` que anota para `vitest` y
+  `@vitest/mocker` pasa a `8.1.7`.
+- minimatch GHSA-c859-jr93-m5j4 (moderado, sólo lint, sin versión 10.x corregida) queda aceptado como aviso conocido
+  junto al de SEC-2026-16, en su propia autorización activa `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` (Issue #371); la
+  aceptación de SEC-2026-16 sólo se revinculó al hash nuevo del lockfile.
+- REL-000: un validador de grafo exacto para ambos ecosistemas (`validate_dotnet_web_remediation_diff`), dos
+  vinculaciones base para las aceptaciones de minimatch, la arista vieja declarada y pruebas. Audit base 17 (2
+  críticos, 5 altos, 10 moderados); rama, sólo los dos de minimatch; NuGet 0. Nota:
+  `docs/development/rel-000-internal-release.md`.
+- Fusionada en `main` por #372 (a9c81ec), retirada a `historical_remediations` en `main` por #373 (2fbd6a7) y
+  sincronizada a `development` por #374 (2380abb). Este PR sólo agrega la fila del decision-log y esta entrada. Siguen,
+  en PRs aparte: T5 (SDK 10.0.116) y T7 (corregir ambos avisos de minimatch moviendo typescript-eslint).
+- Sin cambios en código de la aplicación, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni permisos.
+
 ## Operación: infraestructura del piloto para cargar datos maestros (MDM-001-PILOT-INFRA-2026-12-23, AI-08 MDM-001) — 2026-12-23
 
 - Respuesta literal del project owner (ronda T, pregunta T3, 2026-12-23), registrada en `decision-log.md` con el contexto de
