@@ -31,6 +31,28 @@
   en PRs aparte: T5 (SDK 10.0.116) y T7 (corregir ambos avisos de minimatch moviendo typescript-eslint).
 - Sin cambios en código de la aplicación, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni permisos.
 
+## Operación: infraestructura del piloto para cargar datos maestros (MDM-001-PILOT-INFRA-2026-12-23, AI-08 MDM-001) — 2026-12-23
+
+- Respuesta literal del project owner (ronda T, pregunta T3, 2026-12-23), registrada en `decision-log.md` con el contexto de
+  la ronda, la pregunta, la respuesta, el texto de la opción y la opción no elegida: T3 "Construirla ya (Recommended)". Para
+  la infraestructura y la documentación de operación de la ruta S2 de MDM-001 reemplaza la espera a NTF-008 que registró
+  S8; el borrador #323 (NTF-008) no se toca y, cuando el owner lo libere, se le integra `development`.
+- Infraestructura (#368): identidad `id-pv-pilot-mdm`; contenedor privado `master-data` en la cuenta de almacenamiento que
+  ya existe (mismo borrado temporal de 30 días, Defender y acceso solo con Entra), con *Storage Blob Data Contributor* solo
+  para esa identidad; job manual `job-pv-pilot-mdm` (sin reintentos) que corre `master-data-load` sin archivo ni opciones
+  en la plantilla, con su propio secreto `pg-master-data-connection`; parámetro `masterDataLoads` de `jobs.bicep`.
+- Flujo de despliegue: la variable `PILOT_MASTER_DATA_LOADS` del environment `azure-pilot` (vacía, `enabled` o
+  `disabled`). Solo con `enabled` genera la contraseña del login de operador `pv_pilot_master_data` (nadie la ve, S6), su
+  cadena de conexión y su verificador SCRAM, y el job de logins crea el login; sin ella lo elimina. El flujo nunca arranca
+  el job de datos maestros. Guardas P01, P06, P07, P09, P12 y la nueva P28, con sus pruebas.
+- Runbook del owner en README §6.8: activar y desplegar, `master-data-gate REAL` una vez, subir el archivo revisado con un
+  rol temporal, calcular su SHA-256, prueba y luego carga real (primero las ciudades), quitar el rol, desactivar y
+  desplegar. Dice dónde quedan las referencias de cada corrida (Log Analytics, la fila de auditoría `MASTER_DATA_LOADED`
+  y el nombre de la ejecución) y que un archivo borrado sigue 30 días en el borrado temporal. `bootstrap.md` y la guía de
+  la sección A agregan la variable. Los perfiles de repartidor siguen bloqueados mientras GATE-007 esté abierto.
+- Sin cambios en contratos normativos, AI-05, AI-06, AI-18, roles, permisos de la base, migraciones ni flujos entre
+  módulos. Los roles del deployer y su condición ABAC no cambian.
+
 ## Seguridad: evento de seguridad para lecturas entre organizaciones rechazadas (REL-001-CROSS-TENANT-SECURITY-EVENT-2026-11-06, AI-08 REL-001) — 2026-11-06
 
 - Respuesta literal del project owner (ronda S continuación, pregunta S4, 2026-11-06), registrada en `decision-log.md`

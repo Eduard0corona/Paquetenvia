@@ -302,6 +302,7 @@ En la misma pantalla del environment → *Environment variables → Add variable
 | `PILOT_GATE_012_DECISION` | Sí | `GATE-012-PILOT-SCOPE` | fila válida en `decision-log.md` |
 | `PILOT_GATE_007_DECISION` | Sí | `<ID_FILA_GATE-007>` (ver 0.1; hoy no existe) | fila válida en `decision-log.md`; `GATE-007-PRIVACY-DRAFT` se rechaza |
 | `PILOT_POSTGRES_SERVER_NAME` | No | **No la crees ahora.** Vacía (o sin crear) significa el primer servidor de la base. Solo se llena después de una restauración real, con el nombre que imprime el comando (paso 7.7) | vacía, o el nombre del primer servidor seguido de partes `-` en minúsculas y números (máximo 63 caracteres), y el servidor debe existir |
+| `PILOT_MASTER_DATA_LOADS` | No | **No la crees ahora.** Vacía (o sin crear) equivale a `disabled`. Ponla en `enabled` solo mientras vayas a cargar datos maestros (zonas, tarifas y, tras GATE-007, perfiles de repartidor) y regrésala a `disabled` al terminar (README §6.8, en inglés) | vacía, `enabled` o `disabled`; cualquier otro valor detiene el deploy |
 
 Nota: `PILOT_TRACKING_SUPPORT_URL` se compila dentro de la imagen web como
 `NEXT_PUBLIC_TRACKING_SUPPORT_URL` (build-arg del workflow). Cambiarla requiere un commit nuevo: un run de un commit

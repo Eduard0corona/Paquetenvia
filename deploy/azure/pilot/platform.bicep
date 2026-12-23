@@ -159,6 +159,7 @@ var pullIdentityNames = [
   'id-pv-pilot-web'
   'id-pv-pilot-migrate'
   'id-pv-pilot-logins'
+  'id-pv-pilot-mdm'
 ]
 
 resource pullIdentities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = [for name in pullIdentityNames: {
@@ -274,6 +275,19 @@ resource proofsContainer 'Microsoft.Storage/storageAccounts/blobServices/contain
   }
 }
 
+// MDM-001 route S2 ("Contenedor privado + job", MDM-001-DRIVER-SUB-2026-11-06; built without waiting for NTF-008 by owner
+// answer T3, MDM-001-PILOT-INFRA-2026-12-23): the owner uploads each reviewed master-data file here with a temporary role of
+// their own, and job-pv-pilot-mdm reads it with its managed identity (README §6.8). Private like `proofs` and in the same
+// account, so the account's settings apply unchanged: no anonymous or shared-key access, Defender scans each upload, and the
+// 30-day blob and container soft delete above also keeps a file the job deletes with --delete-after-load for 30 days.
+resource masterDataContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-01-01' = {
+  parent: blobService
+  name: 'master-data'
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
 resource defenderForStorage 'Microsoft.Security/defenderForStorageSettings@2025-01-01' = {
   name: 'current'
   scope: storage
@@ -330,6 +344,24 @@ resource workerProofsTagReader 'Microsoft.Authorization/roleAssignments@2022-04-
   properties: {
     roleDefinitionId: blobTagReaderRoleDefinitionId
     principalId: workerIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// MDM-001 route S2: the master-data job's identity holds one storage role, on the master-data container only. Storage Blob
+// Data Contributor is the smallest role of the pilot allowlist (guard P14) that can read a blob and also delete it, which
+// --delete-after-load needs; Storage Blob Data Reader cannot delete. No other workload holds a role on this container, and
+// this identity holds none on `proofs` or on the account.
+resource masterDataJobIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
+  name: 'id-pv-pilot-mdm'
+}
+
+resource masterDataJobContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(masterDataContainer.id, masterDataJobIdentity.id, roles.storageBlobDataContributor)
+  scope: masterDataContainer
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.storageBlobDataContributor)
+    principalId: masterDataJobIdentity.properties.principalId
     principalType: 'ServicePrincipal'
   }
 }
