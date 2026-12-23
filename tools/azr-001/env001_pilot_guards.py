@@ -1898,8 +1898,9 @@ MASTER_DATA_RBAC = {
     "masterDataVerifierSecretNames": ([MASTER_DATA_VERIFIER_SECRET], "id-pv-pilot-logins"),
     "masterDataSecretNames": ([MASTER_DATA_CONNECTION_SECRET], MASTER_DATA_IDENTITY),
 }
-KEY_VAULT_SECRETS_USER = "4633458b-17de-408a-b874-0445c86b69e6"
-STORAGE_BLOB_DATA_CONTRIBUTOR = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+# Built-in role ids, taken by name from the P14 allowlist.
+VAULT_READER_ROLE = next(role for role, label in ALLOWED_ROLE_IDS.items() if label == "Key Vault Secrets User")
+BLOB_CONTRIBUTOR_ROLE = next(role for role, label in ALLOWED_ROLE_IDS.items() if label == "Storage Blob Data Contributor")
 MASTER_DATA_CONTAINER_SCOPE = ("[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', "
                                f"format('stpvpilot{{0}}', take(variables('suffix'), 13)), 'default', '{MASTER_DATA_CONTAINER}')]")
 MASTER_DATA_VARIABLE_ENV = f"${{{{ vars.{MASTER_DATA_VARIABLE} }}}}"
@@ -1973,7 +1974,7 @@ def _master_data_template_failures(ctx: Context) -> list[str]:
             failures.append(f"jobs.{variable} must be exactly {secrets}")
         if len(loops) != 1 or loops[0].get("condition") != MASTER_DATA_CONDITION \
                 or _identity_reference(principal) not in str((loops[0].get("properties", {}) or {}).get("principalId", "")) \
-                or _resolve_role_id(str((loops[0].get("properties", {}) or {}).get("roleDefinitionId", "")), variables) != KEY_VAULT_SECRETS_USER:
+                or _resolve_role_id(str((loops[0].get("properties", {}) or {}).get("roleDefinitionId", "")), variables) != VAULT_READER_ROLE:
             failures.append(f"one Key Vault Secrets User assignment for {principal} must loop over jobs.{variable} with "
                             f"condition {MASTER_DATA_CONDITION}")
     for template, assignment in ctx.resources("Microsoft.Authorization/roleAssignments"):
@@ -1992,7 +1993,7 @@ def _master_data_template_failures(ctx: Context) -> list[str]:
     platform_variables = ctx.templates.get("platform", {}).get("variables", {}) or {}
     if len(scoped) != 1 or "condition" in scoped[0] or "copy" in scoped[0] \
             or _identity_reference(MASTER_DATA_IDENTITY) not in str((scoped[0].get("properties", {}) or {}).get("principalId", "")) \
-            or _resolve_role_id(str((scoped[0].get("properties", {}) or {}).get("roleDefinitionId", "")), platform_variables) != STORAGE_BLOB_DATA_CONTRIBUTOR:
+            or _resolve_role_id(str((scoped[0].get("properties", {}) or {}).get("roleDefinitionId", "")), platform_variables) != BLOB_CONTRIBUTOR_ROLE:
         failures.append(f"exactly one role on the {MASTER_DATA_CONTAINER} container: Storage Blob Data Contributor for "
                         f"{MASTER_DATA_IDENTITY} (read, and delete for --delete-after-load)")
     for template, assignment in ctx.resources("Microsoft.Authorization/roleAssignments"):
