@@ -701,7 +701,7 @@ build over an existing tag. Every later step still uses the digest, never the ta
 
 Consequences:
 
-- The bases (`mcr.microsoft.com/dotnet/sdk:10.0.101`, `mcr.microsoft.com/dotnet/aspnet:10.0` and
+- The bases (`mcr.microsoft.com/dotnet/sdk:10.0.405`, `mcr.microsoft.com/dotnet/aspnet:10.0` and
   `node:24-bookworm-slim`) stay unpinned by digest, so every new build gets their patches. A patch reaches the pilot only through a build, that is, with a **new commit**: a run of a commit whose
   images are already in the registry reuses them.
 - The same holds for what the web image compiles in: a changed `PILOT_TRACKING_SUPPORT_URL` takes effect with the next

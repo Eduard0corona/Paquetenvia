@@ -8,7 +8,7 @@ How changes move from a task branch to `main`, which workflow validates each ste
 |---|---|---|
 | `feature/*`, `fix/*` | One backlog task per branch/PR | Agents and developers (PRs in **draft**) |
 | `development` | Integration branch | Only merges of PRs validated by PR Validation |
-| `main` | Certified baseline; the only source for `deploy-azure-dev.yml`, `deploy-azure-pilot.yml` and `pilot-readiness.yml` | Only promotion PRs from `development`, the dependency route and authorized security remediations |
+| `main` | Certified baseline; the only source for `deploy-azure-dev.yml`, `deploy-azure-pilot.yml` and `pilot-readiness.yml` | Only promotion PRs from `development`, the dependency route (including the .NET SDK pin) and authorized security remediations |
 
 Nobody pushes directly to `main` or `development`, and nobody rebases or force-pushes shared branches. Only the owner merges.
 
@@ -72,6 +72,17 @@ Dependency changes (`DEPS`: `Directory.Packages.props`, `packages.lock.json` wit
 2. Back-sync PR with head `main` → base `development`. The `classify` job looks up the exact Foundation `push`/`main` run whose `head_sha` equals the `main` head, with all 13 jobs `success`. If it exists, it passes `--certified-main-sha` and the plan becomes `MAIN_BACKSYNC`: every job runs except `rel000`, and `PR Gate` accepts the `DEPS` domain. Without that certification, the plan is `FULL` and `PR Gate` rejects the dependencies.
 
 A lock file that only changes the internal graph (`type: Project`) is proven by content (`NUGET_PROJECT_GRAPH`) and does not count as `DEPS`.
+
+### .NET SDK pin (DOTNET-SDK-10.0.405-2026-12-23)
+
+The SDK version lives in two places that must change together, in one PR:
+
+- `global.json` (`sdk.version`, `rollForward: latestPatch`);
+- the build stage of the four .NET Dockerfiles, `FROM mcr.microsoft.com/dotnet/sdk:<version> AS build` (`deploy/azure/Dockerfile.api`, `Dockerfile.worker`, `Dockerfile.db-ops` and `deploy/azure/pilot/Dockerfile.db-ops`).
+
+They must match because the build stage copies the whole repository, `global.json` included, and the SDK in the image has to satisfy it. Microsoft publishes SDK images only for the newest feature band; for example, the 10.0.1xx images stop at 10.0.103. So the pin is a version that has an image on mcr, and the base stays a tag, not a digest.
+
+`global.json` is in the `DEPS` domain, so PR Gate rejects an SDK change into `development`. It takes the route above: a PR from its own branch to `main` (Foundation 13/13 on the PR and on `push` → `main`), then the back-sync. It needs no REL-000 remediation id or dependency admission. REL-000 does not count `global.json` or a Dockerfile as a dependency file, so it validates the PR in `NORMAL_RELEASE_EVIDENCE`. `tools/ci/main_source_guard.py`, which is not wired into Foundation yet, does not know this route; wiring it must add it. In CI, `actions/setup-dotnet` reads `global.json` and, with `latestPatch`, installs the newest patch of the pinned feature band (`10.0.4xx` for 10.0.405). Local tools ask for the same SDK: `tools/dev-platform.ps1` (`$requiredSdk`), `README.md` and `docs/development/manual-testing.md`.
 
 ### Explicit dependency admission (GOV-DEPENDENCY-ADMISSION-001)
 
