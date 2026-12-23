@@ -1,7 +1,7 @@
 # ENV-001 pilot db-ops image: the canonical DatabaseMigrator only. Unlike the AZR-001 DEV_SYNTHETIC
 # image (deploy/azure/Dockerfile.db-ops) it does not package the synthetic DevSeed tool, because this
 # image runs against the real-people pilot database.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.101 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 COPY . .
 RUN dotnet restore tools/Paqueteria.DatabaseMigrator/Paqueteria.DatabaseMigrator.csproj --locked-mode \

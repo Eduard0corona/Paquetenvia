@@ -39,7 +39,7 @@ $apiUrl = "http://127.0.0.1:5080"
 $workerUrl = "http://127.0.0.1:5081"
 $webUrl = "http://127.0.0.1:3000"
 $applicationDatabaseSuffix = "_dev_platform"
-$requiredSdk = "10.0.101"
+$requiredSdk = "10.0.405"
 $runningOnWindows = $env:OS -eq "Windows_NT"
 
 . (Join-Path $PSScriptRoot "local-environment.common.ps1")
@@ -235,7 +235,7 @@ function Invoke-Doctor {
     if ($failures.Count -gt 0) { throw "Missing required tools: $($failures -join ', ')." }
     $observedSdk = (& $dotnetCommand --version).Trim()
     if (-not (Test-RepositorySdk $observedSdk)) {
-        throw "Expected .NET SDK feature band 10.0.1xx at or above $requiredSdk but resolved $observedSdk."
+        throw "Expected .NET SDK feature band $($requiredSdk -replace '\d\d$', 'xx') at or above $requiredSdk but resolved $observedSdk."
     }
     $expectedNode = (Get-Content (Join-Path $repositoryRoot ".nvmrc") -Raw).Trim().TrimStart('v')
     $observedNode = (& node --version).Trim().TrimStart('v')
