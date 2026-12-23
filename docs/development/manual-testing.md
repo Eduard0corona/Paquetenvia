@@ -7,7 +7,7 @@ proveedores, credenciales ni datos reales.
 
 ## Requisitos y límites de seguridad
 
-- SDK .NET `10.0.101`, Node `24.13.0`, pnpm `11.15.1`, PowerShell 7 y Docker.
+- SDK .NET `10.0.405`, Node `24.13.0`, pnpm `11.15.1`, PowerShell 7 y Docker.
 - `Authentication:Provider=Mock` sólo bajo `Development`.
 - `IdentityBootstrap:Provider=PostgreSql`; roles, tenant y MFA no se aceptan
   desde headers arbitrarios.

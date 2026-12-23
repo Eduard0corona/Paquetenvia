@@ -743,7 +743,7 @@ class GateDecisionTests(unittest.TestCase):
 class NonRootImageTests(unittest.TestCase):
     """P24 (AZR-001-AC-064): the final stage of each of the four pilot images runs as a non-root USER."""
 
-    DOTNET = "FROM mcr.microsoft.com/dotnet/sdk:10.0.101 AS build\nRUN dotnet publish -o /out\n\nFROM mcr.microsoft.com/dotnet/aspnet:10.0\nWORKDIR /app\nCOPY --from=build /out ./\n"
+    DOTNET = "FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build\nRUN dotnet publish -o /out\n\nFROM mcr.microsoft.com/dotnet/aspnet:10.0\nWORKDIR /app\nCOPY --from=build /out ./\n"
     NODE = "FROM node:24-bookworm-slim AS build\nRUN pnpm build\n\nFROM node:24-bookworm-slim\nWORKDIR /app\n"
 
     def setUp(self):
