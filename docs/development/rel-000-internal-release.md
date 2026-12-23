@@ -723,6 +723,116 @@ En `development` las imágenes web ya sólo llevan dependencias de producción (
 incluyen `zod`. En `main` (`9e55771`) ese cambio aún no llegó: una imagen construida desde `main`
 incluye `zod` en `node_modules` y `next start` nunca lo carga.
 
+### Remediación NuGet y web (SEC-2026-17)
+
+`SEC-2026-17-NUGET-WEB` (Issue #370, rama `fix/security-2026-17-nuget-web`, base `49af748`) es una
+sola autorización para los dos ecosistemas, como SEC-2026-08. Desde el 2026-12-10 todo PR fallaba en
+`dotnet restore` con NU1903 por `GHSA-jhxf-6qff-p2jg` (CVE-2026-128145, alto) en
+`Microsoft.Bcl.Cryptography` 10.0.2, transitivo de `Microsoft.IdentityModel` 8.19.2 en cinco
+proyectos. Al aplicar esa tabla aparecieron más avisos sin seguimiento que también dejaban la CI en
+rojo: `GHSA-r5w3-c3gf-w53h` (CVE-2026-142212, alto) en `YamlDotNet` 18.1.0, directo sólo en
+ContractTests, y trece avisos web en el audit real de pnpm 11.15.1 (2 críticos, 3 altos y 8
+moderados). REL-000 toma un solo id de remediación por corrida y falla con cualquier aviso sin
+seguimiento o con un crítico en la rama, así que todo entra en el mismo PR.
+
+El owner decidió T1 "Remediar con la tabla", T4 "Ampliar la tabla" y T6 "Admitir rolldown 1.1.8"
+(2026-12-23). Si salen más avisos que esta tabla corrige, se agregan sin volver a preguntar. La
+tabla:
+
+| Paquete | De | A | Dónde |
+|---|---|---|---|
+| `Microsoft.Bcl.Cryptography` | 10.0.2 | 10.0.16 | pin central nuevo; transitivo en 5 lockfiles |
+| `YamlDotNet` | 18.1.0 | 18.1.2 | `Directory.Packages.props`; ContractTests |
+| `next`, `eslint-config-next` | 16.4.1 | 16.4.5 | `apps/web/package.json`; la arista de Sharp pasa a `next@16.4.5>sharp` |
+| `vite` | 8.1.6 | 8.1.7 | override nuevo `"vite@>=8.0.0 <8.1.7": 8.1.7` |
+| `rolldown` y sus 15 `@rolldown/binding-*` | 1.1.5 | 1.1.8 | sólo lockfile; lo exige `vite` 8.1.7 (T6) |
+| `cross-spawn` | 7.0.6 | 7.1.1 | override nuevo `"cross-spawn@>=7.0.0 <7.1.1": 7.1.1` |
+| `ws` | 7.5.13 | 7.5.14 | override nuevo `"ws@>=7.0.0 <7.5.14": 7.5.14` |
+| `semver` | 6.3.1 y 7.8.5 | 6.3.2 y 7.8.6 | overrides nuevos `"semver@>=6.0.0 <6.3.2"` y `"semver@>=7.0.0 <7.8.6"` |
+| minimatch `GHSA-c859-jr93-m5j4` | — | aceptado como conocido | `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED`, Issue #371 |
+
+- **Mitad NuGet.** `Directory.Packages.props` gana el pin de `Microsoft.Bcl.Cryptography` 10.0.16,
+  en orden alfabético antes de `Microsoft.EntityFrameworkCore`, y la línea de `YamlDotNet` cambia en
+  su lugar. El pin transitivo ya estaba activo (SEC-2026-12). Los seis lockfiles se regeneraron sólo
+  con `dotnet restore --force-evaluate` sobre los proyectos afectados, con el SDK 10.0.101 y con el
+  10.0.116 que usa la CI, byte por byte iguales:
+  - en Identity.Endpoints, Api, ArchitectureTests, IntegrationTests y UnitTests, el nodo de
+    `Microsoft.Bcl.Cryptography` pasa de `Transitive` 10.0.2 a `CentralTransitive` 10.0.16; la arista
+    de `Microsoft.IdentityModel.Tokens` sigue declarando 10.0.2;
+  - en ContractTests, `YamlDotNet` sigue `Direct` y pasa a 18.1.2;
+  - en UnitTests la regeneración además quita una arista vieja de un nodo `Project`:
+    `notifications.infrastructure` ya no referencia `Locations.Application` desde NTF-005
+    (`cf89e77`). No nombra paquete ni versión. La prueba permanente del grafo ignora los nodos
+    `Project`, así que sólo la declara el grafo exacto de esta remediación
+    (`expected_nuget_project_edge_removals`).
+
+  El restore también reescribió los lockfiles de Worker y DatabaseMigrator, que no resuelven ningún
+  paquete de la tabla y sólo perdían esa misma arista; se dejaron como estaban.
+- **Mitad web.** El manifiesto cambia sólo `next` y `eslint-config-next`, en su lugar. El workspace
+  renombra la arista de Sharp y gana los cinco overrides justo antes de ella, como SEC-2026-11 y
+  SEC-2026-15. pnpm 11.15.1 regeneró el lockfile con `pnpm install --lockfile-only`; otra corrida no
+  cambia nada. Siguen 475 paquetes, ninguno nuevo. Se mueven:
+  - `next`, `eslint-config-next` y los diez `@next/*` a 16.4.5;
+  - `vite` a 8.1.7; `vite` 8.1.7 pide `rolldown` `~1.1.7`, así que `rolldown` y sus quince bindings
+    pasan de 1.1.5 a 1.1.8 (sólo llegan por `vitest`, desarrollo; T6);
+  - `cross-spawn` a 7.1.1, `ws` a 7.5.14 y `semver` a 6.3.2 y 7.8.6.
+
+  pnpm aplica el override de `vite` también a los rangos peer: el rango `vite` que el lockfile anota
+  para `vitest@4.1.12` y `@vitest/mocker@4.1.12` pasa a `8.1.7`. Son las dos únicas líneas de
+  metadatos (`expected_lock_metadata_changes`).
+- **Validador.** `validate_dotnet_web_remediation_diff` revisa una vez el alcance de archivos y de
+  dependencias de ambas mitades, y luego:
+  - `validate_nuget_remediation_graph`, extraído sin cambios de comportamiento de la verificación de
+    SEC-2026-12/13: el manifiesto central igual a la base tras las ediciones declaradas y cada
+    lockfile igual a la base tras los movimientos declarados y la arista vieja declarada, con hash
+    exacto por archivo;
+  - `validate_web_remediation_graph`: el manifiesto con los pines en su lugar, el workspace con el
+    renombre y las inserciones, el lockfile con el grafo exacto de SEC-2026-11, la integridad de
+    cada paquete movido igual a la del registro npm, el SHA-256, el conteo, las versiones destino,
+    los pines del importer y Sharp 0.35.5 en su arista. El smoke de Sharp es obligatorio.
+
+  Cualquier otro archivo, línea, nodo, versión, integridad o prerelease falla cerrado. El único
+  archivo de prueba fuera de REL-000 es `tools/ci/test_web_image_dependencies.py`, que nombra la
+  versión de `vite` entre los paquetes de desarrollo.
+- **Avisos de minimatch.** Los dos siguen en ambos audits, aceptados, sólo en desarrollo:
+  - `GHSA-c859-jr93-m5j4` (`minimatch.escape()`, moderado) no tiene versión 10.x corregida y
+    `@typescript-eslint/typescript-estree` 8.64.0 exige `^10.2.2`. Se acepta en su propia
+    autorización activa, `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED`, con la misma forma que SEC-2026-16 y
+    su propio Issue abierto (#371), para que sobreviva al retiro de la remediación. Nunca corre en su
+    propia rama.
+  - SEC-2026-16 revincula sólo el hash de su lockfile (`f944eecd…` → `9bac80f4…`); paquete,
+    versiones, padre y rutas no cambian. Una política de base anterior a SEC-2026-17 puede seguir
+    trayendo, exactamente, la aceptación sobre el lockfile anterior.
+  - `known_advisory_base_bindings` (sólo SEC-2026-17) hace que sólo su propia corrida lea la base con
+    el lockfile anterior, para cada una de las dos aceptaciones.
+  - `@typescript-eslint/typescript-estree` 8.73.0 (2026-11-16) y posteriores ya aceptan minimatch
+    `^11.0.1`, que corrige ambos avisos. El owner decidió (T7, "Corregirlos después") moverlos en un
+    PR de seguridad aparte, después del back-sync de SEC-2026-17, que retirará ambas aceptaciones.
+- **Audits.** Base: 17 avisos (2 críticos, 5 altos, 10 moderados), exactamente los 15 de la tabla y
+  los dos de minimatch. Rama: sólo los dos de minimatch (2 moderados). NuGet: 0 en los 71 proyectos.
+- **Orden.** El de SEC-2026-15: la remediación a `main` con Foundation 13/13, el retiro en `main`
+  (devuelve la línea `REL000_REMEDIATION_ID` de ambos flujos y la entrada de `remediation_issues` del
+  fixture; la aceptación de minimatch sigue activa), el back-sync a `development` y la fila
+  `SEC-2026-17-NUGET-REMEDIATION-2026-12-23` del decision-log en un PR normal a `development`.
+
+Historia de la remediación:
+
+- **Fusión.** Entró a `main` con #372 (merge `a9c81ec`), después de Foundation CI 13/13 en su
+  cabeza `f98423a`; el árbol de ambos commits es el mismo.
+- **Retiro en `main`.** Un PR pequeño a `main` la movió al final de `historical_remediations`,
+  después de la aceptación retirada de braces, con `status` `MERGED`, `tracked_pull_request` 372 y
+  `validated_target_sha` `f98423a`. También devolvió la línea `REL000_REMEDIATION_ID` de ambos
+  flujos a su forma de `49af748` y quitó la entrada de la remediación de `remediation_issues` del
+  fixture. `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` sigue activa junto a SEC-2026-16, con su Issue
+  #371 en `known_advisory_issues`. No tocó `rel000.py` ni archivos normativos. Las pruebas de
+  SEC-2026-17 reproducen ese commit como la autorización activa que fue; la entrada retirada sigue
+  declarando su grafo NuGet, sus líneas de metadatos, sus dos vinculaciones base y la arista vieja,
+  y la política sólo carga con exactamente esos valores.
+- **Después del retiro.** El modo normal juzga el grafo fusionado como contenido de la base: un
+  cambio que no toca dependencias es `CLEAN`, devolver `next` o `YamlDotNet` a su versión anterior
+  falla cerrado, y los dos avisos de minimatch se aceptan sobre el lockfile generado mientras sus
+  Issues (#324 y #371) sigan abiertos.
+
 ### Retiro del aviso conocido de braces (SEC-2026-10)
 
 `SEC-2026-10-BRACES-DOS-TRACKED` (Issue #180, rama `fix/security-2026-10-braces-dos-tracked`, base
