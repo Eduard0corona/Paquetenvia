@@ -1212,6 +1212,194 @@ class WorkflowAppRestartTests(WorkflowStepHarness):
         self.assertTrue(names[index + 1].startswith("Stage 4 - "), names[index + 1])
 
 
+class WorkflowMasterDataCredentialTests(WorkflowStepHarness):
+    """MDM-001 route S2 (S6 "Nadie la ve ni la teclea"): only while PILOT_MASTER_DATA_LOADS is enabled, the connections
+    step writes the operator credential of pv_pilot_master_data (a generated password in pg-master-data-connection, its
+    SCRAM verifier in pg-master-data-login-verifier), keeps it while its host is the server in service, regenerates it
+    with rotate_runtime_logins or on another server, never restarts the apps for it and reports master_data_loads. Opted
+    out, it writes nothing and leaves an earlier credential alone. No value is printed except inside ::add-mask::."""
+
+    HOST = "pg-pv-pilot-abcdefghijklm.postgres.database.azure.com"
+    NEW_HOST = "pg-pv-pilot-abcdefghijklm-r202610201310.postgres.database.azure.com"
+    SECRETS = ("pg-master-data-connection", "pg-master-data-login-verifier")
+
+    def setUp(self):
+        super().setUp()
+        self.step = workflow_step(lambda s: s.get("id") == "connections")
+        self.put_secret("pg-admin-password", "Pv1-" + "a" * 54)
+        for name in ("authcenter-paquetenvia-client-secret", "google-maps-api-key", "public-tracking-link-key",
+                     "paquetenvia-telemetry-pseudonym-key-1"):
+            self.put_secret(name, f"owner-value-of-{name}-0123456789")
+
+    def run_connections(self, loads: str | None, host: str = HOST, rotate: str = "false") -> subprocess.CompletedProcess:
+        env = dict(VAULT="kv-pvp-test", PGHOST_FQDN=host, PGADMIN_LOGIN="pvpilotadmin", ROTATE_RUNTIME_LOGINS=rotate)
+        if loads is not None:
+            env["PILOT_MASTER_DATA_LOADS"] = loads
+        result = self.run_step(self.step, **env)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assert_no_secret_printed(result)
+        return result
+
+    def credential(self) -> tuple[str, str]:
+        return self.secret("pg-master-data-connection"), self.secret("pg-master-data-login-verifier")
+
+    def has_credential(self) -> list[bool]:
+        return [(self.state / "secrets" / name).exists() for name in self.SECRETS]
+
+    def assert_no_secret_printed(self, result: subprocess.CompletedProcess) -> None:
+        values = [p.read_text(encoding="utf-8") for p in (self.state / "secrets").iterdir()]
+        values += [v.split("Password=", 1)[1].split(";", 1)[0] for v in values if "Password=" in v]
+        for line in (result.stdout + result.stderr).splitlines():
+            if not line.startswith("::add-mask::"):
+                for value in values:
+                    self.assertNotIn(value, line)
+
+    def assert_credential(self, host: str) -> None:
+        connection, verifier = self.credential()
+        self.assertEqual(host, guards.connection_host(connection))
+        password = connection.split("Password=", 1)[1].split(";", 1)[0]
+        self.assertRegex(password, r"^[0-9a-f]{64}$")
+        self.assertEqual(f"Host={host};Database=paqueteria;Username=pv_pilot_master_data;Password={password};Maximum Pool Size=2;"
+                         "Minimum Pool Size=0;SSL Mode=VerifyFull;Timeout=15;Command Timeout=330", connection)
+        iterations, rest = verifier.removeprefix("SCRAM-SHA-256$").split(":", 1)
+        salt = base64.b64decode(rest.split("$", 1)[0])
+        self.assertEqual(verifier, guards.scram_sha256_verifier(password, salt=salt, iterations=int(iterations)))
+
+    def test_opted_out_writes_nothing(self):
+        for loads in (None, "", "disabled"):
+            with self.subTest(loads=loads):
+                self.run_connections(loads)
+                self.assertEqual("false", self.outputs()["master_data_loads"])
+                self.assertEqual([False, False], self.has_credential())
+                self.assertTrue((self.state / "secrets" / "pg-api-runtime-connection").exists())
+
+    def test_opting_in_generates_the_operator_credential_without_restarting_the_apps(self):
+        self.run_connections("disabled")
+        result = self.run_connections("enabled")
+        self.assertEqual({"master_data_loads": "true", "runtime_logins_changed": "false"},
+                         {k: v for k, v in self.outputs().items() if k in ("master_data_loads", "runtime_logins_changed")})
+        self.assert_credential(self.HOST)
+        self.assertIn("Generated the master-data login credential.", result.stdout)
+        password = self.credential()[0].split("Password=", 1)[1].split(";", 1)[0]
+        self.assertIn("::add-mask::" + password, result.stdout.splitlines())
+
+    def test_the_same_server_keeps_the_credential(self):
+        self.run_connections("enabled")
+        before = self.credential()
+        result = self.run_connections("enabled")
+        self.assertEqual(before, self.credential())
+        self.assertNotIn("Generated the master-data login credential.", result.stdout)
+        masks = [line for line in result.stdout.splitlines() if line.startswith("::add-mask::")]
+        self.assertIn("::add-mask::" + before[0], masks)
+        self.assertIn("::add-mask::" + before[0].split("Password=", 1)[1].split(";", 1)[0], masks)
+
+    def test_rotation_another_server_or_a_missing_verifier_regenerates_it(self):
+        self.run_connections("enabled")
+        cases = (
+            ("rotation", dict(rotate="true"), self.HOST),
+            ("another server", dict(host=self.NEW_HOST), self.NEW_HOST),
+            ("missing verifier", dict(host=self.NEW_HOST), self.NEW_HOST),
+        )
+        for name, arguments, host in cases:
+            with self.subTest(name=name):
+                if name == "missing verifier":
+                    (self.state / "secrets" / "pg-master-data-login-verifier").unlink()
+                before = self.secret("pg-master-data-connection")
+                result = self.run_connections("enabled", **arguments)
+                self.assertNotEqual(before, self.credential()[0])
+                self.assert_credential(host)
+                self.assertIn("Generated the master-data login credential.", result.stdout)
+                self.assertEqual(name == "another server",
+                                 "The master-data login credential names another PostgreSQL server" in result.stdout)
+
+    def test_opting_out_leaves_an_earlier_credential_alone(self):
+        self.run_connections("enabled")
+        before = self.credential()
+        calls = self.state / "calls"
+        calls.write_text("", encoding="utf-8")
+        self.run_connections("disabled", rotate="true")
+        self.assertEqual(before, self.credential())
+        self.assertEqual("false", self.outputs()["master_data_loads"])
+        self.assertEqual([], [line for line in calls.read_text(encoding="utf-8").splitlines() if "pg-master-data-" in line])
+
+
+# A stand-in for the Azure CLI as stage 3 calls it: every call is logged to $AZ_STATE/calls (the parameters of a
+# deployment, the job of a start); job executions succeed at once.
+FAKE_AZ_STAGE3 = r'''#!/usr/bin/env python3
+import os, sys
+state = os.environ["AZ_STATE"]
+args = sys.argv[1:]
+def opt(name):
+    return args[args.index(name) + 1] if name in args else None
+with open(os.path.join(state, "calls"), "a", encoding="utf-8") as log:
+    if args[:3] == ["deployment", "group", "create"]:
+        values = []
+        for value in args[args.index("--parameters") + 1:]:
+            if value.startswith("--"):
+                break
+            values.append(value)
+        log.write("deploy " + opt("--name") + " " + " ".join(values) + "\n")
+    elif args[:3] == ["containerapp", "job", "start"]:
+        log.write("start " + opt("--name") + "\n")
+        print(opt("--name") + "-exec1")
+    elif args[:4] == ["containerapp", "job", "execution", "show"]:
+        print("Succeeded")
+    else:
+        print("unexpected az call: " + " ".join(args), file=sys.stderr); sys.exit(9)
+'''
+
+
+class WorkflowStage3Tests(WorkflowStepHarness):
+    """MDM-001 route S2: stage 3 deploys jobs.bicep with masterDataLoads equal to the connections step's
+    master_data_loads (only true or false), then starts the migrate, logins and verify jobs, never job-pv-pilot-mdm."""
+
+    IMAGE = "pvpilotx.azurecr.io/paquetenvia-db-ops@sha256:" + "a" * 64
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "bin" / "az").write_text(FAKE_AZ_STAGE3, encoding="utf-8")
+        self.step = workflow_step(lambda s: '"${RUNNER_TEMP}/arm/jobs.json"' in str(s.get("run", "")))
+        self.assertEqual("${{ steps.connections.outputs.master_data_loads }}", self.step["env"]["MASTER_DATA_LOADS"])
+
+    def run_stage3(self, loads: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+        calls = self.state / "calls"
+        calls.write_text("", encoding="utf-8")
+        result = self.run_step(self.step, DBOPS_IMAGE=self.IMAGE, MASTER_DATA_LOADS=loads)
+        return result, calls.read_text(encoding="utf-8").splitlines()
+
+    def test_the_opt_in_reaches_the_template_and_the_master_data_job_is_never_started(self):
+        for loads in ("true", "false"):
+            with self.subTest(loads=loads):
+                result, calls = self.run_stage3(loads)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual([f"deploy env001-jobs dbOpsImage={self.IMAGE} masterDataLoads={loads}",
+                                  "start job-pv-pilot-migrate", "start job-pv-pilot-logins", "start job-pv-pilot-verify"], calls)
+
+    def test_anything_but_true_or_false_stops_before_azure(self):
+        for loads in ("", "enabled", "True"):
+            with self.subTest(loads=loads):
+                result, calls = self.run_stage3(loads)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("the connections step gave no master_data_loads", result.stdout)
+                self.assertEqual([], calls)
+
+
+class WorkflowInputValidationTests(WorkflowStepHarness):
+    """MDM-001 route S2: PILOT_MASTER_DATA_LOADS is empty, enabled or disabled; anything else stops before Azure."""
+
+    def test_only_empty_enabled_or_disabled_pass(self):
+        step = workflow_step(lambda s: s.get("name") == "Validate inputs and environment variables")
+        base = dict(TESTED_GIT_SHA="0" * 40, CUSTOM_DOMAIN_PHASE="none", AZURE_SUBSCRIPTION_ID="00000000-0000-0000-0000-000000000001",
+                    PILOT_RESOURCE_GROUP="rg-pv-pilot", PILOT_BUDGET_START_DATE="2026-10-01", PILOT_BUDGET_EMAILS="",
+                    PILOT_TRACKING_SUPPORT_URL="")
+        for value, passes in (("", True), ("enabled", True), ("disabled", True), ("Enabled", False), ("true", False), ("enabled ", False)):
+            with self.subTest(value=value):
+                result = self.run_step(step, **base, PILOT_MASTER_DATA_LOADS=value)
+                self.assertEqual(passes, result.returncode == 0, result.stdout)
+                if not passes:
+                    self.assertIn("PILOT_MASTER_DATA_LOADS must be empty, enabled or disabled", result.stdout)
+
+
 # A stand-in for the Azure CLI as the revision check calls it. $AZ_STATE/revisions.json holds, per app, the
 # [latestRevisionName, latestReadyRevisionName] pairs that successive `az containerapp show` calls return, and per
 # "<app>/<revision>" the {active, health, images} states that successive `az containerapp revision show` calls return;
@@ -2940,6 +3128,265 @@ class TemplateGuardTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(1, text.count(old), old)
                 self.assert_fails(27, self.context(workflow_text=text.replace(old, new, 1)), fragment)
+
+    # ------------------------------------------------------------------ MDM-001 route S2 (P01, P06, P09, P12, P28)
+    MDM_IDENTITY = "resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-pv-pilot-mdm')"
+    LOGINS_IDENTITY = "resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-pv-pilot-logins')"
+    MIGRATE_IDENTITY = "resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-pv-pilot-migrate')"
+
+    def master_data_job(self, t):
+        return self.resource(t, "jobs", "Microsoft.App/jobs", "job-pv-pilot-mdm")
+
+    @staticmethod
+    def copy_loop(t, template: str, variable: str):
+        return next(r for r in t[template]["resources"]
+                    if r.get("type") == "Microsoft.Authorization/roleAssignments" and guards._copy_count_variable(r) == variable)
+
+    @staticmethod
+    def master_data_container(t):
+        return next(r for r in t["platform"]["resources"]
+                    if r.get("type") == "Microsoft.Storage/storageAccounts/blobServices/containers" and "'master-data'" in r["name"])
+
+    @staticmethod
+    def master_data_role(t):
+        return next(r for r in t["platform"]["resources"]
+                    if r.get("type") == "Microsoft.Authorization/roleAssignments" and r.get("scope") == guards.MASTER_DATA_CONTAINER_SCOPE)
+
+    def test_the_master_data_job_container_and_opt_in_are_compiled_as_decided(self):
+        """MDM-001 route S2 as compiled: a manual job of its own identity with no source in its arguments, the verifier
+        appended to the logins job and both Key Vault assignments only under `masterDataLoads` (default false), and one
+        private container in the one storage account with one role for the job's identity."""
+        jobs = self.compiled["jobs"]
+        self.assertEqual({"type": "bool", "defaultValue": False}, {k: v for k, v in jobs["parameters"]["masterDataLoads"].items() if k != "metadata"})
+        job = self.master_data_job(self.compiled)
+        self.assertEqual(["master-data-load", "--connection-env", "PAQUETERIA_MASTER_DATA_CONNECTION"],
+                         job["properties"]["template"]["containers"][0]["args"])
+        self.assertEqual(("Manual", 0), (job["properties"]["configuration"]["triggerType"], job["properties"]["configuration"]["replicaRetryLimit"]))
+        self.assertEqual([f"[format('{{0}}', {self.MDM_IDENTITY})]"], list(job["identity"]["userAssignedIdentities"]))
+        logins_env = self.resource(self.compiled, "jobs", "Microsoft.App/jobs", "job-pv-pilot-logins")["properties"]["template"]["containers"][0]["env"]
+        self.assertTrue(logins_env.endswith(", if(parameters('masterDataLoads'), variables('loginsMasterDataVerifierEnv'), createArray()))]"), logins_env[-200:])
+        for variable, principal in (("masterDataVerifierSecretNames", self.LOGINS_IDENTITY), ("masterDataSecretNames", self.MDM_IDENTITY)):
+            loop = self.copy_loop(self.compiled, "jobs", variable)
+            self.assertEqual("[parameters('masterDataLoads')]", loop["condition"])
+            self.assertIn(principal, loop["properties"]["principalId"])
+        for variable in ("migrateSecretReaders", "loginsSecretReaders"):
+            self.assertNotIn("condition", next(r for r in jobs["resources"] if (r.get("copy") or {}).get("name") == variable))
+        self.assertEqual({"publicAccess": "None"}, self.master_data_container(self.compiled)["properties"])
+        role = self.master_data_role(self.compiled)
+        self.assertIn(self.MDM_IDENTITY, role["properties"]["principalId"])
+        self.assertIn("variables('roles').storageBlobDataContributor", role["properties"]["roleDefinitionId"])
+        # The container sits in the one blob service, whose 30-day soft delete (P12) therefore covers its files too.
+        services = [r for r in self.compiled["platform"]["resources"] if r.get("type") == "Microsoft.Storage/storageAccounts/blobServices"]
+        self.assertEqual(1, len(services))
+        self.assertEqual("master-data", guards._container_name(self.master_data_container(self.compiled)))
+
+    def test_p01_p06_p09_p12_know_the_master_data_job_and_container(self):
+        def no_job(t):
+            t["jobs"]["resources"].remove(self.master_data_job(t))
+        self.assert_fails(1, self.context(no_job), "workloads must be exactly")
+
+        def second_job(t):
+            extra = copy.deepcopy(self.master_data_job(t))
+            extra["name"] = "job-pv-pilot-mdm-2"
+            t["jobs"]["resources"].append(extra)
+        self.assert_fails(1, self.context(second_job), "workloads must be exactly")
+
+        def migration_connection(t):
+            self.edit(t, "jobs", "'value', 'pg-master-data-connection')", "'value', 'pg-migrate-connection')")
+        self.assert_fails(6, self.context(migration_connection), "differ from the least-privilege set")
+
+        def verifier_out_of_order(t):
+            for entry in t["jobs"]["variables"]["loginsMasterDataVerifierEnv"]:
+                entry["name"] = entry["name"].replace("__4__", "__5__")
+        self.assert_fails(6, self.context(verifier_out_of_order), "mapping indexes must be 0..n-1")
+
+        def verifier_grant_drift(t):
+            t["jobs"]["variables"]["masterDataVerifierSecretNames"] = ["pg-master-data-login-verifier", "pg-api-login-verifier"]
+        self.assert_fails(6, self.context(verifier_grant_drift), "jobs.masterDataVerifierSecretNames")
+
+        def connection_grant_drift(t):
+            t["jobs"]["variables"]["masterDataSecretNames"] = ["pg-migrate-connection"]
+        self.assert_fails(6, self.context(connection_grant_drift), "jobs.masterDataSecretNames")
+
+        def verifier_always_granted(t):
+            t["jobs"]["variables"]["loginsSecretNames"].append("pg-master-data-login-verifier")
+        self.assert_fails(6, self.context(verifier_always_granted), "jobs.loginsSecretNames")
+
+        def plain_connection(t):
+            t["jobs"]["variables"]["classificationEnv"].append({"name": "PAQUETERIA_MASTER_DATA_CONNECTION", "value": "Host=x"})
+        self.assert_fails(6, self.context(plain_connection), "sensitive setting PAQUETERIA_MASTER_DATA_CONNECTION")
+
+        def other_command(t):
+            self.master_data_job(t)["properties"]["template"]["containers"][0]["args"][0] = "apply"
+        self.assert_fails(9, self.context(other_command), "must run `master-data-load`")
+
+        def retried(t):
+            self.master_data_job(t)["properties"]["configuration"]["replicaRetryLimit"] = 1
+        self.assert_fails(9, self.context(retried), "job-pv-pilot-mdm must be a manual job without retries")
+
+        def public_container(t):
+            self.master_data_container(t)["properties"]["publicAccess"] = "Blob"
+        self.assert_fails(12, self.context(public_container), "every blob container (proofs, master-data) must be private")
+
+        def third_container(t):
+            extra = copy.deepcopy(self.master_data_container(t))
+            extra["name"] = extra["name"].replace("'master-data'", "'exports'")
+            t["platform"]["resources"].append(extra)
+        self.assert_fails(12, self.context(third_container), "blob containers must be exactly ['master-data', 'proofs']")
+
+        def renamed_container(t):
+            container = self.master_data_container(t)
+            container["name"] = container["name"].replace("'master-data'", "'masterdata'")
+        self.assert_fails(12, self.context(renamed_container), "found ['masterdata', 'proofs']")
+
+    def test_p28_master_data_templates_fail_closed(self):
+        job = self.master_data_job
+        container = lambda t: job(t)["properties"]["template"]["containers"][0]  # noqa: E731
+        configuration = lambda t: job(t)["properties"]["configuration"]  # noqa: E731
+
+        def identities(t, keys):
+            job(t)["identity"]["userAssignedIdentities"] = {key: {} for key in keys}
+
+        def append_role(t, scope, principal, variable="storageBlobDataContributor"):
+            role = copy.deepcopy(self.master_data_role(t))
+            role["scope"] = scope
+            role["name"] = role["name"] + "-copy"
+            role["properties"]["principalId"] = f"[reference({principal}, '2024-11-30').principalId]"
+            role["properties"]["roleDefinitionId"] = f"[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').{variable})]"
+            t["platform"]["resources"].append(role)
+
+        def loop_role(t):
+            # The same AcrPull loop, copied over a second list that names the job's identity.
+            loop = copy.deepcopy(self.copy_loop(t, "platform", "pullIdentityNames"))
+            loop["copy"] = {"name": "extra", "count": "[length(variables('extraNames'))]"}
+            t["platform"]["variables"]["extraNames"] = ["id-pv-pilot-mdm"]
+            t["platform"]["resources"].append(loop)
+
+        proofs = guards.MASTER_DATA_CONTAINER_SCOPE.replace("'master-data'", "'proofs'")
+        account = "[resourceId('Microsoft.Storage/storageAccounts', format('stpvpilot{0}', take(variables('suffix'), 13)))]"
+        opt_in = "if(parameters('masterDataLoads'), variables('loginsMasterDataVerifierEnv'), createArray())"
+        mutations = {
+            "opted in by default": (lambda t: t["jobs"]["parameters"]["masterDataLoads"].update(defaultValue=True), "bool that defaults to false"),
+            "opt-in as text": (lambda t: t["jobs"]["parameters"]["masterDataLoads"].update(type="string", defaultValue="false"),
+                               "bool that defaults to false"),
+            "no identity": (lambda t: t["security"]["variables"]["identityNames"].remove("id-pv-pilot-mdm"), "security.identityNames"),
+            "no image pull": (lambda t: t["platform"]["variables"]["pullIdentityNames"].remove("id-pv-pilot-mdm"), "platform.pullIdentityNames"),
+            "migrate identity": (lambda t: identities(t, [f"[format('{{0}}', {self.MIGRATE_IDENTITY})]"]), "must run as id-pv-pilot-mdm only"),
+            "two identities": (lambda t: identities(t, [f"[format('{{0}}', {self.MDM_IDENTITY})]", f"[format('{{0}}', {self.MIGRATE_IDENTITY})]"]),
+                               "must run as id-pv-pilot-mdm only"),
+            "pulls as another identity": (lambda t: configuration(t)["registries"][0].update(identity=f"[{self.MIGRATE_IDENTITY}]"),
+                                          "must pull its image with id-pv-pilot-mdm"),
+            "scheduled": (lambda t: configuration(t).update(triggerType="Schedule", scheduleTriggerConfig={"cronExpression": "0 3 * * *"}),
+                          "manual job of one replica"),
+            "two replicas": (lambda t: configuration(t)["manualTriggerConfig"].update(parallelism=2), "manual job of one replica"),
+            "retries": (lambda t: configuration(t).update(replicaRetryLimit=1), "manual job of one replica"),
+            "a file in the template": (lambda t: container(t)["args"].extend(["--file", "/tmp/reviewed.json"]), "must run exactly"),
+            "a blob in the template": (lambda t: container(t)["args"].extend(["--blob-name", "zones.json"]), "must run exactly"),
+            "delete in the template": (lambda t: container(t)["args"].append("--delete-after-load"), "must run exactly"),
+            "real driver profiles in the template": (lambda t: container(t)["args"].append("--allow-real-driver-profiles"), "must run exactly"),
+            "migration connection": (lambda t: container(t)["args"].__setitem__(2, "PAQUETERIA_MIGRATION_CONNECTION"), "must run exactly"),
+            "other command": (lambda t: container(t).update(command=["/bin/sh", "-c"]), "must run exactly"),
+            "other client id": (lambda t: self.edit(t, "jobs", f"'AZURE_CLIENT_ID', 'value', reference({self.MDM_IDENTITY}",
+                                                    f"'AZURE_CLIENT_ID', 'value', reference({self.LOGINS_IDENTITY}"), "(AZURE_CLIENT_ID)"),
+            "identity on another job": (lambda t: self.resource(t, "jobs", "Microsoft.App/jobs", "job-pv-pilot-verify")["identity"]["userAssignedIdentities"]
+                                        .update({f"[format('{{0}}', {self.MDM_IDENTITY})]": {}}), "job-pv-pilot-verify uses id-pv-pilot-mdm"),
+            "verifier always mapped": (lambda t: self.edit(t, "jobs", opt_in, "variables('loginsMasterDataVerifierEnv')"), "only as if(parameters"),
+            "verifier on another switch": (lambda t: self.edit(t, "jobs", opt_in, opt_in.replace("masterDataLoads", "other")), "only as if(parameters"),
+            "verifier on a second job": (lambda t: self.edit(t, "jobs", "'value', 'PAQUETERIA_MIGRATION_CONNECTION')))]",
+                                                             "'value', 'PAQUETERIA_MIGRATION_CONNECTION')), variables('loginsMasterDataVerifierEnv'))]"),
+                                         "only as if(parameters"),
+            "verifier variable changed": (lambda t: t["jobs"]["variables"]["loginsMasterDataVerifierEnv"][0].update(value="pg-api-login-verifier"),
+                                          "jobs.loginsMasterDataVerifierEnv must be exactly"),
+            "verifier named in a job": (lambda t: self.edit(t, "jobs", "'value', 'pg-realtime-login-verifier')", "'value', 'pg-master-data-login-verifier')"),
+                                        "names pg-master-data-login-verifier outside"),
+            "verifier grant always on": (lambda t: self.copy_loop(t, "jobs", "masterDataVerifierSecretNames").pop("condition"),
+                                         "must loop over jobs.masterDataVerifierSecretNames with condition"),
+            "connection grant always on": (lambda t: self.copy_loop(t, "jobs", "masterDataSecretNames").pop("condition"),
+                                           "must loop over jobs.masterDataSecretNames with condition"),
+            "connection granted to the migrate identity": (
+                lambda t: self.copy_loop(t, "jobs", "masterDataSecretNames")["properties"].update(
+                    principalId=f"[reference({self.MIGRATE_IDENTITY}, '2024-11-30').principalId]"),
+                "for id-pv-pilot-mdm must loop over jobs.masterDataSecretNames"),
+            "connection grant widened": (lambda t: t["jobs"]["variables"]["masterDataSecretNames"].append("pg-migrate-connection"),
+                                         "jobs.masterDataSecretNames must be exactly"),
+            "verifier granted with the runtime verifiers": (lambda t: t["jobs"]["variables"]["loginsSecretNames"].append("pg-master-data-login-verifier"),
+                                                            "on a master-data secret is not conditional on masterDataLoads"),
+            "connection granted to the migrate identity unconditionally": (
+                lambda t: t["jobs"]["variables"]["migrateSecretNames"].append("pg-master-data-connection"),
+                "on a master-data secret is not conditional on masterDataLoads"),
+            "container missing": (lambda t: t["platform"]["resources"].remove(self.master_data_container(t)), "private container master-data"),
+            "container public": (lambda t: self.master_data_container(t)["properties"].update(publicAccess="Container"), "private container master-data"),
+            "container with a policy of its own": (lambda t: self.master_data_container(t)["properties"].update(
+                immutableStorageWithVersioning={"enabled": True}), "private container master-data"),
+            "role on the account": (lambda t: self.master_data_role(t).update(scope=account), "exactly one role on the master-data container"),
+            "reader role": (lambda t: self.master_data_role(t)["properties"].update(
+                roleDefinitionId="[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1')]"),
+                "Storage Blob Data Contributor for id-pv-pilot-mdm"),
+            "role only while opted in": (lambda t: self.master_data_role(t).update(condition="[parameters('x')]"), "exactly one role on the master-data"),
+            "API on the container": (lambda t: append_role(t, guards.MASTER_DATA_CONTAINER_SCOPE,
+                                                           "resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'id-pv-pilot-api')"),
+                                     "exactly one role on the master-data container"),
+            "job identity on the proofs": (lambda t: append_role(t, proofs, self.MDM_IDENTITY), "holds a role in platform.bicep beyond"),
+            "job identity on the account": (lambda t: append_role(t, account, self.MDM_IDENTITY, "storageBlobDelegator"), "holds a role in platform.bicep beyond"),
+            "job identity in a loop of another role": (loop_role, "holds a role in platform.bicep beyond"),
+        }
+        for name, (mutate, fragment) in mutations.items():
+            with self.subTest(name=name):
+                self.assert_fails(28, self.context(mutate), fragment)
+
+    def test_p28_master_data_workflow_fails_closed(self):
+        text = (REPO_ROOT / guards.PILOT_WORKFLOW).read_text(encoding="utf-8")
+        opt_in = 'if [[ "${PILOT_MASTER_DATA_LOADS:-}" == "enabled" ]]; then'
+        output = 'echo "master_data_loads=${master_data_loads}" >> "${GITHUB_OUTPUT}"\n'
+        validation = ('          [[ -z "${PILOT_MASTER_DATA_LOADS}" || "${PILOT_MASTER_DATA_LOADS}" == "enabled" || '
+                      '"${PILOT_MASTER_DATA_LOADS}" == "disabled" ]] || { echo "::error::PILOT_MASTER_DATA_LOADS must be empty, enabled or disabled"; exit 1; }\n')
+        stage3_env = ("          MASTER_DATA_LOADS: ${{ steps.connections.outputs.master_data_loads }}\n        run: |\n"
+                      "          set -euo pipefail\n          [[ \"${DBOPS_IMAGE##*@}\"")
+        verifier = ("printf '%s' \"${password}\" | python3 ./tools/azr-001/env001_pilot_guards.py scram-verifier | tr -d '\\n' > \"${RUNNER_TEMP}/s\"\n"
+                    "              put_secret pg-master-data-login-verifier")
+        written = "only inside `if [[ \"${PILOT_MASTER_DATA_LOADS:-}\" == \"enabled\" ]]; then` and report master_data_loads"
+        never = "never job-pv-pilot-mdm"
+        mutations = {
+            "variable not read": (("PILOT_MASTER_DATA_LOADS: ${{ vars.PILOT_MASTER_DATA_LOADS }}", "PILOT_MASTER_DATA_LOADS: enabled"),
+                                  "must read PILOT_MASTER_DATA_LOADS once"),
+            "read twice": (("      CUSTOM_DOMAIN_PHASE: ${{ inputs.custom_domain_phase }}\n      ROTATE",
+                            "      CUSTOM_DOMAIN_PHASE: ${{ inputs.custom_domain_phase }}\n      X: ${{ vars.PILOT_MASTER_DATA_LOADS }}\n      ROTATE"),
+                           "must read PILOT_MASTER_DATA_LOADS once"),
+            "any value accepted": ((validation, ""), "accept only an empty, enabled or disabled"),
+            "always written": ((opt_in, "if true; then"), written),
+            "written again after the block": ((output, output + "          put_secret pg-master-data-login-verifier \"${RUNNER_TEMP}/s\"\n"), written),
+            "no output": ((output, ""), written),
+            "default output missing": (("          master_data_loads=false\n", ""), written),
+            "apps restarted for it": (('                generate=false\n', '                generate=false\n                changed=true\n'),
+                                      "must not restart the apps"),
+            "server not compared": (('"${master_host}" == "${PGHOST_FQDN}"', '"${master_host}" == "${master_host}"'), "kept like a runtime login"),
+            "rotation ignored": (('if [[ "${ROTATE_RUNTIME_LOGINS}" != "true" ]] && has_secret pg-master-data-connection',
+                                  'if has_secret pg-master-data-connection'), "kept like a runtime login"),
+            "plaintext for the logins job": ((verifier, "printf '%s' \"${password}\" > \"${RUNNER_TEMP}/s\"\n              put_secret pg-master-data-login-verifier"),
+                                             "kept like a runtime login"),
+            "another login": (("Username=pv_pilot_master_data;", "Username=pv_pilot_worker;"), "kept like a runtime login"),
+            "another step names a secret": (('            echo "- custom domain phase:', '            echo "pg-master-data-connection"\n            echo "- custom domain phase:'),
+                                            "names a master-data secret"),
+            "always opted in": (('"masterDataLoads=${MASTER_DATA_LOADS}"', '"masterDataLoads=true"'), "stage 3 must pass masterDataLoads"),
+            "opt-in from the variable": ((stage3_env, stage3_env.replace("${{ steps.connections.outputs.master_data_loads }}", "${{ vars.X }}")),
+                                         "stage 3 must pass masterDataLoads"),
+            "value not checked": (('          [[ "${MASTER_DATA_LOADS}" == "true" || "${MASTER_DATA_LOADS}" == "false" ]] || { echo "::error::the connections step gave no master_data_loads"; exit 1; }\n', ""),
+                                  "stage 3 must pass masterDataLoads"),
+            "job started by the workflow": (("          run_job job-pv-pilot-verify\n", "          run_job job-pv-pilot-verify\n          run_job job-pv-pilot-mdm\n"), never),
+            "job started directly": (("          run_job job-pv-pilot-verify\n",
+                                      "          run_job job-pv-pilot-verify\n          az containerapp job start --name job-pv-pilot-mdm --resource-group \"${PILOT_RESOURCE_GROUP}\"\n"),
+                                     never),
+        }
+        for name, ((old, new), fragment) in mutations.items():
+            with self.subTest(name=name):
+                self.assertEqual(1, text.count(old), old)
+                self.assert_fails(28, self.context(workflow_text=text.replace(old, new, 1)), fragment)
+        # The variable is checked before the first Azure call.
+        late = text.replace(validation, "", 1).replace(
+            '          az account set --subscription "${AZURE_SUBSCRIPTION_ID}"\n',
+            '          az account set --subscription "${AZURE_SUBSCRIPTION_ID}"\n' + validation, 1)
+        self.assertNotEqual(text, late)
+        self.assert_fails(28, self.context(workflow_text=late), "before azure/login")
 
     def restored_server(self, **changes):
         """A restored server as `az resource show --api-version 2024-08-01` describes it (ARM GET)."""
