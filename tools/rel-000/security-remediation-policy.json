@@ -1737,6 +1737,658 @@
       "require_sharp_runtime_smoke": true,
       "prohibited_prereleases": true,
       "manual_lockfile_edits_allowed": false
+    },
+    {
+      "id": "SEC-2026-17-NUGET-WEB",
+      "mode": "SECURITY_REMEDIATION",
+      "status": "MERGED",
+      "authorized_base_sha": "49af7486056e264a00ee4692b2cc0da9e5aac3d8",
+      "authorized_source_branch": "fix/security-2026-17-nuget-web",
+      "validated_target_sha": "f98423a19d0a57e5101c19b07ac0ac0187ce72e4",
+      "tracked_pull_request": 372,
+      "tracked_issue": 370,
+      "tracked_issue_title": "SEC-2026-17: remediate Microsoft.Bcl.Cryptography, YamlDotNet and web dependency advisories",
+      "issue_advisories": {
+        "370": [
+          "GHSA-jhxf-6qff-p2jg",
+          "GHSA-r5w3-c3gf-w53h",
+          "GHSA-mfr8-8qww-v76h",
+          "GHSA-vc7v-qv4w-wrv8",
+          "GHSA-7qx7-33qx-rqx2",
+          "GHSA-f3mh-rxg3-f5g2",
+          "GHSA-pc58-hwjq-p385",
+          "GHSA-rhh4-g77r-r9qj",
+          "GHSA-vvgp-ww4w-46vf",
+          "GHSA-p4f5-76q4-ffq7",
+          "GHSA-ghv9-86vm-4v8m",
+          "GHSA-m6qr-m48x-3xhh",
+          "GHSA-w3gc-668g-rf8f",
+          "GHSA-37g9-w4hg-h9qr",
+          "GHSA-rfgr-cjwv-66j6"
+        ]
+      },
+      "expected_base_advisories": [
+        "GHSA-jhxf-6qff-p2jg",
+        "GHSA-r5w3-c3gf-w53h",
+        "GHSA-mfr8-8qww-v76h",
+        "GHSA-vc7v-qv4w-wrv8",
+        "GHSA-7qx7-33qx-rqx2",
+        "GHSA-f3mh-rxg3-f5g2",
+        "GHSA-pc58-hwjq-p385",
+        "GHSA-rhh4-g77r-r9qj",
+        "GHSA-vvgp-ww4w-46vf",
+        "GHSA-p4f5-76q4-ffq7",
+        "GHSA-ghv9-86vm-4v8m",
+        "GHSA-m6qr-m48x-3xhh",
+        "GHSA-w3gc-668g-rf8f",
+        "GHSA-37g9-w4hg-h9qr",
+        "GHSA-rfgr-cjwv-66j6",
+        "GHSA-c859-jr93-m5j4",
+        "GHSA-g3hv-75wg-m249"
+      ],
+      "expected_base_packages": {
+        "GHSA-jhxf-6qff-p2jg": "Microsoft.Bcl.Cryptography",
+        "GHSA-r5w3-c3gf-w53h": "YamlDotNet",
+        "GHSA-mfr8-8qww-v76h": "next",
+        "GHSA-vc7v-qv4w-wrv8": "next",
+        "GHSA-7qx7-33qx-rqx2": "next",
+        "GHSA-f3mh-rxg3-f5g2": "next",
+        "GHSA-pc58-hwjq-p385": "next",
+        "GHSA-rhh4-g77r-r9qj": "next",
+        "GHSA-vvgp-ww4w-46vf": "next",
+        "GHSA-p4f5-76q4-ffq7": "vite",
+        "GHSA-ghv9-86vm-4v8m": "cross-spawn",
+        "GHSA-m6qr-m48x-3xhh": "cross-spawn",
+        "GHSA-w3gc-668g-rf8f": "cross-spawn",
+        "GHSA-37g9-w4hg-h9qr": "ws",
+        "GHSA-rfgr-cjwv-66j6": "semver",
+        "GHSA-c859-jr93-m5j4": "minimatch",
+        "GHSA-g3hv-75wg-m249": "minimatch"
+      },
+      "expected_base_severities": {
+        "GHSA-jhxf-6qff-p2jg": "high",
+        "GHSA-r5w3-c3gf-w53h": "high",
+        "GHSA-mfr8-8qww-v76h": "moderate",
+        "GHSA-vc7v-qv4w-wrv8": "moderate",
+        "GHSA-7qx7-33qx-rqx2": "moderate",
+        "GHSA-f3mh-rxg3-f5g2": "moderate",
+        "GHSA-pc58-hwjq-p385": "moderate",
+        "GHSA-rhh4-g77r-r9qj": "moderate",
+        "GHSA-vvgp-ww4w-46vf": "moderate",
+        "GHSA-p4f5-76q4-ffq7": "critical",
+        "GHSA-ghv9-86vm-4v8m": "critical",
+        "GHSA-m6qr-m48x-3xhh": "high",
+        "GHSA-w3gc-668g-rf8f": "high",
+        "GHSA-37g9-w4hg-h9qr": "high",
+        "GHSA-rfgr-cjwv-66j6": "moderate",
+        "GHSA-c859-jr93-m5j4": "moderate",
+        "GHSA-g3hv-75wg-m249": "moderate"
+      },
+      "expected_base_totals": {
+        "total": 17,
+        "critical": 2,
+        "high": 5,
+        "moderate": 10,
+        "low": 0
+      },
+      "expected_branch_totals": {
+        "total": 2,
+        "critical": 0,
+        "high": 0,
+        "moderate": 2,
+        "low": 0
+      },
+      "expected_cves": {
+        "GHSA-jhxf-6qff-p2jg": "CVE-2026-128145",
+        "GHSA-r5w3-c3gf-w53h": "CVE-2026-142212",
+        "GHSA-mfr8-8qww-v76h": "CVE-2026-119790",
+        "GHSA-vc7v-qv4w-wrv8": "CVE-2026-119351",
+        "GHSA-7qx7-33qx-rqx2": "CVE-2026-119347",
+        "GHSA-f3mh-rxg3-f5g2": "CVE-2026-119346",
+        "GHSA-pc58-hwjq-p385": "CVE-2026-119348",
+        "GHSA-rhh4-g77r-r9qj": "CVE-2026-119349",
+        "GHSA-vvgp-ww4w-46vf": "CVE-2026-119350",
+        "GHSA-p4f5-76q4-ffq7": "CVE-2026-140097",
+        "GHSA-ghv9-86vm-4v8m": "CVE-2026-137199",
+        "GHSA-m6qr-m48x-3xhh": "CVE-2026-137198",
+        "GHSA-w3gc-668g-rf8f": "CVE-2026-137197",
+        "GHSA-37g9-w4hg-h9qr": "CVE-2026-140009",
+        "GHSA-rfgr-cjwv-66j6": "CVE-2026-137201"
+      },
+      "advisory_affected_ranges": {
+        "GHSA-jhxf-6qff-p2jg": ">=10.0.0 <10.0.16",
+        "GHSA-r5w3-c3gf-w53h": "<18.1.2",
+        "GHSA-mfr8-8qww-v76h": ">=16.3.0 <16.4.5",
+        "GHSA-vc7v-qv4w-wrv8": ">=16.2.0 <16.4.5",
+        "GHSA-7qx7-33qx-rqx2": ">=16.0.0 <16.4.5",
+        "GHSA-f3mh-rxg3-f5g2": ">=16.0.0 <16.4.5",
+        "GHSA-pc58-hwjq-p385": ">=16.0.0 <16.4.5",
+        "GHSA-rhh4-g77r-r9qj": ">=16.0.0 <16.4.5",
+        "GHSA-vvgp-ww4w-46vf": ">=16.4.0 <16.4.5",
+        "GHSA-p4f5-76q4-ffq7": ">=8.0.0 <8.1.7",
+        "GHSA-ghv9-86vm-4v8m": ">=7.0.0 <7.1.0",
+        "GHSA-m6qr-m48x-3xhh": ">=7.0.4 <7.1.0",
+        "GHSA-w3gc-668g-rf8f": ">=7.0.0 <7.1.1",
+        "GHSA-37g9-w4hg-h9qr": ">=7.0.0 <7.5.14",
+        "GHSA-rfgr-cjwv-66j6": ">=6.0.0 <6.3.2 || >=7.0.0 <7.8.6"
+      },
+      "first_patched_versions": {
+        "Microsoft.Bcl.Cryptography": [
+          "10.0.16"
+        ],
+        "YamlDotNet": [
+          "18.1.2"
+        ],
+        "next": [
+          "16.4.5"
+        ],
+        "vite": [
+          "8.1.7"
+        ],
+        "cross-spawn": [
+          "7.1.1"
+        ],
+        "ws": [
+          "7.5.14"
+        ],
+        "semver": [
+          "6.3.2",
+          "7.8.6"
+        ]
+      },
+      "allowed_direct_packages": [
+        "YamlDotNet",
+        "next",
+        "eslint-config-next"
+      ],
+      "allowed_dependency_files": [
+        "Directory.Packages.props",
+        "apps/web/package.json",
+        "apps/web/pnpm-lock.yaml",
+        "apps/web/pnpm-workspace.yaml",
+        "src/Modules/Identity/Identity.Endpoints/packages.lock.json",
+        "src/Paqueteria.Api/packages.lock.json",
+        "tests/Paqueteria.ArchitectureTests/packages.lock.json",
+        "tests/Paqueteria.ContractTests/packages.lock.json",
+        "tests/Paqueteria.IntegrationTests/packages.lock.json",
+        "tests/Paqueteria.UnitTests/packages.lock.json"
+      ],
+      "required_dependency_files": [
+        "Directory.Packages.props",
+        "apps/web/package.json",
+        "apps/web/pnpm-lock.yaml",
+        "apps/web/pnpm-workspace.yaml",
+        "src/Modules/Identity/Identity.Endpoints/packages.lock.json",
+        "src/Paqueteria.Api/packages.lock.json",
+        "tests/Paqueteria.ArchitectureTests/packages.lock.json",
+        "tests/Paqueteria.ContractTests/packages.lock.json",
+        "tests/Paqueteria.IntegrationTests/packages.lock.json",
+        "tests/Paqueteria.UnitTests/packages.lock.json"
+      ],
+      "allowed_non_dependency_files": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/pr-validation.yml",
+        "docs/development/rel-000-internal-release.md",
+        "tests/fixtures/rel-000/security-tracking.json",
+        "tools/ci/test_web_image_dependencies.py",
+        "tools/rel-000/rel000.py",
+        "tools/rel-000/security-remediation-policy.json",
+        "tools/rel-000/test_rel000.py"
+      ],
+      "expected_central_version_changes": {
+        "YamlDotNet": {
+          "from": "18.1.0",
+          "to": "18.1.2"
+        }
+      },
+      "expected_central_version_additions": [
+        {
+          "id": "Microsoft.Bcl.Cryptography",
+          "version": "10.0.16",
+          "before": "Microsoft.EntityFrameworkCore"
+        }
+      ],
+      "central_package_transitive_pinning_required": false,
+      "expected_nuget_package_moves": {
+        "Microsoft.Bcl.Cryptography": {
+          "from_version": "10.0.2",
+          "from_content_hash": "LG9Yll3B5aNpxv0+D47g6LiOiKBIlodhcHdQwcYzo8VeexFLGqx5ymetmA2aBRyo9cCcWsQWrFsdbsr8LvmWDw==",
+          "to_version": "10.0.16",
+          "to_content_hash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA==",
+          "pinned_centrally": true,
+          "lock_files": [
+            "src/Modules/Identity/Identity.Endpoints/packages.lock.json",
+            "src/Paqueteria.Api/packages.lock.json",
+            "tests/Paqueteria.ArchitectureTests/packages.lock.json",
+            "tests/Paqueteria.IntegrationTests/packages.lock.json",
+            "tests/Paqueteria.UnitTests/packages.lock.json"
+          ]
+        },
+        "YamlDotNet": {
+          "from_version": "18.1.0",
+          "from_content_hash": "5K+9KFg2TdTl7VXv88Qzi/0lqK6JFoNP3lRuImPYGRV7K/QYklDyTrj4+A+KAki1JsQi6qKY+hDyY7d6WRqjrw==",
+          "to_version": "18.1.2",
+          "to_content_hash": "tICOyA2dfHxfaz1zYUQuos988sMUk/EMjmZ+BR97Y0I6vdjwSdAsIiZM5ev8abxYc+8Sbej1mYCYT2J3sjJ98w==",
+          "pinned_centrally": false,
+          "lock_files": [
+            "tests/Paqueteria.ContractTests/packages.lock.json"
+          ]
+        }
+      },
+      "expected_nuget_project_edge_removals": {
+        "tests/Paqueteria.UnitTests/packages.lock.json": {
+          "notifications.infrastructure": [
+            "Locations.Application"
+          ]
+        }
+      },
+      "expected_nuget_lockfile_sha256": {
+        "src/Modules/Identity/Identity.Endpoints/packages.lock.json": "3cafb244126ee20db0214ef5295d0f778e2df991eab8b76659e7c9fa5d30397c",
+        "src/Paqueteria.Api/packages.lock.json": "d6c82f188a659cd876803d706510e660ad55226e9c080eafaa088da6b281bc92",
+        "tests/Paqueteria.ArchitectureTests/packages.lock.json": "1ee646cd70ceab7454e93f463c27fb456a11c86d274ad5a0d218b0418377705d",
+        "tests/Paqueteria.ContractTests/packages.lock.json": "752f6c279291fafdcf4c71a19be135daa9523fa4d2364e5dbd9438d3c272c210",
+        "tests/Paqueteria.IntegrationTests/packages.lock.json": "eabbf40c55f5789363c72c77d633ed145fd167a5c30dc2fa0a6a265278010416",
+        "tests/Paqueteria.UnitTests/packages.lock.json": "13c0311acf9a91c14cb42dd06dbf27d4d7b3e1f3e7da2891a2ebaa3e40a3bcef"
+      },
+      "expected_direct_version_changes": {
+        "next": {
+          "from": "16.4.1",
+          "to": "16.4.5"
+        },
+        "eslint-config-next": {
+          "from": "16.4.1",
+          "to": "16.4.5"
+        }
+      },
+      "expected_override_changes": {
+        "next@16.4.1>sharp": {
+          "selector": "next@16.4.5>sharp",
+          "from": "0.35.5",
+          "to": "0.35.5"
+        }
+      },
+      "expected_override_additions": [
+        {
+          "selector": "vite@>=8.0.0 <8.1.7",
+          "to": "8.1.7",
+          "before": "next@16.4.5>sharp"
+        },
+        {
+          "selector": "cross-spawn@>=7.0.0 <7.1.1",
+          "to": "7.1.1",
+          "before": "next@16.4.5>sharp"
+        },
+        {
+          "selector": "ws@>=7.0.0 <7.5.14",
+          "to": "7.5.14",
+          "before": "next@16.4.5>sharp"
+        },
+        {
+          "selector": "semver@>=6.0.0 <6.3.2",
+          "to": "6.3.2",
+          "before": "next@16.4.5>sharp"
+        },
+        {
+          "selector": "semver@>=7.0.0 <7.8.6",
+          "to": "7.8.6",
+          "before": "next@16.4.5>sharp"
+        }
+      ],
+      "allowed_overrides": {
+        "postcss": "8.5.23",
+        "brace-expansion@<1.1.21": "1.1.21",
+        "brace-expansion@>=4.0.0 <5.0.12": "5.0.12",
+        "nanoid@>=3.0.0 <3.3.18": "3.3.18",
+        "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
+        "browserslist@<=4.28.6": "4.28.7",
+        "baseline-browser-mapping@>=2.0.0 <2.11.0": "2.11.0",
+        "source-map-js@<1.2.2": "1.2.2",
+        "zod@<4.6.6": "4.6.6",
+        "vite@>=8.0.0 <8.1.7": "8.1.7",
+        "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
+        "ws@>=7.0.0 <7.5.14": "7.5.14",
+        "semver@>=6.0.0 <6.3.2": "6.3.2",
+        "semver@>=7.0.0 <7.8.6": "7.8.6",
+        "next@16.4.5>sharp": "0.35.5"
+      },
+      "expected_lock_version_replacements": {
+        "next": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "eslint-config-next": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/env": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/eslint-plugin-next": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-darwin-arm64": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-darwin-x64": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-linux-arm64-gnu": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-linux-arm64-musl": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-linux-x64-gnu": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-linux-x64-musl": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-win32-arm64-msvc": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "@next/swc-win32-x64-msvc": {
+          "from": [
+            "16.4.1"
+          ],
+          "to": [
+            "16.4.5"
+          ]
+        },
+        "vite": {
+          "from": [
+            "8.1.6"
+          ],
+          "to": [
+            "8.1.7"
+          ]
+        },
+        "rolldown": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-android-arm64": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-darwin-arm64": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-darwin-x64": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-freebsd-x64": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-arm-gnueabihf": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-arm64-gnu": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-arm64-musl": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-ppc64-gnu": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-s390x-gnu": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-x64-gnu": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-linux-x64-musl": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-openharmony-arm64": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-wasm32-wasi": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-win32-arm64-msvc": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "@rolldown/binding-win32-x64-msvc": {
+          "from": [
+            "1.1.5"
+          ],
+          "to": [
+            "1.1.8"
+          ]
+        },
+        "cross-spawn": {
+          "from": [
+            "7.0.6"
+          ],
+          "to": [
+            "7.1.1"
+          ]
+        },
+        "ws": {
+          "from": [
+            "7.5.13"
+          ],
+          "to": [
+            "7.5.14"
+          ]
+        },
+        "semver": {
+          "from": [
+            "6.3.1",
+            "7.8.5"
+          ],
+          "to": [
+            "6.3.2",
+            "7.8.6"
+          ]
+        }
+      },
+      "allowed_lock_metadata_additions": [],
+      "expected_lock_metadata_changes": [
+        {
+          "package": "@vitest/mocker@4.1.12",
+          "from": "      vite: ^6.0.0 || ^7.0.0 || ^8.0.0",
+          "to": "      vite: 8.1.7"
+        },
+        {
+          "package": "vitest@4.1.12",
+          "from": "      vite: ^6.0.0 || ^7.0.0 || ^8.0.0",
+          "to": "      vite: 8.1.7"
+        }
+      ],
+      "expected_lock_integrities": {
+        "next@16.4.5": "sha512-rmdfsWosjTUO+6R0S3KokoIk6Kj0sWDRTe86tZHdqaWH/oXq/udX3/4xb+YQi7aWbyEFoglDU54kaifLCdXbBw==",
+        "eslint-config-next@16.4.5": "sha512-mvh39zYLoNjpT5tVmf8xZu7i5lEOb5jN5cW6qD9OpeCp4GEEOeYta0Z2XyKiD0pYdlvm5/Td6Bi890maPRlIjg==",
+        "@next/env@16.4.5": "sha512-JwSPwpdkZL5VMl2jA/q+JI8MZdweAL3xmw5/tb9y/TLtmS0YXZnmYDzSihwk8xTj1OL+WM53gTqaj96yuLp6Xw==",
+        "@next/eslint-plugin-next@16.4.5": "sha512-dNmc4y4En/34tWxaBFF2tG/R9GeiRwVPf7v8Az/Pqk8FcT4Uv0ePmrZKvWBL2nFy1QprPgJW+6XjfyV6jbRV3Q==",
+        "@next/swc-darwin-arm64@16.4.5": "sha512-W5TniBzWKASbNNwHZ/S/f1MxQUXU/LdjklVMWA0Ujbfl7SZnUzFls45hO0i/sF7Bx1jJBWp7WWmoQajXtX/O8A==",
+        "@next/swc-darwin-x64@16.4.5": "sha512-uWq4qkHapBDS1oFltWS4YxTb9pLHAtLNcpbuK6SmRsebLYZqpBML/j/C0op+50JYGTpZgVL/DWNt/6oWlamrrw==",
+        "@next/swc-linux-arm64-gnu@16.4.5": "sha512-FdRcyOx5u5P51mlAqLB9EXdd8jZO5fsdHtk4BAQSkqOywCsbTNN/rmw+jO7pnmjNdAtu2AG46NzbCL2FPDrrgw==",
+        "@next/swc-linux-arm64-musl@16.4.5": "sha512-cyvmmgtRXR8aGVT86wi9Py53IlfyCx7P2fZxuAXAoTummDnhKtUyjrMeXfapqp4qgD+gT5RqyGD/VfA16jEK7Q==",
+        "@next/swc-linux-x64-gnu@16.4.5": "sha512-hPc+Fl+N22DAvqZHq559NmamXboOX5Lu8I5Wl0DezfrhTk1Zz21NQeYoZDmNI/NjTcrdsVxM72Fzn2lI+Q+vAw==",
+        "@next/swc-linux-x64-musl@16.4.5": "sha512-gbACYE8IP/jlprNTpiWXHb8N9CofOzpnEwH2SrIz1dUbiJf1FbDssDupCAPeP1Taxe8mgG20sGZamJI7KFOdZw==",
+        "@next/swc-win32-arm64-msvc@16.4.5": "sha512-+8gj++ZMo8H20Xh2ijjNqyFk5LPLw0AC4Fs4Tq/G94rjjQXhOjN4jgSWsWKPFsyY26hfIeemJIwKtMxOsp5GBA==",
+        "@next/swc-win32-x64-msvc@16.4.5": "sha512-qNZj66pYXnaWLiF9R9GUbfBdrCv7kC6TaZfIwB2KH5WPc/8pEM3nVOj8hpQhWJU8S94rlH5MPDcX15+RrgUhiw==",
+        "vite@8.1.7": "sha512-VUfShUOzJPHXz1o6YpAy92kkbuke3SWfEnHzFKg6oIc+tfXHgSiIz36RhKR4UP0FvJaY8Ku/NPFjMRodAccWWg==",
+        "rolldown@1.1.8": "sha512-YvKOji41VFBeXSo2yPDwZDI+0k4MY6zpRDDHjVdfeiVJB2KvOfGuXAKlLtrS2cgMNd9kCBxM9Z+gmuc0H84UOw==",
+        "@rolldown/binding-android-arm64@1.1.8": "sha512-yBy+BGoNYRh7qdsPTT8fj9nSrwEB/2LkIY9s0s9/PCsTNbrmJi0G0jS3PKJQ5NEbjnjbzkHqT7SN1ubuAykZ9w==",
+        "@rolldown/binding-darwin-arm64@1.1.8": "sha512-U/K7P+QWIVDhPKZwky0hZU3tSDZ8CW9BQp96ebyc8A9R5WumAgJxnNAm/85HmYNBmdoCpliRrL90nk61lBE/UQ==",
+        "@rolldown/binding-darwin-x64@1.1.8": "sha512-JBU0CYfyaKsTCJeTGVutZIY97nK+NqOXV534xiSiJI4Q60ZbxY8ouSb108pK9VRZXgIRg2g06dj5l8dHMXCtuw==",
+        "@rolldown/binding-freebsd-x64@1.1.8": "sha512-pZGUfncYS01m4QVGsZn686UDTAVvG+McN/l7y6NXYU7o1AG+yelH0aQmwD2ahNT7fJUQ9OOLNxKI4AUXTV+stw==",
+        "@rolldown/binding-linux-arm-gnueabihf@1.1.8": "sha512-VXquzD6435ouqkDS6WaB5pMfMKNR6X/hW5d5VcImYrPKU26QGo8pa27+WBpT+qVCxLLOuNekevcIClz4fFY/Qg==",
+        "@rolldown/binding-linux-arm64-gnu@1.1.8": "sha512-vv/iS1diZtqRuezB1SX01YOhn7zoR1So38V6JlpzSaPi84vkBTuNj9fOwo8PlEYewLu2UnSYfGJTWt82wE2zkQ==",
+        "@rolldown/binding-linux-arm64-musl@1.1.8": "sha512-aZnX74L/zcKgZ4LwoAfRLkysIBzU2bpNszR7y8UCkABiTlaUsAM90NAfsV/Wn6kDU9TwMWQsxiqDL7q4pzVv4Q==",
+        "@rolldown/binding-linux-ppc64-gnu@1.1.8": "sha512-jv4AgWy8oNcXF4bqjlgpSB4mPzbitcA9DYusT3HKXRli/5+W2uBQCMrcC9v6IvyFgOTIcbck2gklp74wnogGYA==",
+        "@rolldown/binding-linux-s390x-gnu@1.1.8": "sha512-xsB9p1k2D7WBPInrjl2SrDbJcOA9OK58JRarNxy0EW7Eir2NFkpt/CqB0TSl5hOhZbMbaOz27F0MGFh8vnY8Lw==",
+        "@rolldown/binding-linux-x64-gnu@1.1.8": "sha512-TDdWNZPFqSwp103hVxTWQZi6iwOrwB+BJzw+Xsc0DjKrRI7HSfc2CxhafZi0cSa3Xb+Dkf88rvPaeRWgkvY8rA==",
+        "@rolldown/binding-linux-x64-musl@1.1.8": "sha512-eh4qd+nhy+hBVGb/g+1c8iXMny985/kpyp5bcwfCiHd+G6+pbZAHhWfP7bDSQfe8rbKkU1BDAAu/yc3tSqKv+A==",
+        "@rolldown/binding-openharmony-arm64@1.1.8": "sha512-Krg6+XkBZYLQLhTMwM9nLVCoawzwOBqsMP0ID2GsFMjmFCFg/lot8bUP1Dsup8hAfSPzbEekupVtAW3mJ1mydA==",
+        "@rolldown/binding-wasm32-wasi@1.1.8": "sha512-e9eQU3d7fcxLVgChl2ptJsPqBg+4R46n8u8PNm5iovRGFyEfsZdSpyHoVzwGr6pqJzByzgkh/PgQXYHriPr6Eg==",
+        "@rolldown/binding-win32-arm64-msvc@1.1.8": "sha512-s+I5YiLU2lUp4lw4WLPDjImKWRlGDhOZoXiNsDHyjXOJrt4X9NZGGP6cCC8Cu+DxSd4j0L6m1mImtr5qlGDx/g==",
+        "@rolldown/binding-win32-x64-msvc@1.1.8": "sha512-nOq87ZXHflxsdEWeNTkD3KjqV5+QxvM/nRYyZlbnlpkxdlUvnifC+oM2hVxQ02SFztT7ReqoqMyvcM4T9T/BQg==",
+        "cross-spawn@7.1.1": "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==",
+        "ws@7.5.14": "sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug==",
+        "semver@6.3.2": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
+        "semver@7.8.6": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw=="
+      },
+      "known_advisory_base_bindings": [
+        {
+          "remediation_id": "SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED",
+          "advisory_id": "GHSA-g3hv-75wg-m249",
+          "lockfile": "apps/web/pnpm-lock.yaml",
+          "lock_parents": {
+            "10.2.5": [
+              "@typescript-eslint/typescript-estree@8.64.0"
+            ]
+          },
+          "expected_lockfile_sha256": "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4"
+        },
+        {
+          "remediation_id": "SEC-2026-17-MINIMATCH-ESCAPE-TRACKED",
+          "advisory_id": "GHSA-c859-jr93-m5j4",
+          "lockfile": "apps/web/pnpm-lock.yaml",
+          "lock_parents": {
+            "10.2.5": [
+              "@typescript-eslint/typescript-estree@8.64.0"
+            ]
+          },
+          "expected_lockfile_sha256": "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4"
+        }
+      ],
+      "expected_lock_package_count": 475,
+      "expected_lockfile_sha256": "9bac80f4bd54831148719eb1138e59c1d879495086f24fe61cc1acfe232a4a0b",
+      "target_sharp_version": "0.35.5",
+      "require_sharp_runtime_smoke": true,
+      "prohibited_prereleases": true,
+      "manual_lockfile_edits_allowed": false
     }
   ],
   "active_remediations": [
@@ -1925,10 +2577,88 @@
         },
         "unaffected_lock_versions": ["3.1.5"],
         "lockfile": "apps/web/pnpm-lock.yaml",
-        "expected_lockfile_sha256": "f944eecd2b6dd09f39fbe06677be038e6e38bdbcaca901da330353f02f0b5aa4",
+        "expected_lockfile_sha256": "9bac80f4bd54831148719eb1138e59c1d879495086f24fe61cc1acfe232a4a0b",
         "tracked_issue": 324,
         "tracked_issue_title": "SEC-2026-16: track minimatch globparts advisory until a compatible patched release ships",
         "exit_condition": "When a typescript-eslint release accepts minimatch>=11.0.1 (@typescript-eslint/typescript-estree 8.72.1 still requires ^10.2.2) or a patched minimatch 10.x is published on npm: remediate it through the SEC-2026-15 (zod) route. When GitHub withdraws GHSA-g3hv-75wg-m249: retire this acceptance as SEC-2026-10 (braces) was retired. Then verify a zero audit, retire this accepted known advisory and close Issue #324."
+      },
+      "target_sharp_version": "0.35.5",
+      "require_sharp_runtime_smoke": true,
+      "prohibited_prereleases": true,
+      "manual_lockfile_edits_allowed": false
+    },
+    {
+      "id": "SEC-2026-17-MINIMATCH-ESCAPE-TRACKED",
+      "mode": "SECURITY_REMEDIATION",
+      "authorized_base_sha": "49af7486056e264a00ee4692b2cc0da9e5aac3d8",
+      "authorized_source_branch": "fix/security-2026-17-minimatch-escape-tracked",
+      "tracked_issue": 371,
+      "tracked_issue_title": "SEC-2026-17: track minimatch escape advisory until a compatible patched release ships",
+      "issue_advisories": {
+        "371": [
+          "GHSA-c859-jr93-m5j4"
+        ]
+      },
+      "expected_base_advisories": [
+        "GHSA-c859-jr93-m5j4"
+      ],
+      "expected_base_packages": {
+        "GHSA-c859-jr93-m5j4": "minimatch"
+      },
+      "expected_base_totals": {
+        "total": 1,
+        "critical": 0,
+        "high": 0,
+        "moderate": 1,
+        "low": 0
+      },
+      "expected_branch_totals": {
+        "total": 1,
+        "critical": 0,
+        "high": 0,
+        "moderate": 1,
+        "low": 0
+      },
+      "allowed_direct_packages": [],
+      "allowed_dependency_files": [
+        "apps/web/pnpm-lock.yaml"
+      ],
+      "required_dependency_files": [],
+      "allowed_non_dependency_files": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/pr-validation.yml",
+        "docs/development/rel-000-internal-release.md",
+        "tests/fixtures/rel-000/security-tracking.json",
+        "tools/ci/test_web_image_dependencies.py",
+        "tools/rel-000/rel000.py",
+        "tools/rel-000/security-remediation-policy.json",
+        "tools/rel-000/test_rel000.py"
+      ],
+      "accepted_known_advisory": {
+        "advisory_id": "GHSA-c859-jr93-m5j4",
+        "package": "minimatch",
+        "severity": "moderate",
+        "installed_versions": [
+          "10.2.5"
+        ],
+        "affected_range": ">=7.4.0 <=11.0.7",
+        "patched_range": ">=11.0.8",
+        "direct_or_transitive": "transitive",
+        "dependency_path_count": 11,
+        "dependency_scope": "dev",
+        "lock_parents": {
+          "10.2.5": [
+            "@typescript-eslint/typescript-estree@8.64.0"
+          ]
+        },
+        "unaffected_lock_versions": [
+          "3.1.5"
+        ],
+        "lockfile": "apps/web/pnpm-lock.yaml",
+        "expected_lockfile_sha256": "9bac80f4bd54831148719eb1138e59c1d879495086f24fe61cc1acfe232a4a0b",
+        "tracked_issue": 371,
+        "tracked_issue_title": "SEC-2026-17: track minimatch escape advisory until a compatible patched release ships",
+        "exit_condition": "@typescript-eslint/typescript-estree 8.73.0 (2026-11-16) and later accept minimatch ^11.0.1, which resolves to a release that fixes this advisory (>=11.0.8); the owner decided (T7, 2026-12-23) to move them in a separate security PR after the SEC-2026-17 back-sync. When that merges, or a patched minimatch 10.x is published on npm: remediate it through the SEC-2026-15 (zod) route. When GitHub withdraws GHSA-c859-jr93-m5j4: retire this acceptance as SEC-2026-10 (braces) was retired. Then verify the audit, retire this accepted known advisory and close Issue #371."
       },
       "target_sharp_version": "0.35.5",
       "require_sharp_runtime_smoke": true,
