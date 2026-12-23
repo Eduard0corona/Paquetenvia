@@ -38,17 +38,19 @@ RUNNER_SPEC.loader.exec_module(focused_runner)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-# SEC-2026-17 merged (#372) and is historical: only its minimatch escape acceptance stays active,
-# after SEC-2026-16, and the checkout's fixture binds that Issue among the known advisories. The
-# remediation's own fixture and workflow binding were dropped with the retirement.
+# SEC-2026-17 merged (#372) and is historical; its minimatch escape acceptance stayed active after
+# SEC-2026-16 until SEC-2026-18 retired both acceptances. Replays of that window put them back
+# (replay_before_sec_2026_18), so SEC_2026_17_ACTIVE_IDS names what such a replay carries after
+# SEC-2026-16.
 SEC_2026_17_ACTIVE_IDS = [rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID]
+# SEC-2026-18 is open in this tree: it follows SEC-2026-08 among the active authorizations, both
+# minimatch acceptances are historical (status MERGED, the pull requests that accepted them, #325
+# and #372), and the checkout's fixture binds only its Issue and no known advisory.
+SEC_2026_18_ACTIVE_IDS = [rel000.MINIMATCH_FIX_REMEDIATION_ID]
 CHECKOUT_REMEDIATION_ISSUES = {
-    rel000.MINIMATCH_KNOWN_ADVISORY_ID: rel000.MINIMATCH_KNOWN_ADVISORY_ISSUE,
+    rel000.MINIMATCH_FIX_REMEDIATION_ID: rel000.MINIMATCH_FIX_ISSUE,
 }
-CHECKOUT_KNOWN_ADVISORY_ISSUES = {
-    rel000.MINIMATCH_KNOWN_ADVISORY_ID: rel000.MINIMATCH_KNOWN_ADVISORY_ISSUE,
-    rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID: rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE,
-}
+CHECKOUT_KNOWN_ADVISORY_ISSUES: dict[str, int] = {}
 
 
 def lockfile_before_sec_2026_17() -> bytes:
@@ -59,8 +61,62 @@ def lockfile_before_sec_2026_17() -> bytes:
         cwd=REPOSITORY_ROOT,
     )
 
+
+def lockfile_before_sec_2026_18() -> bytes:
+    """The pnpm lockfile SEC-2026-18 replaced (its authorized base, 9bac80f4, SEC-2026-17's)."""
+
+    return subprocess.check_output(
+        ["git", "show", f"{rel000.MINIMATCH_FIX_BASE_SHA}:apps/web/pnpm-lock.yaml"],
+        cwd=REPOSITORY_ROOT,
+    )
+
 # The fields a retirement adds to an authorization; a replay drops them again.
 RETIREMENT_FIELDS = ("status", "validated_target_sha", "tracked_pull_request")
+
+
+def replay_before_sec_2026_18(policy_value: dict[str, Any]) -> list[dict[str, Any]]:
+    """Undo SEC-2026-18 in place and return the two minimatch acceptances it retired.
+
+    SEC-2026-18 fixed both minimatch advisories and retired SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED
+    and SEC-2026-17-MINIMATCH-ESCAPE-TRACKED (historical, status MERGED, the pull requests that
+    accepted them). Every replay of the window in which they were active reproduces them as the
+    active authorizations they were: without the retirement fields, right after SEC-2026-08,
+    SEC-2026-16 first, and without SEC-2026-18, which the policy forbids beside them.
+    """
+
+    acceptance_ids = (rel000.MINIMATCH_KNOWN_ADVISORY_ID, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID)
+    historical = policy_value["historical_remediations"]
+    acceptances = [
+        copy.deepcopy(next(item for item in historical if item["id"] == identifier))
+        for identifier in acceptance_ids
+    ]
+    policy_value["historical_remediations"] = [
+        item
+        for item in historical
+        if item["id"] not in (*acceptance_ids, rel000.MINIMATCH_FIX_REMEDIATION_ID)
+    ]
+    for acceptance in acceptances:
+        for field in RETIREMENT_FIELDS:
+            acceptance.pop(field, None)
+    active = [
+        item
+        for item in policy_value["active_remediations"]
+        if item["id"] != rel000.MINIMATCH_FIX_REMEDIATION_ID
+    ]
+    slot = [item["id"] for item in active].index(rel000.WEB_TRANSITIVE_REMEDIATION_ID) + 1
+    active[slot:slot] = acceptances
+    policy_value["active_remediations"] = active
+    return acceptances
+
+
+def policy_before_sec_2026_18(directory: Path) -> Path:
+    """The committed policy as main carried it right before SEC-2026-18 (2fbd6a72)."""
+
+    value = json.loads((REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH).read_text(encoding="utf-8"))
+    replay_before_sec_2026_18(value)
+    path = directory / "policy-before-sec-2026-18.json"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    return path
 
 
 def reactivate_retired_braces(policy_value: dict[str, Any]) -> dict[str, Any]:
@@ -6003,14 +6059,10 @@ class WebTransitiveRemediationPolicyTests(unittest.TestCase):
 
     def test_web_transitive_authorization_remains_active_and_unchanged(self):
         policy = self.policy()
-        # SEC-2026-16 (minimatch) stays active while Issue #324 is open, and so does the
-        # SEC-2026-17 minimatch escape acceptance while Issue #371 is.
+        # SEC-2026-18 is open in this tree and retired both minimatch acceptances (SEC-2026-16
+        # and SEC-2026-17's escape acceptance), which are historical now.
         self.assertEqual(
-            {
-                rel000.WEB_TRANSITIVE_REMEDIATION_ID,
-                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
-                *SEC_2026_17_ACTIVE_IDS,
-            },
+            {rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS},
             {item["id"] for item in policy["active_remediations"]},
         )
         historical = {item["id"]: item for item in policy["historical_remediations"]}
@@ -6311,8 +6363,8 @@ class WebTransitiveRemediationPolicyTests(unittest.TestCase):
             rel000.OPENAPI_YAMLREADER_REMEDIATION_ID, fixture["remediation_issues"]
         )
         self.assertNotIn(rel000.BRACES_KNOWN_ADVISORY_ID, fixture["remediation_issues"])
-        # Only the active SEC-2026-16 acceptance and the open SEC-2026-17 bind their Issues (see
-        # MinimatchKnownAdvisoryTests and DotnetWebRemediationPolicyTests).
+        # Only the open SEC-2026-18 binds its Issue; no acceptance is active any more (see
+        # MinimatchFixRemediationPolicyTests).
         self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
         self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
         self.assertIn("fix/security-2026-08-web-transitives", workflow)
@@ -7527,13 +7579,10 @@ class BracesKnownAdvisoryTests(unittest.TestCase):
             ],
             list(retired)[:8],
         )
-        # SEC-2026-16 (minimatch) is a separate acceptance, active after SEC-2026-08.
+        # The minimatch acceptances were separate; SEC-2026-18, open in this tree after
+        # SEC-2026-08, retired them too.
         self.assertEqual(
-            [
-                rel000.WEB_TRANSITIVE_REMEDIATION_ID,
-                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
-                *SEC_2026_17_ACTIVE_IDS,
-            ],
+            [rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS],
             [item["id"] for item in policy["active_remediations"]],
         )
         self.assert_reason(
@@ -7914,8 +7963,8 @@ class BracesKnownAdvisoryTests(unittest.TestCase):
                     "&& 'SEC-2026-10-BRACES-DOS-TRACKED'",
                     workflow,
                 )
-        # The checkout keeps the known-advisory plumbing; braces is gone from it and only the
-        # minimatch acceptances (Issue #324 and SEC-2026-17's) are consulted.
+        # The checkout keeps the known-advisory plumbing; braces is gone from it, and since
+        # SEC-2026-18 retired both minimatch acceptances no known advisory Issue is consulted.
         fixture = json.loads(
             (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
                 encoding="utf-8"
@@ -8466,7 +8515,9 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="rel000-minimatch-known-tests-")
         self.root = Path(self.temp.name)
-        self.repository_policy_path = REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH
+        # SEC-2026-18 fixed the advisory and retired the acceptance; the regression suite replays
+        # it as the active authorization it was until then (main 2fbd6a72), on that lockfile.
+        self.repository_policy_path = policy_before_sec_2026_18(self.root)
         self.policy_value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
 
     def tearDown(self) -> None:
@@ -8501,9 +8552,10 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
         return path
 
     def lock(self) -> bytes:
-        """The graph the advisory was accepted on: the checkout's lockfile, by its pinned hash."""
+        """The graph the advisory was accepted on: the lockfile SEC-2026-18 replaced, by its pinned
+        hash."""
 
-        lock = (REPOSITORY_ROOT / self.LOCKFILE).read_bytes()
+        lock = lockfile_before_sec_2026_18()
         self.assertEqual(
             self.accepted_advisory()["expected_lockfile_sha256"], hashlib.sha256(lock).hexdigest()
         )
@@ -8953,8 +9005,13 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
                 lockfile_before_sec_2026_17(), retired["accepted_known_advisory"], "branch"
             ),
         )
-        # The replays reactivate braces right after SEC-2026-08; both acceptances then load.
-        replay = rel000.load_remediation_policy(policy_before_braces_retirement(self.root))
+        # The replays reactivate braces right after SEC-2026-08; with the minimatch acceptances
+        # replayed as they were active before SEC-2026-18, both acceptances then load.
+        value = copy.deepcopy(self.policy_value)
+        reactivate_retired_braces(value)
+        path = self.root / "policy-with-braces-and-minimatch.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        replay = rel000.load_remediation_policy(path)
         self.assertEqual(
             [
                 rel000.WEB_TRANSITIVE_REMEDIATION_ID,
@@ -8963,6 +9020,20 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
                 *SEC_2026_17_ACTIVE_IDS,
             ],
             [item["id"] for item in replay["active_remediations"]],
+        )
+        # Braces replayed in the committed policy loads beside the open SEC-2026-18 too.
+        self.assertEqual(
+            [
+                rel000.WEB_TRANSITIVE_REMEDIATION_ID,
+                rel000.BRACES_KNOWN_ADVISORY_ID,
+                *SEC_2026_18_ACTIVE_IDS,
+            ],
+            [
+                item["id"]
+                for item in rel000.load_remediation_policy(
+                    policy_before_braces_retirement(self.root)
+                )["active_remediations"]
+            ],
         )
 
         def braces(value):
@@ -9688,19 +9759,23 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
             self.assertNotIn(fragment, exit_condition)
 
     def test_fixture_and_both_workflows_bind_issue_branch_and_remediation(self):
-        fixture = json.loads(
-            (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
-                encoding="utf-8"
+        """While active (until main 2fbd6a72) the acceptance bound its branch and Issue #324;
+        SEC-2026-18 dropped both bindings when it retired the acceptance."""
+
+        def show(relative: str) -> str:
+            return subprocess.check_output(
+                ["git", "show", f"{rel000.MINIMATCH_FIX_BASE_SHA}:{relative}"],
+                cwd=REPOSITORY_ROOT,
+                text=True,
             )
-        )
+
+        fixture = json.loads(show("tests/fixtures/rel-000/security-tracking.json"))
         self.assertEqual(38, fixture["issue_number"])
-        self.assertEqual(324, fixture["remediation_issues"][rel000.MINIMATCH_KNOWN_ADVISORY_ID])
+        self.assertEqual({rel000.MINIMATCH_KNOWN_ADVISORY_ID: 324}, fixture["remediation_issues"])
         self.assertEqual(324, fixture["known_advisory_issues"][rel000.MINIMATCH_KNOWN_ADVISORY_ID])
-        self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
-        self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
         lines = []
         for name in ("ci.yml", "pr-validation.yml"):
-            workflow = (REPOSITORY_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            workflow = show(f".github/workflows/{name}")
             line = [item for item in workflow.splitlines() if "REL000_REMEDIATION_ID:" in item]
             with self.subTest(workflow=name):
                 self.assertEqual(1, len(line))
@@ -9709,10 +9784,24 @@ class MinimatchKnownAdvisoryTests(unittest.TestCase):
                     "&& 'SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED'",
                     line[0],
                 )
-                self.assertIn('data.get("known_advisory_issues", {})', workflow)
-                self.assertIn("--known-advisory-input", workflow)
             lines.append(line[0])
         self.assertEqual(lines[0], lines[1])
+        # The checkout keeps the known-advisory plumbing, but no longer binds the acceptance.
+        fixture = json.loads(
+            (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(38, fixture["issue_number"])
+        self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
+        self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
+        for name in ("ci.yml", "pr-validation.yml"):
+            workflow = (REPOSITORY_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name, checkout=True):
+                self.assertNotIn("fix/security-2026-16-minimatch-tracked", workflow)
+                self.assertNotIn(rel000.MINIMATCH_KNOWN_ADVISORY_ID, workflow)
+                self.assertIn('data.get("known_advisory_issues", {})', workflow)
+                self.assertIn("--known-advisory-input", workflow)
 
     def test_sanitize_issue_attaches_the_known_advisory_issue(self):
         raw = {
@@ -16216,6 +16305,9 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.repository_policy_path = REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH
         current_policy = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
+        # SEC-2026-18 later retired both minimatch acceptances; while #372 was open they were
+        # active, so the replay starts from the policy as it stood before SEC-2026-18.
+        replay_before_sec_2026_18(current_policy)
         # PR #372 merged, so the authorization is historical; the regression suite replays it as
         # the active authorization it was while the remediation branch was open.
         remediation = copy.deepcopy(
@@ -17196,7 +17288,13 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
         self.assertEqual(
             rel000.DOTNET_WEB_ISSUE, fixture["remediation_issues"][rel000.DOTNET_WEB_REMEDIATION_ID]
         )
-        self.assertEqual(CHECKOUT_KNOWN_ADVISORY_ISSUES, fixture["known_advisory_issues"])
+        self.assertEqual(
+            {
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID: rel000.MINIMATCH_KNOWN_ADVISORY_ISSUE,
+                rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID: rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE,
+            },
+            fixture["known_advisory_issues"],
+        )
         lines = []
         for name in ("ci.yml", "pr-validation.yml"):
             workflow = self.target_file(f".github/workflows/{name}").decode("utf-8")
@@ -17211,8 +17309,25 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                 self.assertNotIn(rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH, workflow)
             lines.append(line[0])
         self.assertEqual(lines[0], lines[1])
-        # The checkout maps neither branch, keeps the acceptance's Issue among the known
-        # advisories, and both workflow lines are back to their 49af748 form.
+        # The retirement put both workflow lines back to their 49af748 form (main 2fbd6a72, the
+        # base of SEC-2026-18, carries them). The checkout maps neither branch; since SEC-2026-18
+        # retired the acceptance, its Issue is no longer among the known advisories either.
+        for name in ("ci.yml", "pr-validation.yml"):
+            with self.subTest(workflow=name, retired=True):
+                self.assertEqual(
+                    *(
+                        [
+                            line
+                            for line in subprocess.check_output(
+                                ["git", "show", f"{commit}:.github/workflows/{name}"],
+                                cwd=REPOSITORY_ROOT,
+                                text=True,
+                            ).splitlines()
+                            if "REL000_REMEDIATION_ID:" in line
+                        ]
+                        for commit in (rel000.DOTNET_WEB_BASE_SHA, rel000.MINIMATCH_FIX_BASE_SHA)
+                    )
+                )
         fixture = json.loads(
             (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
                 encoding="utf-8"
@@ -17226,27 +17341,25 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                 self.assertNotIn("fix/security-2026-17-nuget-web", workflow)
                 self.assertNotIn(rel000.DOTNET_WEB_REMEDIATION_ID, workflow)
                 self.assertNotIn(rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH, workflow)
-                self.assertEqual(
-                    [
-                        line
-                        for line in self.base_file(f".github/workflows/{name}")
-                        .decode("utf-8")
-                        .splitlines()
-                        if "REL000_REMEDIATION_ID:" in line
-                    ],
-                    [line for line in workflow.splitlines() if "REL000_REMEDIATION_ID:" in line],
-                )
 
     def test_merged_authorization_is_historical_and_not_active(self):
         policy = rel000.load_remediation_policy(self.repository_policy_path)
         historical = [item["id"] for item in policy["historical_remediations"]]
-        # Retired at the end of the list, right after the retired braces acceptance.
+        # Retired at the end of the list, right after the retired braces acceptance; only the two
+        # minimatch acceptances SEC-2026-18 retired come after it.
         self.assertEqual(
             historical.index(rel000.BRACES_KNOWN_ADVISORY_ID) + 1,
             historical.index(rel000.DOTNET_WEB_REMEDIATION_ID),
         )
-        self.assertEqual(rel000.DOTNET_WEB_REMEDIATION_ID, historical[-1])
-        retired = policy["historical_remediations"][-1]
+        self.assertEqual(
+            [
+                rel000.DOTNET_WEB_REMEDIATION_ID,
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
+                rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+            ],
+            historical[-3:],
+        )
+        retired = policy["historical_remediations"][-3]
         self.assertEqual("MERGED", retired["status"])
         self.assertEqual(372, retired["tracked_pull_request"])
         # The head Foundation CI passed 13/13 on; PR #372 merged it into main as a9c81ec, whose
@@ -17277,13 +17390,31 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                 if key not in ("status", "validated_target_sha", "tracked_pull_request")
             },
         )
-        # The active list keeps exactly the two minimatch acceptances besides SEC-2026-08.
+        # The retirement kept exactly the two minimatch acceptances besides SEC-2026-08;
+        # SEC-2026-18, open in this tree, retired them in turn.
         self.assertEqual(
             [
                 rel000.WEB_TRANSITIVE_REMEDIATION_ID,
                 rel000.MINIMATCH_KNOWN_ADVISORY_ID,
                 rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
             ],
+            [
+                item["id"]
+                for item in json.loads(
+                    subprocess.check_output(
+                        [
+                            "git",
+                            "show",
+                            f"{rel000.MINIMATCH_FIX_BASE_SHA}:{rel000.REMEDIATION_POLICY_PATH}",
+                        ],
+                        cwd=REPOSITORY_ROOT,
+                        text=True,
+                    )
+                )["active_remediations"]
+            ],
+        )
+        self.assertEqual(
+            [rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS],
             [item["id"] for item in policy["active_remediations"]],
         )
         # The id no longer opens a remediation run, and its branch resolves to normal mode.
@@ -17309,7 +17440,13 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
         }.items():
             with self.subTest(retired=name):
                 value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
-                mutate(value["historical_remediations"][-1])
+                mutate(
+                    next(
+                        item
+                        for item in value["historical_remediations"]
+                        if item["id"] == rel000.DOTNET_WEB_REMEDIATION_ID
+                    )
+                )
                 path = self.root / "retired.json"
                 path.write_text(json.dumps(value), encoding="utf-8")
                 self.assert_reason(
@@ -17357,7 +17494,9 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
                     ),
                 )
                 path.write_bytes(original)
-        # The two minimatch advisories are accepted on the merged graph by the active acceptances.
+        # Until SEC-2026-18 fixed them, the two minimatch advisories were accepted on the merged
+        # graph by the acceptances active then (the policy before SEC-2026-18).
+        policy = rel000.load_remediation_policy(policy_before_sec_2026_18(self.root))
         lock = self.target_file("apps/web/pnpm-lock.yaml")
         lock_root, lock_base = self.lock_repo(lock, lock)
         web = self.entry(rel000.WEB_TRANSITIVE_REMEDIATION_ID)
@@ -17395,6 +17534,969 @@ class DotnetWebRemediationPolicyTests(unittest.TestCase):
             accepted,
         )
         self.assertEqual("PASSED", result["dependency_security_status"])
+
+
+class MinimatchFixRemediationPolicyTests(unittest.TestCase):
+    """SEC-2026-18: fix both minimatch advisories instead of accepting them (T7, T8).
+
+    The owner chose to fix them ("Corregirlos después", T7) and admitted the one new package it
+    brings ("Admitir el paquete nuevo", T8). typescript-eslint and its ten @typescript-eslint/*
+    packages move 8.64.0 -> 8.77.0 within eslint-config-next 16.4.5's ^8.56.0, so minimatch
+    10.2.5 -> 11.0.21 and @isaacs/nonrecursive-glob-match 1.1.9 joins the lockfile (476
+    packages). Only the lockfile changes, used exactly as generated on 2026-12-23; the optional
+    peers typescript-estree 8.77.0 declares, the parser peer range of the eslint plugin and the
+    engines line of minimatch 11 are declared line by line. Both minimatch acceptances
+    (SEC-2026-16 and SEC-2026-17's escape acceptance) retire with it: the base audit carries
+    exactly the two advisories and the branch audit none.
+    """
+
+    LOCKFILE = "apps/web/pnpm-lock.yaml"
+    GLOBPARTS = "GHSA-g3hv-75wg-m249"
+    ESCAPE = "GHSA-c859-jr93-m5j4"
+    # The real sanitized REL-000 web audit (pnpm 11.15.1, 2026-12-23) of the authorized base
+    # 2fbd6a72, byte for byte what sanitize-audit produced; the branch audit is empty.
+    BASE_ADVISORIES = [
+        ("GHSA-c859-jr93-m5j4", ">=7.4.0 <=11.0.7", ">=11.0.8"),
+        ("GHSA-g3hv-75wg-m249", ">=7.0.0 <11.0.1", ">=11.0.1"),
+    ]
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="rel000-minimatch-fix-tests-")
+        self.root = Path(self.temp.name)
+        self.repository_policy_path = REPOSITORY_ROOT / rel000.REMEDIATION_POLICY_PATH
+        self.policy_value = json.loads(self.repository_policy_path.read_text(encoding="utf-8"))
+        self.policy_path = self.root / "active-policy.json"
+        self.policy_path.write_text(json.dumps(self.policy_value), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def assert_reason(self, expected: str, action) -> rel000.ValidationFailure:
+        with self.assertRaises(rel000.ValidationFailure) as raised:
+            action()
+        self.assertEqual(expected, raised.exception.reason_code)
+        return raised.exception
+
+    def policy(self):
+        return rel000.load_remediation_policy(self.policy_path)
+
+    def authorization(self) -> dict[str, Any]:
+        return copy.deepcopy(
+            next(
+                item
+                for item in self.policy_value["active_remediations"]
+                if item["id"] == rel000.MINIMATCH_FIX_REMEDIATION_ID
+            )
+        )
+
+    def policy_with(self, mutate) -> Path:
+        value = copy.deepcopy(self.policy_value)
+        mutate(value)
+        path = self.root / "policy.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def item(value: dict[str, Any], registry: str, identifier: str) -> dict[str, Any]:
+        return next(item for item in value[registry] if item["id"] == identifier)
+
+    @staticmethod
+    def base_file(relative: str) -> bytes:
+        return subprocess.check_output(
+            ["git", "show", f"{rel000.MINIMATCH_FIX_BASE_SHA}:{relative}"], cwd=REPOSITORY_ROOT
+        )
+
+    @staticmethod
+    def target_file(relative: str) -> bytes:
+        """The remediation's generated file: the checkout, while the branch is open."""
+
+        return (REPOSITORY_ROOT / relative).read_bytes()
+
+    def dependency_repo(self):
+        """A repository at the authorized base web files, then the remediation's lockfile."""
+
+        root = Path(tempfile.mkdtemp(prefix="repo-", dir=self.root))
+        for relative in (rel000.VITE_MANIFEST, rel000.VITE_WORKSPACE, self.LOCKFILE):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.base_file(relative))
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "rel000@example.invalid"], cwd=root, check=True
+        )
+        subprocess.run(["git", "config", "user.name", "REL-000 Tests"], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        (root / self.LOCKFILE).write_bytes(self.target_file(self.LOCKFILE))
+        return root, base
+
+    def validate(self, root, base, authorization=None):
+        return rel000.validate_dependency_diff(
+            root, base, rel000.SECURITY_REMEDIATION, authorization or self.authorization()
+        )
+
+    @staticmethod
+    def rewrite(path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, old
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    @staticmethod
+    def audit(advisories):
+        values = copy.deepcopy(advisories)
+        totals = {
+            key: sum(item["severity"] == key for item in values)
+            for key in ("critical", "high", "moderate", "low")
+        }
+        totals["total"] = len(values)
+        return {
+            "format_version": "paquetenvia-rel000-audit-v1",
+            "command_executed": True,
+            "command_exit_code": 1 if values else 0,
+            "parse_succeeded": True,
+            "totals": totals,
+            "affected_packages": sorted({item["package"] for item in values}),
+            "advisories": values,
+        }
+
+    @classmethod
+    def base_advisories(cls):
+        return [
+            {
+                "advisory_id": advisory,
+                "package": "minimatch",
+                "installed_versions": ["10.2.5"],
+                "severity": "moderate",
+                "affected_range": affected,
+                "patched_range": patched,
+                "direct_or_transitive": "transitive",
+                "dependency_path_count": 11,
+                "fix_available": True,
+                "fix_compatibility": "requires_compatibility_assessment",
+            }
+            for advisory, affected, patched in cls.BASE_ADVISORIES
+        ]
+
+    def base_audit(self):
+        return self.audit(self.base_advisories())
+
+    def branch_audit(self):
+        return self.audit([])
+
+    def tracking(self, tracked=None, **changes):
+        authorization = self.authorization()
+        issue = str(authorization["tracked_issue"])
+        tracking = {
+            "number": authorization["tracked_issue"],
+            "state": "OPEN",
+            "title": authorization["tracked_issue_title"],
+            "url": f"https://github.com/example/issues/{issue}",
+            "tracked_advisory_ids": sorted(
+                value.upper()
+                for value in (authorization["issue_advisories"][issue] if tracked is None else tracked)
+            ),
+            # CI always attaches the SEC-2026-08 related Issue; SEC-2026-18 ignores it.
+            "related_issue": {
+                "number": 40,
+                "state": "CLOSED",
+                "title": "SEC-2026-08: remediate transitive SSH.NET advisory",
+                "url": "https://github.com/example/issues/40",
+                "tracked_advisory_ids": ["GHSA-Q939-RPR3-3284"],
+            },
+            # The fixture binds no known advisory Issue any more.
+            "known_advisory_issues": [],
+        }
+        tracking.update(changes)
+        return tracking
+
+    @staticmethod
+    def issue5():
+        return {
+            "number": 5,
+            "state": "CLOSED",
+            "title": "Sharp historical remediation",
+            "url": "https://github.com/example/issues/5",
+            "tracked_advisory_ids": [rel000.ISSUE5_ADVISORY],
+        }
+
+    def lock_repo(self, base_lock: bytes, branch_lock: bytes):
+        root = Path(tempfile.mkdtemp(prefix="lock-repo-", dir=self.root))
+        path = root / self.LOCKFILE
+        path.parent.mkdir(parents=True)
+        path.write_bytes(base_lock)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "rel000@example.invalid"], cwd=root, check=True
+        )
+        subprocess.run(["git", "config", "user.name", "REL-000 Tests"], cwd=root, check=True)
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        path.write_bytes(branch_lock)
+        return root, base
+
+    def remediation_security(self, tracking=None, base_audit=None, branch_audit=None):
+        root, base = self.lock_repo(
+            lockfile_before_sec_2026_18(), self.target_file(self.LOCKFILE)
+        )
+        tracking = tracking if tracking is not None else self.tracking()
+        base_audit = base_audit if base_audit is not None else self.base_audit()
+        branch_audit = branch_audit if branch_audit is not None else self.branch_audit()
+        accepted = rel000.resolve_accepted_known_advisories(
+            root, base, self.policy(), tracking, base_audit, branch_audit, self.authorization()
+        )
+        return rel000.validate_issue_and_audit(
+            self.issue5(),
+            tracking,
+            base_audit,
+            branch_audit,
+            {
+                "dependency_diff_against_base": "AUTHORIZED_SECURITY_REMEDIATION",
+                "vulnerable_lock_versions": [],
+            },
+            rel000.SECURITY_REMEDIATION,
+            self.authorization(),
+            accepted,
+        )
+
+    def test_policy_carries_the_exact_authorization(self):
+        policy = self.policy()
+        self.assertEqual(
+            [rel000.WEB_TRANSITIVE_REMEDIATION_ID, *SEC_2026_18_ACTIVE_IDS],
+            [item["id"] for item in policy["active_remediations"]],
+        )
+        authorization = self.authorization()
+        self.assertEqual(rel000.minimatch_fix_authorization(), authorization)
+        self.assertEqual("SEC-2026-18-MINIMATCH", authorization["id"])
+        self.assertEqual("fix/security-2026-18-minimatch", authorization["authorized_source_branch"])
+        # The base is main right after SEC-2026-17's retirement (#373).
+        self.assertEqual(
+            "2fbd6a72eeca9aa744c09e2336858c4bf52a0804", authorization["authorized_base_sha"]
+        )
+        self.assertEqual(
+            (
+                376,
+                "SEC-2026-18: fix the minimatch advisories (GHSA-g3hv-75wg-m249, "
+                "GHSA-c859-jr93-m5j4) through typescript-eslint",
+            ),
+            (authorization["tracked_issue"], authorization["tracked_issue_title"]),
+        )
+        self.assertEqual(
+            {"376": [self.GLOBPARTS, self.ESCAPE]}, authorization["issue_advisories"]
+        )
+        self.assertEqual([self.GLOBPARTS, self.ESCAPE], authorization["expected_base_advisories"])
+        # The totals are exactly the real audits: two moderate in the base, none in the branch.
+        self.assertEqual(self.base_audit()["totals"], authorization["expected_base_totals"])
+        self.assertEqual(self.branch_audit()["totals"], authorization["expected_branch_totals"])
+        self.assertEqual(
+            {self.GLOBPARTS: "CVE-2026-118764", self.ESCAPE: "CVE-2026-140006"},
+            authorization["expected_cves"],
+        )
+        self.assertEqual(
+            {self.GLOBPARTS: ">=7.0.0 <11.0.1", self.ESCAPE: ">=7.4.0 <11.0.8"},
+            authorization["advisory_affected_ranges"],
+        )
+        self.assertEqual({"minimatch": ["11.0.8"]}, authorization["first_patched_versions"])
+        # Lockfile only, main-direct: no normative file and nothing outside the REL-000 plumbing.
+        self.assertEqual([self.LOCKFILE], authorization["allowed_dependency_files"])
+        self.assertEqual([self.LOCKFILE], authorization["required_dependency_files"])
+        self.assertEqual([], authorization["allowed_direct_packages"])
+        self.assertFalse(
+            any(
+                path.startswith("docs/normative/")
+                for path in authorization["allowed_non_dependency_files"]
+            )
+        )
+        # Nothing is accepted any more: no active authorization declares an accepted advisory.
+        self.assertFalse(
+            any("accepted_known_advisory" in item for item in policy["active_remediations"])
+        )
+
+    def test_table_is_exactly_the_owner_decisions(self):
+        authorization = self.authorization()
+        moves = authorization["expected_lock_version_replacements"]
+        self.assertEqual(12, len(moves))
+        self.assertEqual(
+            {
+                "typescript-eslint",
+                "@typescript-eslint/eslint-plugin",
+                "@typescript-eslint/parser",
+                "@typescript-eslint/project-service",
+                "@typescript-eslint/scope-manager",
+                "@typescript-eslint/tsconfig-utils",
+                "@typescript-eslint/type-utils",
+                "@typescript-eslint/types",
+                "@typescript-eslint/typescript-estree",
+                "@typescript-eslint/utils",
+                "@typescript-eslint/visitor-keys",
+            },
+            {package for package, move in moves.items() if move == {"from": ["8.64.0"], "to": ["8.77.0"]}},
+        )
+        self.assertEqual({"from": ["10.2.5"], "to": ["11.0.21"]}, moves["minimatch"])
+        self.assertEqual({"minimatch": ["3.1.5"]}, authorization["expected_lock_kept_versions"])
+        # The one new package (T8), and nothing else new: no override, pin or manifest change.
+        self.assertEqual(
+            [("@isaacs/nonrecursive-glob-match", "1.1.9", "@jridgewell/gen-mapping@0.3.13")],
+            [
+                (item["package"], item["version"], item["before"])
+                for item in authorization["expected_lock_package_additions"]
+            ],
+        )
+        self.assertEqual({}, authorization["expected_direct_version_changes"])
+        self.assertEqual({}, authorization["expected_override_changes"])
+        self.assertEqual([], authorization["expected_override_additions"])
+        self.assertEqual(
+            rel000._workspace_overrides(self.base_file(rel000.VITE_WORKSPACE).decode("utf-8")),
+            authorization["allowed_overrides"],
+        )
+        self.assertEqual(476, authorization["expected_lock_package_count"])
+        self.assertEqual(
+            {f"{package}@{version}" for package, move in moves.items() for version in move["to"]},
+            set(authorization["expected_lock_integrities"]),
+        )
+        # Two metadata lines change in place and fifteen insertions add lines: the optional peers
+        # of typescript-estree in its entry and in six snapshots, and the new package's link.
+        self.assertEqual(
+            ["@typescript-eslint/eslint-plugin@8.77.0", "minimatch@11.0.21"],
+            [item["package"] for item in authorization["expected_lock_metadata_changes"]],
+        )
+        insertions = authorization["expected_lock_line_insertions"]
+        self.assertEqual(15, len(insertions))
+        self.assertEqual(
+            {"      - '@typescript/native'": 6, "      - tsrs": 6},
+            {
+                line: sum(item["lines"] == [line] for item in insertions)
+                for line in ("      - '@typescript/native'", "      - tsrs")
+            },
+        )
+        self.assertEqual(
+            ["      '@isaacs/nonrecursive-glob-match': 1.1.9"], insertions[-1]["lines"]
+        )
+        # Every target is a release, never a prerelease.
+        for package, move in moves.items():
+            for version in move["to"]:
+                with self.subTest(package=package, version=version):
+                    self.assertIsNotNone(rel000._semver_tuple(version))
+
+    def test_mode_requires_the_exact_branch_id_and_base(self):
+        policy = self.policy()
+        branch = self.authorization()["authorized_source_branch"]
+        self.assertEqual(
+            rel000.SECURITY_REMEDIATION,
+            rel000.resolve_rel000_mode(policy, branch, rel000.MINIMATCH_FIX_REMEDIATION_ID),
+        )
+        self.assert_reason("REMEDIATION_ID_REQUIRED", lambda: rel000.resolve_rel000_mode(policy, branch))
+        self.assertEqual(
+            rel000.NORMAL_RELEASE_EVIDENCE,
+            rel000.resolve_rel000_mode(policy, "feature/other", rel000.MINIMATCH_FIX_REMEDIATION_ID),
+        )
+        self.assert_reason(
+            "SECURITY_REMEDIATION_BASE_MISMATCH",
+            lambda: rel000.validate_mode_authorization(
+                rel000.SECURITY_REMEDIATION,
+                policy,
+                branch,
+                "0" * 40,
+                rel000.MINIMATCH_FIX_REMEDIATION_ID,
+            ),
+        )
+        # Neither retired acceptance opens a run any more.
+        for identifier, branch_name in (
+            (rel000.MINIMATCH_KNOWN_ADVISORY_ID, rel000.MINIMATCH_KNOWN_ADVISORY_BRANCH),
+            (rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH),
+        ):
+            with self.subTest(retired=identifier):
+                self.assert_reason(
+                    "REMEDIATION_ID_NOT_ACTIVE",
+                    lambda: rel000.resolve_rel000_mode(policy, branch_name, identifier),
+                )
+
+    def test_exact_generated_tree_is_accepted(self):
+        root, base = self.dependency_repo()
+        result = self.validate(root, base)
+        self.assertEqual("AUTHORIZED_SECURITY_REMEDIATION", result["dependency_diff_against_base"])
+        self.assertEqual(rel000.MINIMATCH_FIX_REMEDIATION_ID, result["remediation_id"])
+        self.assertEqual([self.LOCKFILE], result["changed_dependency_files"])
+        self.assertFalse(result["dependency_manifest_changed"])
+        self.assertFalse(result["dependency_workspace_changed"])
+        self.assertEqual(rel000.MINIMATCH_FIX_LOCKFILE_SHA256, result["lockfile_sha256"])
+        self.assertEqual(476, result["lock_package_count"])
+        self.assertEqual(["@isaacs/nonrecursive-glob-match@1.1.9"], result["lock_packages_added"])
+        self.assertEqual("next@16.4.5>sharp", result["sharp_override_selector"])
+        self.assertEqual(
+            {
+                "typescript-eslint": ["8.77.0"],
+                "@typescript-eslint/typescript-estree": ["8.77.0"],
+                "minimatch": ["11.0.21", "3.1.5"],
+            },
+            result["web_versions"],
+        )
+        # The generated file is the base plus exactly the declared changes: rebuilding it from
+        # the base lockfile, the authorization and the declared registry integrities gives every
+        # line back.
+        integrities = self.authorization()["expected_lock_integrities"]
+        rebuilt = []
+        key = None
+        for line in rel000._minimatch_fix_expected_lock_lines(
+            lockfile_before_sec_2026_18().decode("utf-8"), self.authorization()
+        ):
+            key = rel000._lock_entry_key(line) or key
+            if key in integrities and line.startswith("    resolution: {integrity: "):
+                line = f"    resolution: {{integrity: {integrities[key]}}}"
+            rebuilt.append(line)
+        self.assertEqual(self.target_file(self.LOCKFILE).decode("utf-8").splitlines(), rebuilt)
+        # The authorized base lockfile is the one SEC-2026-17 generated.
+        self.assertEqual(
+            rel000.MINIMATCH_FIX_PREVIOUS_LOCKFILE_SHA256,
+            hashlib.sha256(lockfile_before_sec_2026_18()).hexdigest(),
+        )
+
+    def test_file_and_dependency_scope_are_exact(self):
+        root, base = self.dependency_repo()
+        (root / "src/Unrelated.cs").parent.mkdir(parents=True, exist_ok=True)
+        (root / "src/Unrelated.cs").write_text("class Unrelated {}\n", encoding="utf-8")
+        self.assert_reason("SECURITY_REMEDIATION_FILE_SCOPE_INVALID", lambda: self.validate(root, base))
+        # The lockfile must change; the manifest and the workspace must not.
+        root, base = self.dependency_repo()
+        (root / self.LOCKFILE).write_bytes(self.base_file(self.LOCKFILE))
+        self.assert_reason(
+            "SECURITY_REMEDIATION_DEPENDENCY_SCOPE_INVALID", lambda: self.validate(root, base)
+        )
+        for relative, old, new in (
+            (rel000.VITE_MANIFEST, '"eslint": "9.39.5"', '"eslint": "9.39.6"'),
+            (rel000.VITE_WORKSPACE, '"zod@<4.6.6": 4.6.6', '"zod@<4.6.6": 4.6.7'),
+        ):
+            with self.subTest(file=relative):
+                root, base = self.dependency_repo()
+                self.rewrite(root / relative, old, new)
+                failure = self.assert_reason(
+                    "UNAUTHORIZED_DEPENDENCY_FILE_CHANGED", lambda: self.validate(root, base)
+                )
+                self.assertEqual([relative], failure.details["files"])
+
+    def test_lockfile_fails_closed_outside_the_table(self):
+        lock = self.LOCKFILE
+        for name, (old, new, reason) in {
+            "other lock line": (
+                "  convert-source-map@2.0.0:\n",
+                "  convert-source-map@2.0.1:\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "minimatch 11.0.22": (
+                "      minimatch: 11.0.21\n",
+                "      minimatch: 11.0.22\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "brace-expansion 5.1.6": (
+                "      '@isaacs/nonrecursive-glob-match': 1.1.9\n      brace-expansion: 5.0.12\n",
+                "      '@isaacs/nonrecursive-glob-match': 1.1.9\n      brace-expansion: 5.1.6\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "new package 1.1.10": (
+                "  '@isaacs/nonrecursive-glob-match@1.1.9': {}\n",
+                "  '@isaacs/nonrecursive-glob-match@1.1.10': {}\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "new package integrity": (
+                "nonrecursive-glob-match@1.1.9':\n    resolution: {integrity: sha512-u",
+                "nonrecursive-glob-match@1.1.9':\n    resolution: {integrity: sha512-v",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "undeclared peer line": (
+                "      - supports-color\n      - tsrs\n\n  typescript@5.9.3: {}\n",
+                "      - supports-color\n\n  typescript@5.9.3: {}\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "undeclared engines": (
+                "jwTpVg==}\n    engines: {node: 20 || >=22}\n",
+                "jwTpVg==}\n    engines: {node: 18 || 20 || >=22}\n",
+                "LOCKFILE_GRAPH_SCOPE_INVALID",
+            ),
+            "other moved integrity": (
+                "  typescript-eslint@8.77.0:\n    resolution: {integrity: sha512-O",
+                "  typescript-eslint@8.77.0:\n    resolution: {integrity: sha512-P",
+                "LOCKFILE_GENERATED_GRAPH_INVALID",
+            ),
+        }.items():
+            with self.subTest(name=name):
+                root, base = self.dependency_repo()
+                self.rewrite(root / lock, old, new)
+                self.assert_reason(reason, lambda: self.validate(root, base))
+        # The same lines with other bytes are not the generated lockfile, and an extra line is
+        # outside the graph.
+        root, base = self.dependency_repo()
+        (root / lock).write_bytes(self.target_file(lock).replace(b"\n", b"\r\n"))
+        self.assert_reason("LOCKFILE_GENERATED_GRAPH_INVALID", lambda: self.validate(root, base))
+        root, base = self.dependency_repo()
+        (root / lock).write_bytes(self.target_file(lock) + b"\n")
+        self.assert_reason("LOCKFILE_GRAPH_SCOPE_INVALID", lambda: self.validate(root, base))
+        # Same lines and integrities, other bytes (no final newline): only the pinned hash sees it.
+        root, base = self.dependency_repo()
+        (root / lock).write_bytes(self.target_file(lock).rstrip(b"\n"))
+        failure = self.assert_reason(
+            "LOCKFILE_GENERATED_GRAPH_INVALID", lambda: self.validate(root, base)
+        )
+        self.assertEqual(rel000.MINIMATCH_FIX_LOCKFILE_SHA256, failure.details["expected"])
+        # A lockfile cut short is missing base content.
+        root, base = self.dependency_repo()
+        (root / lock).write_bytes(self.target_file(lock).rsplit(b"\n\n", 1)[0] + b"\n")
+        self.assert_reason("LOCKFILE_GRAPH_SCOPE_INVALID", lambda: self.validate(root, base))
+
+    def test_declarations_fail_closed_on_another_base(self):
+        root, base = self.dependency_repo()
+        for name, mutate in {
+            "metadata line absent": lambda item: item["expected_lock_metadata_changes"][1].update(
+                {"from": "    engines: {node: '>=18'}"}
+            ),
+            "insertion anchor absent": lambda item: item["expected_lock_line_insertions"][0].update(
+                after="    optionalDependencies:"
+            ),
+            "insertion already there": lambda item: item["expected_lock_line_insertions"][2].update(
+                lines=["      - supports-color"]
+            ),
+            "insertion in another entry": lambda item: item["expected_lock_line_insertions"][-1].update(
+                package="minimatch@11.0.22"
+            ),
+            "addition anchor absent": lambda item: item["expected_lock_package_additions"][0].update(
+                before="@jridgewell/gen-mapping@0.3.14"
+            ),
+            "addition already present": lambda item: item["expected_lock_package_additions"][0].update(
+                package="brace-expansion", version="5.0.12"
+            ),
+            "kept version differs": lambda item: item["expected_lock_kept_versions"].update(
+                minimatch=["3.1.4"]
+            ),
+            "kept package not moved": lambda item: item["expected_lock_kept_versions"].update(
+                {"brace-expansion": ["1.1.21"]}
+            ),
+            "move from another version": lambda item: item["expected_lock_version_replacements"][
+                "minimatch"
+            ].update({"from": ["10.2.4"]}),
+        }.items():
+            with self.subTest(name=name):
+                authorization = self.authorization()
+                mutate(authorization)
+                self.assert_reason(
+                    "BASE_LOCK_GRAPH_UNEXPECTED", lambda: self.validate(root, base, authorization)
+                )
+
+    def test_prerelease_targets_are_rejected(self):
+        root, base = self.dependency_repo()
+        for name, mutate in {
+            "move": lambda item: item["expected_lock_version_replacements"]["minimatch"].update(
+                to=["11.0.22-beta.1"]
+            ),
+            "addition": lambda item: item["expected_lock_package_additions"][0].update(
+                version="1.1.9-rc.0"
+            ),
+        }.items():
+            with self.subTest(name=name):
+                authorization = self.authorization()
+                mutate(authorization)
+                self.assert_reason(
+                    "PRERELEASE_DEPENDENCY_REJECTED", lambda: self.validate(root, base, authorization)
+                )
+
+    def test_no_direct_or_override_change_is_authorized(self):
+        root, base = self.dependency_repo()
+        for name, mutate in {
+            "direct package": lambda item: item.update(allowed_direct_packages=["eslint-config-next"]),
+            "direct pin": lambda item: item.update(
+                expected_direct_version_changes={"eslint": {"from": "9.39.5", "to": "9.39.6"}}
+            ),
+            "override": lambda item: item.update(
+                expected_override_additions=[
+                    {"selector": "minimatch@<11.0.8", "to": "11.0.21", "before": "next@16.4.5>sharp"}
+                ]
+            ),
+        }.items():
+            with self.subTest(name=name):
+                authorization = self.authorization()
+                mutate(authorization)
+                self.assert_reason(
+                    "SECURITY_REMEDIATION_DIRECT_SCOPE_INVALID",
+                    lambda: self.validate(root, base, authorization),
+                )
+
+    def test_every_moved_package_needs_its_declared_integrity(self):
+        root, base = self.dependency_repo()
+        authorization = self.authorization()
+        authorization["expected_lock_integrities"].pop("minimatch@11.0.21")
+        self.assert_reason(
+            "LOCKFILE_GENERATED_GRAPH_INVALID", lambda: self.validate(root, base, authorization)
+        )
+        authorization = self.authorization()
+        authorization["expected_lock_integrities"]["@typescript-eslint/types@8.77.0"] = "sha512-other"
+        self.assert_reason(
+            "LOCKFILE_GENERATED_GRAPH_INVALID", lambda: self.validate(root, base, authorization)
+        )
+
+    def test_package_count_is_the_base_plus_the_new_package(self):
+        root, base = self.dependency_repo()
+        self.assertEqual(475, len(rel000._lock_package_keys(lockfile_before_sec_2026_18().decode("utf-8"))))
+        self.assertEqual(476, len(rel000._lock_package_keys(self.target_file(self.LOCKFILE).decode("utf-8"))))
+        for count in (475, 477):
+            with self.subTest(count=count):
+                authorization = self.authorization()
+                authorization["expected_lock_package_count"] = count
+                self.assert_reason(
+                    "LOCKFILE_PACKAGE_COUNT_CHANGED", lambda: self.validate(root, base, authorization)
+                )
+
+    def test_table_stays_out_of_the_production_graph(self):
+        graph = rel000.web_image_dependencies()
+        import yaml
+
+        production = graph.production_graph(yaml.safe_load(self.target_file(self.LOCKFILE)))
+        table = {
+            *self.authorization()["expected_lock_version_replacements"],
+            "@isaacs/nonrecursive-glob-match",
+        }
+        self.assertTrue(production)
+        self.assertEqual(set(), {graph.package_of(key)[0] for key in production} & table)
+        # Should a package of the table reach the production graph, the run fails closed.
+        real = rel000.web_image_dependencies()
+
+        class Leaking:
+            @staticmethod
+            def production_graph(lockfile):
+                return {*real.production_graph(lockfile), "minimatch@11.0.21"}
+
+            package_of = staticmethod(real.package_of)
+
+        root, base = self.dependency_repo()
+        with patch.object(rel000, "web_image_dependencies", return_value=Leaking()):
+            failure = self.assert_reason("LOCKFILE_GRAPH_SCOPE_INVALID", lambda: self.validate(root, base))
+        self.assertEqual(["minimatch@11.0.21"], failure.details["snapshots"])
+
+    def test_policy_fields_are_exact(self):
+        for name, mutate in {
+            "other base": lambda item: item.update(authorized_base_sha="0" * 40),
+            "other Issue": lambda item: item.update(tracked_issue=324),
+            "extra advisory": lambda item: item["expected_base_advisories"].append("GHSA-xxxx-xxxx-xxxx"),
+            "branch keeps one": lambda item: item.update(
+                expected_branch_totals={"total": 1, "critical": 0, "high": 0, "moderate": 1, "low": 0}
+            ),
+            "other lock hash": lambda item: item.update(expected_lockfile_sha256="0" * 64),
+            "other count": lambda item: item.update(expected_lock_package_count=475),
+            "other move": lambda item: item["expected_lock_version_replacements"]["minimatch"].update(
+                to=["11.0.22"]
+            ),
+            "other addition": lambda item: item["expected_lock_package_additions"][0].update(
+                version="1.1.10"
+            ),
+            "other insertion": lambda item: item["expected_lock_line_insertions"].pop(),
+            "other metadata": lambda item: item["expected_lock_metadata_changes"].pop(),
+            "other retirement": lambda item: item["retired_known_advisories"][
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID
+            ].update(tracked_pull_request=357),
+            "manifest allowed": lambda item: item["allowed_dependency_files"].append(rel000.VITE_MANIFEST),
+            "normative file": lambda item: item["allowed_non_dependency_files"].append(
+                "docs/normative/v0.6/decision-log.md"
+            ),
+            "no smoke": lambda item: item.update(require_sharp_runtime_smoke=False),
+        }.items():
+            with self.subTest(name=name):
+                path = self.policy_with(
+                    lambda value, mutate=mutate: mutate(
+                        self.item(value, "active_remediations", rel000.MINIMATCH_FIX_REMEDIATION_ID)
+                    )
+                )
+                self.assert_reason(
+                    "REMEDIATION_POLICY_INVALID", lambda: rel000.load_remediation_policy(path)
+                )
+        # Its new fields belong to this authorization alone, active or retired.
+        for field in (
+            "expected_lock_kept_versions",
+            "expected_lock_package_additions",
+            "expected_lock_line_insertions",
+            "retired_known_advisories",
+            "expected_lock_metadata_changes",
+        ):
+            with self.subTest(field=field):
+                path = self.policy_with(
+                    lambda value, field=field: self.item(
+                        value, "historical_remediations", rel000.ZOD_REMEDIATION_ID
+                    ).update({field: copy.deepcopy(self.authorization()[field])})
+                )
+                self.assert_reason(
+                    "REMEDIATION_POLICY_INVALID", lambda: rel000.load_remediation_policy(path)
+                )
+
+    def test_both_acceptances_are_retired_exactly(self):
+        policy = self.policy()
+        historical = [item["id"] for item in policy["historical_remediations"]]
+        # Retired at the end of the list, after SEC-2026-17's retired remediation, in the order
+        # they were accepted.
+        self.assertEqual(
+            [
+                rel000.DOTNET_WEB_REMEDIATION_ID,
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
+                rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+            ],
+            historical[-3:],
+        )
+        for identifier, last_active, pull_request, merge in (
+            (
+                rel000.MINIMATCH_KNOWN_ADVISORY_ID,
+                rel000.minimatch_globparts_authorization(),
+                325,
+                "974a11cf9b5814cff0c83f9ca8e5de6ecbed08a9",
+            ),
+            (
+                rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID,
+                rel000.minimatch_escape_authorization(),
+                372,
+                "a9c81ec66e47ed92c48fd69958efceac2eed82d7",
+            ),
+        ):
+            with self.subTest(retired=identifier):
+                retired = self.item(policy, "historical_remediations", identifier)
+                # As braces was retired: MERGED records that the PR which accepted it merged, and
+                # the validated target is that PR's head, whose tree is its merge commit's.
+                self.assertEqual("MERGED", retired["status"])
+                self.assertEqual(pull_request, retired["tracked_pull_request"])
+                self.assertEqual(
+                    retired["validated_target_sha"],
+                    subprocess.check_output(
+                        ["git", "rev-parse", f"{merge}^2"], cwd=REPOSITORY_ROOT, text=True
+                    ).strip(),
+                )
+                self.assertEqual(
+                    *(
+                        subprocess.check_output(
+                            ["git", "rev-parse", f"{commit}^{{tree}}"], cwd=REPOSITORY_ROOT, text=True
+                        ).strip()
+                        for commit in (retired["validated_target_sha"], merge)
+                    )
+                )
+                self.assertEqual(
+                    rel000.MINIMATCH_FIX_RETIRED_ACCEPTANCES[identifier],
+                    {field: retired[field] for field in RETIREMENT_FIELDS},
+                )
+                # Every other field is the authorization it was while active, exactly as main
+                # 2fbd6a72 carried it.
+                self.assertEqual(
+                    last_active,
+                    {key: value for key, value in retired.items() if key not in RETIREMENT_FIELDS},
+                )
+                self.assertEqual(
+                    last_active,
+                    self.item(
+                        json.loads(self.base_file(rel000.REMEDIATION_POLICY_PATH)),
+                        "active_remediations",
+                        identifier,
+                    ),
+                )
+                # The retirement fields sit where the earlier retirements put them.
+                self.assertEqual(
+                    [
+                        "id",
+                        "mode",
+                        "status",
+                        "authorized_base_sha",
+                        "authorized_source_branch",
+                        "validated_target_sha",
+                        "tracked_pull_request",
+                        "tracked_issue",
+                    ],
+                    list(retired)[:8],
+                )
+
+        def acceptance(value, identifier):
+            return self.item(value, "historical_remediations", identifier)
+
+        def reactivate(value):
+            entry = acceptance(value, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID)
+            value["historical_remediations"].remove(entry)
+            for field in RETIREMENT_FIELDS:
+                entry.pop(field)
+            value["active_remediations"].append(entry)
+
+        for name, mutate in {
+            "still active": reactivate,
+            "missing": lambda value: value["historical_remediations"].remove(
+                acceptance(value, rel000.MINIMATCH_KNOWN_ADVISORY_ID)
+            ),
+            "other status": lambda value: acceptance(value, rel000.MINIMATCH_KNOWN_ADVISORY_ID).update(
+                status="RETIRED"
+            ),
+            "other pull request": lambda value: acceptance(
+                value, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID
+            ).update(tracked_pull_request=373),
+            "other validated target": lambda value: acceptance(
+                value, rel000.MINIMATCH_KNOWN_ADVISORY_ID
+            ).update(validated_target_sha="974a11cf9b5814cff0c83f9ca8e5de6ecbed08a9"),
+            "other base": lambda value: acceptance(value, rel000.MINIMATCH_KNOWN_ADVISORY_ID).update(
+                authorized_base_sha="0" * 40
+            ),
+            "other exit": lambda value: acceptance(
+                value, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID
+            )["accepted_known_advisory"].update(exit_condition="never"),
+        }.items():
+            with self.subTest(mutation=name):
+                path = self.policy_with(mutate)
+                self.assert_reason(
+                    "REMEDIATION_POLICY_INVALID", lambda: rel000.load_remediation_policy(path)
+                )
+        # Once SEC-2026-18 is retired in turn, both acceptances must stay retired.
+        def retire(value):
+            entry = self.item(value, "active_remediations", rel000.MINIMATCH_FIX_REMEDIATION_ID)
+            value["active_remediations"].remove(entry)
+            entry.update(status="MERGED", tracked_pull_request=1, validated_target_sha="0" * 40)
+            value["historical_remediations"].append(entry)
+
+        rel000.load_remediation_policy(self.policy_with(retire))
+        path = self.policy_with(lambda value: (retire(value), reactivate(value)))
+        self.assert_reason("REMEDIATION_POLICY_INVALID", lambda: rel000.load_remediation_policy(path))
+        # The policy as main carried it before SEC-2026-18 still loads, also as a tested base.
+        rel000.load_remediation_policy(policy_before_sec_2026_18(self.root))
+        rel000.validate_remediation_policy(
+            json.loads(self.base_file(rel000.REMEDIATION_POLICY_PATH)), base_policy=True
+        )
+
+    def test_remediation_audits_pass_with_nothing_accepted(self):
+        result = self.remediation_security()
+        self.assertEqual("REMEDIATED_PENDING_MERGE", result["dependency_security_status"])
+        self.assertEqual([], result["accepted_known_advisories"])
+        self.assertEqual([], result["remaining_advisory_ids"])
+
+    def test_remediation_audits_fail_closed(self):
+        base_audit = self.base_audit()
+        # A base that changed (one advisory fewer) no longer matches the authorization.
+        fewer = self.audit(base_audit["advisories"][1:])
+        self.assert_reason("BASE_AUDIT_UNEXPECTED", lambda: self.remediation_security(base_audit=fewer))
+        # A branch that still reports either advisory is not fixed.
+        for advisory in base_audit["advisories"]:
+            with self.subTest(branch_keeps=advisory["advisory_id"]):
+                self.assert_reason(
+                    "BRANCH_AUDIT_NOT_ZERO",
+                    lambda: self.remediation_security(branch_audit=self.audit([advisory])),
+                )
+        # The tracking Issue lists exactly the two advisories and stays open until the merge.
+        self.assert_reason(
+            "ADDITIONAL_SECURITY_TRACKING_INVALID",
+            lambda: self.remediation_security(tracking=self.tracking(tracked=[self.GLOBPARTS])),
+        )
+        self.assert_reason(
+            "ADDITIONAL_SECURITY_ISSUE_STATE_INVALID",
+            lambda: self.remediation_security(tracking=self.tracking(state="CLOSED")),
+        )
+
+    def test_minimatch_reported_again_fails_closed(self):
+        """With both acceptances retired, nothing accepts a minimatch advisory any more."""
+
+        policy = self.policy()
+        lock = lockfile_before_sec_2026_18()
+        root, base = self.lock_repo(lock, lock)
+        audit = self.base_audit()
+        tracking = self.tracking(
+            number=38,
+            state="CLOSED",
+            title="SEC-2026-08: remediate current web transitive dependency advisories",
+            tracked_advisory_ids=self.item(
+                self.policy_value, "active_remediations", rel000.WEB_TRANSITIVE_REMEDIATION_ID
+            )["issue_advisories"]["38"],
+        )
+        # Even with both former Issues consulted, no active authorization accepts them.
+        tracking["known_advisory_issues"] = [
+            {
+                "number": number,
+                "state": "OPEN",
+                "title": title,
+                "url": f"https://github.com/example/issues/{number}",
+                "tracked_advisory_ids": [advisory.upper()],
+            }
+            for number, title, advisory in (
+                (324, rel000.MINIMATCH_KNOWN_ADVISORY_ISSUE_TITLE, self.GLOBPARTS),
+                (371, rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_ISSUE_TITLE, self.ESCAPE),
+            )
+        ]
+        self.assertEqual(
+            [], rel000.resolve_accepted_known_advisories(root, base, policy, tracking, audit, audit)
+        )
+        failure = self.assert_reason(
+            "UNTRACKED_DEPENDENCY_ADVISORY",
+            lambda: rel000.validate_issue_and_audit(
+                self.issue5(),
+                tracking,
+                audit,
+                audit,
+                {"dependency_diff_against_base": "CLEAN", "vulnerable_lock_versions": []},
+                rel000.NORMAL_RELEASE_EVIDENCE,
+                None,
+                [],
+            ),
+        )
+        self.assertEqual(
+            sorted([self.ESCAPE.lower(), self.GLOBPARTS.lower()]), failure.details["advisories"]
+        )
+
+    def test_sharp_smoke_is_required_on_0_35_5(self):
+        smoke = {
+            "result": "SHARP_RUNTIME_SMOKE_PASSED",
+            "sharp_version": "0.35.5",
+            "dependency_parent": "next",
+            "node_version": "24.13.0",
+            "platform": "linux",
+            "architecture": "x64",
+            "output_format": "png",
+            "output_bytes": 95,
+        }
+        self.assertEqual(
+            "PASSED",
+            rel000.validate_sharp_runtime_smoke(smoke, rel000.SECURITY_REMEDIATION, self.authorization())[
+                "status"
+            ],
+        )
+        self.assert_reason(
+            "SHARP_RUNTIME_SMOKE_VERSION_INVALID",
+            lambda: rel000.validate_sharp_runtime_smoke(
+                dict(smoke, sharp_version="0.35.4"), rel000.SECURITY_REMEDIATION, self.authorization()
+            ),
+        )
+
+    def test_fixture_and_both_workflows_bind_issue_branch_and_remediation(self):
+        fixture = json.loads(
+            (REPOSITORY_ROOT / "tests/fixtures/rel-000/security-tracking.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(38, fixture["issue_number"])
+        self.assertEqual({rel000.MINIMATCH_FIX_REMEDIATION_ID: 376}, fixture["remediation_issues"])
+        self.assertEqual(CHECKOUT_REMEDIATION_ISSUES, fixture["remediation_issues"])
+        # No known advisory Issue is consulted any more.
+        self.assertEqual({}, fixture["known_advisory_issues"])
+        lines = []
+        for name in ("ci.yml", "pr-validation.yml"):
+            workflow = (REPOSITORY_ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            line = [item for item in workflow.splitlines() if "REL000_REMEDIATION_ID:" in item]
+            with self.subTest(workflow=name):
+                self.assertEqual(1, len(line))
+                self.assertIn(
+                    "github.head_ref == 'fix/security-2026-18-minimatch' && 'SEC-2026-18-MINIMATCH'",
+                    line[0],
+                )
+                self.assertNotIn(rel000.MINIMATCH_KNOWN_ADVISORY_BRANCH, workflow)
+                self.assertNotIn(rel000.MINIMATCH_ESCAPE_KNOWN_ADVISORY_BRANCH, workflow)
+            lines.append(line[0])
+        self.assertEqual(lines[0], lines[1])
+        # The line differs from the base only in the SEC-2026-18 binding, which replaces the
+        # retired SEC-2026-16 one.
+        base_line = [
+            item
+            for item in self.base_file(".github/workflows/ci.yml").decode("utf-8").splitlines()
+            if "REL000_REMEDIATION_ID:" in item
+        ][0]
+        self.assertEqual(
+            base_line.replace(
+                "github.head_ref == 'fix/security-2026-16-minimatch-tracked' "
+                "&& 'SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED'",
+                "github.head_ref == 'fix/security-2026-18-minimatch' && 'SEC-2026-18-MINIMATCH'",
+            ),
+            lines[0],
+        )
 
 
 class TestedProvenanceResolutionTests(unittest.TestCase):

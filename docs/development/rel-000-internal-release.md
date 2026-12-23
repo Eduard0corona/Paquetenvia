@@ -520,6 +520,9 @@ fallaba con `UNTRACKED_DEPENDENCY_ADVISORY` en todo PR a `development` (#323) y 
   3.1.5 ya no está afectado. Las imágenes web de
   `development` sólo llevan dependencias de producción (#311); una imagen construida desde `main` aún
   lleva el `node_modules` de desarrollo hasta la próxima promoción, y `next start` nunca lo carga.
+- **Retiro (SEC-2026-18).** Se cumplió la salida: `SEC-2026-18-MINIMATCH` corrige el aviso con
+  typescript-eslint 8.77.0 y `minimatch` 11.0.21, y retira esta aceptación (ver «Remediación pnpm de
+  typescript-eslint y minimatch (SEC-2026-18)»).
 
 ### Remediación pnpm de vite, vitest y Next.js (SEC-2026-14)
 
@@ -831,7 +834,98 @@ Historia de la remediación:
 - **Después del retiro.** El modo normal juzga el grafo fusionado como contenido de la base: un
   cambio que no toca dependencias es `CLEAN`, devolver `next` o `YamlDotNet` a su versión anterior
   falla cerrado, y los dos avisos de minimatch se aceptan sobre el lockfile generado mientras sus
-  Issues (#324 y #371) sigan abiertos.
+  Issues (#324 y #371) sigan abiertos. SEC-2026-18 los corrigió después y retiró ambas aceptaciones.
+
+### Remediación pnpm de typescript-eslint y minimatch (SEC-2026-18)
+
+`SEC-2026-18-MINIMATCH` (Issue #376, rama `fix/security-2026-18-minimatch`, base `2fbd6a7`) corrige
+los dos avisos de minimatch que estaban aceptados como conocidos, en lugar de seguir aceptándolos:
+
+- `GHSA-g3hv-75wg-m249` (CVE-2026-118764, moderado, `>=7.0.0 <11.0.1`): SEC-2026-16, Issue #324;
+- `GHSA-c859-jr93-m5j4` (CVE-2026-140006, moderado, `>=7.4.0 <11.0.8`): SEC-2026-17, Issue #371.
+
+Ambos afectan sólo a `minimatch` 10.2.5, cuyo único padre es `@typescript-eslint/typescript-estree`
+8.64.0, con 11 rutas de desarrollo por `eslint-config-next`. typescript-estree 8.73.0 (2026-11-16) y
+posteriores piden `minimatch ^11.0.1`, y `eslint-config-next` 16.4.5 acepta `typescript-eslint ^8.56.0`,
+así que basta con actualizar el lockfile: no hace falta override ni cambiar el manifiesto.
+
+El owner decidió T7 "Corregirlos después" y T8 "Admitir el paquete nuevo" (2026-12-23). La tabla:
+
+| Paquete | De | A | Dónde |
+|---|---|---|---|
+| `typescript-eslint` y los diez `@typescript-eslint/*` | 8.64.0 | 8.77.0 | sólo lockfile |
+| `minimatch` | 10.2.5 | 11.0.21 | sólo lockfile; `minimatch` 3.1.5 sigue igual, fuera de ambos avisos |
+| `@isaacs/nonrecursive-glob-match` | — | 1.1.9 (nuevo) | sólo lockfile; lo pide todo `minimatch` 11 corregido y no tiene dependencias (T8) |
+| SEC-2026-16 y `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` | activas | retiradas | `historical_remediations` |
+
+- **Archivos.** `package.json` y `pnpm-workspace.yaml` no cambian.
+  - **Cómo se generó.** pnpm 11.15.1 con Node 24.13.0 generó el lockfile el 2026-12-23 con
+    `pnpm update typescript-eslint --depth Infinity --lockfile-only`. Se usa tal cual, sin
+    editarlo a mano (`a7b4b62d…`); otra corrida de `pnpm install --lockfile-only` no lo cambia.
+  - **Por qué no se regenera.** pnpm 11 sólo resuelve una versión cuando cumple un día. Desde el
+    2026-12-23T20:45Z tomaría `minimatch` 11.0.22, que además sube `brace-expansion` de 5.0.12 a
+    5.1.6, y T8 no lo admitió.
+  - **Paquetes.** Pasan de 475 a 476. Se mueven las once versiones de typescript-eslint y la de
+    `minimatch`; entra el paquete nuevo.
+  - **Metadatos.** Cambian sólo líneas declaradas:
+    - typescript-estree 8.77.0 declara dos pares opcionales, `@typescript/native` y `tsrs`, que pnpm
+      no instala. Los anota en `peerDependencies` y `peerDependenciesMeta` de ese paquete y en
+      `transitivePeerDependencies` de las seis instantáneas que llegan a él;
+    - el rango par de `@typescript-eslint/parser` en `@typescript-eslint/eslint-plugin` sigue a
+      `^8.77.0`;
+    - `minimatch` 11.0.21 declara `engines: {node: 20 || >=22}`;
+    - la instantánea de `minimatch` enlaza el paquete nuevo.
+- **Validador.** `validate_minimatch_fix_remediation_diff` exige:
+  - el manifiesto y el workspace iguales a la base, con los overrides exactos (`allowed_overrides`);
+  - en la base, exactamente las versiones de origen más las que se conservan
+    (`expected_lock_kept_versions`: `minimatch` 3.1.5), y el paquete nuevo ausente;
+  - el lockfile igual, línea por línea y en orden, a la base después de los cambios declarados.
+    `_minimatch_fix_expected_lock_lines` los aplica en este orden:
+    1. los movimientos, con el mismo mapeo de SEC-2026-10;
+    2. `expected_lock_metadata_changes`: cada línea de metadatos cambia en su entrada de `packages`,
+       exactamente una vez;
+    3. `expected_lock_line_insertions`: cada inserción va justo después de su ancla, que debe
+       aparecer una sola vez en su entrada, sin que la línea ya exista;
+    4. `expected_lock_package_additions`: el paquete nuevo, con su clave e integridad en `packages`
+       y su instantánea vacía, justo antes de su ancla en ambas secciones.
+
+    La única otra diferencia admitida es la integridad de cada paquete movido, que debe ser
+    exactamente la del registro npm (`expected_lock_integrities`);
+  - el SHA-256 del lockfile, el conteo (la base más el paquete nuevo), las versiones destino y
+    conservadas, y Sharp 0.35.5 en su arista. El smoke de Sharp es obligatorio;
+  - que ningún paquete de la tabla esté en el grafo de producción que exige el smoke de imágenes,
+    calculado con `production_graph` de `tools/ci/web_image_dependencies.py`.
+
+  Cualquier otro archivo, línea, versión, integridad, override o prerelease falla cerrado. Los campos
+  nuevos (`expected_lock_kept_versions`, `expected_lock_package_additions`,
+  `expected_lock_line_insertions`, `retired_known_advisories`) sólo existen en esta autorización,
+  activa o retirada, con exactamente sus valores.
+- **Aceptaciones retiradas.** Ambas pasan al final de `historical_remediations`, como se retiró
+  braces:
+  - `status` `MERGED`, el PR que la aceptó (`tracked_pull_request`) y su cabeza validada
+    (`validated_target_sha`): SEC-2026-16 con #325 y `0c0cb87`; la de SEC-2026-17 con #372 y `f98423a`;
+  - cada una conserva todos sus demás campos, igual que estaba activa en `2fbd6a7`.
+
+  Mientras SEC-2026-18 exista, activa o retirada, la política exige ambas retiradas con exactamente
+  esos valores (`retired_known_advisories`) y rechaza que alguna vuelva a estar activa. Sin
+  aceptaciones activas, un aviso de minimatch que vuelva a aparecer falla cerrado
+  (`UNTRACKED_DEPENDENCY_ADVISORY`).
+- **Audits.** Base: exactamente los dos avisos de minimatch (2 moderados). Rama: 0. Nada queda
+  aceptado. El lint da el mismo resultado: 0 errores, 0 advertencias y las mismas reglas efectivas.
+- **Flujos y fixture.** La línea `REL000_REMEDIATION_ID` de ambos flujos mapea la rama de SEC-2026-18
+  en lugar de la de SEC-2026-16, ya retirada. El fixture vincula SEC-2026-18 con el Issue #376 en
+  `remediation_issues` y deja `known_advisory_issues` vacío: ya no se consulta ningún Issue de aviso
+  conocido.
+- **Pruebas.** Las de SEC-2026-16 y SEC-2026-17 reproducen la política de `2fbd6a7` con ambas
+  aceptaciones activas y sin SEC-2026-18 (`replay_before_sec_2026_18`), sobre el lockfile de esa base.
+- **Orden.** El de SEC-2026-15:
+  1. la remediación a `main` con Foundation 13/13;
+  2. el retiro en `main`, que devuelve la línea `REL000_REMEDIATION_ID` de ambos flujos sin SEC-2026-16
+     y quita la entrada de la remediación del fixture;
+  3. el back-sync a `development`;
+  4. la fila `SEC-2026-18-MINIMATCH-FIXED-2026-12-23` del decision-log en un PR normal a `development`.
+
+  Cuando la remediación llegue a `main` se cierran los Issues #324 y #371.
 
 ### Retiro del aviso conocido de braces (SEC-2026-10)
 

@@ -3,10 +3,7 @@
   "title": "SEC-2026-08: remediate current web transitive dependency advisories",
   "url": "https://github.com/Eduard0corona/Paquetenvia/issues/38",
   "remediation_issues": {
-    "SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED": 324
+    "SEC-2026-18-MINIMATCH": 376
   },
-  "known_advisory_issues": {
-    "SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED": 324,
-    "SEC-2026-17-MINIMATCH-ESCAPE-TRACKED": 371
-  }
+  "known_advisory_issues": {}
 }
