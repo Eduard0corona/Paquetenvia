@@ -1212,6 +1212,206 @@ NUGET_REMEDIATION_GRAPHS[DOTNET_WEB_REMEDIATION_ID] = (
     DOTNET_WEB_CENTRAL_VERSION_ADDITIONS,
     False,
 )
+# SEC-2026-18 (owner decisions T7, "Corregirlos después", and T8, "Admitir el paquete nuevo",
+# 2026-12-23) fixes both minimatch advisories instead of accepting them. typescript-eslint and
+# its ten @typescript-eslint/* packages move 8.64.0 -> 8.77.0 within the ^8.56.0 that
+# eslint-config-next 16.4.5 declares; @typescript-eslint/typescript-estree 8.77.0 requires
+# minimatch ^11.0.1, so minimatch 10.2.5 -> 11.0.21; and every fixed minimatch 11 requires
+# @isaacs/nonrecursive-glob-match, the one new package (1.1.9, no dependencies). Only the
+# lockfile changes; the manifest and the workspace keep their base bytes. Both minimatch
+# acceptances (SEC-2026-16 and SEC-2026-17's escape acceptance) retire in the same change.
+MINIMATCH_FIX_REMEDIATION_ID = "SEC-2026-18-MINIMATCH"
+MINIMATCH_FIX_BRANCH = "fix/security-2026-18-minimatch"
+MINIMATCH_FIX_ISSUE = 376
+MINIMATCH_FIX_ISSUE_TITLE = (
+    "SEC-2026-18: fix the minimatch advisories (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) "
+    "through typescript-eslint"
+)
+MINIMATCH_FIX_BASE_SHA = "d933451de889e78637582233ca618de5473e39a9"
+# advisory -> (affected package, severity, CVE), as osv.dev and npm's audit report them.
+MINIMATCH_FIX_ADVISORIES = {
+    MINIMATCH_KNOWN_ADVISORY["advisory_id"]: ("minimatch", "moderate", "CVE-2026-118764"),
+    MINIMATCH_ESCAPE_KNOWN_ADVISORY["advisory_id"]: ("minimatch", "moderate", "CVE-2026-140006"),
+}
+MINIMATCH_FIX_ADVISORY_AFFECTED_RANGES = {
+    MINIMATCH_KNOWN_ADVISORY["advisory_id"]: ">=7.0.0 <11.0.1",
+    MINIMATCH_ESCAPE_KNOWN_ADVISORY["advisory_id"]: ">=7.4.0 <11.0.8",
+}
+MINIMATCH_FIX_FIRST_PATCHED_VERSIONS = {"minimatch": ["11.0.8"]}
+MINIMATCH_FIX_DEPENDENCY_FILES = [VITE_LOCKFILE]
+# Main-direct like SEC-2026-12 to SEC-2026-17: docs/normative/** stays untouched; the
+# decision-log row and CHANGELOG entry go to development after the back-sync.
+MINIMATCH_FIX_NON_DEPENDENCY_FILES = [
+    ".github/workflows/ci.yml",
+    ".github/workflows/pr-validation.yml",
+    "docs/development/rel-000-internal-release.md",
+    "tests/fixtures/rel-000/security-tracking.json",
+    "tools/rel-000/rel000.py",
+    "tools/rel-000/security-remediation-policy.json",
+    "tools/rel-000/test_rel000.py",
+]
+# The workspace keeps its base overrides, exactly those SEC-2026-17 left.
+MINIMATCH_FIX_ALLOWED_OVERRIDES = dict(DOTNET_WEB_ALLOWED_OVERRIDES)
+MINIMATCH_FIX_TARGET_SHARP_VERSION = "0.35.5"
+MINIMATCH_FIX_TYPESCRIPT_ESLINT_PACKAGES = (
+    "typescript-eslint",
+    *(
+        f"@typescript-eslint/{name}"
+        for name in (
+            "eslint-plugin",
+            "parser",
+            "project-service",
+            "scope-manager",
+            "tsconfig-utils",
+            "type-utils",
+            "types",
+            "typescript-estree",
+            "utils",
+            "visitor-keys",
+        )
+    ),
+)
+# Exact web graph: the eleven typescript-eslint packages 8.64.0 -> 8.77.0 and minimatch 10.2.5
+# -> 11.0.21. Their package keys, snapshot keys and every reference follow.
+MINIMATCH_FIX_LOCK_VERSION_REPLACEMENTS = {
+    **{
+        package: {"from": ["8.64.0"], "to": ["8.77.0"]}
+        for package in MINIMATCH_FIX_TYPESCRIPT_ESLINT_PACKAGES
+    },
+    "minimatch": {"from": ["10.2.5"], "to": ["11.0.21"]},
+}
+# minimatch 3.1.5 (eslint and its plugins) is outside both advisories and keeps its bytes.
+MINIMATCH_FIX_LOCK_KEPT_VERSIONS = {"minimatch": ["3.1.5"]}
+# The registry integrity of each moved package, exactly as npm publishes it.
+MINIMATCH_FIX_LOCK_INTEGRITIES = {
+    "typescript-eslint@8.77.0": "sha512-OgpdWVYhYBTY3CTyfe6Wluttp/IMRrwh3SYrn8LUVhBxOfIK/1Jcdu000NXJnEhamyzYF8qCu20VOhXAiEXhng==",
+    "@typescript-eslint/eslint-plugin@8.77.0": "sha512-qmuBlHsAtV301V38eoukXa5A61kTrAk3RCl0CDdoHryCo3z0Sq0+o8KqtYoLFSX5BtSYprI8BabtDa9CYXjyLA==",
+    "@typescript-eslint/parser@8.77.0": "sha512-9M/kEOFLgqgTYZTymcJHmv/lt7+sF5dcvgr31AJkuM3aEPVpEzm7QFa+FnzbdhEAk6ZFWbMCClMwWKVUKTuKjQ==",
+    "@typescript-eslint/project-service@8.77.0": "sha512-l12aAWXIt75NneURk/9B/QhN95eV+5Vq8uRxFIAZeaJwMZEDyMrdZCWb5ahXLigU5h4LBX6r9F2mcee45rXKnQ==",
+    "@typescript-eslint/scope-manager@8.77.0": "sha512-XwAZH/uDu+mmfxj+8RQQPVJhAKi+sXVMB2Q2GmfhlpdBgi1EgyZikbT2UpqhUBsWryOxY36euvrTygKb/hiPpg==",
+    "@typescript-eslint/tsconfig-utils@8.77.0": "sha512-0L+RQvK6DSK4OMfYilcVVbUEbNQfbNv5CNYROO/iTOZ3P2+KFP+D7aPQQIwhUovrNFQGxp4i7ZAEk7A5mmtONg==",
+    "@typescript-eslint/type-utils@8.77.0": "sha512-tV7kDChuxjWu9DNege/2NLrr4KJyM3jm96QeOz+HVCnTxelpEDyGVezvUNMkfMM57Q6rHEIa07JxImQb2b6WNA==",
+    "@typescript-eslint/types@8.77.0": "sha512-NHEz9nEsuZ/r0TdZsix3DesI3E6RYtkg/AjvomHxMQxh0/UCmLf9Ie2SJ08gxosqbygj/GHlMl//cnaIjxb8aA==",
+    "@typescript-eslint/typescript-estree@8.77.0": "sha512-vzGgZBLFLQjFSP57Zb+HD1KG+xvS6XnJWJDl7EwYFuD2onhBNOLg5cXGls/MJUedEIy/+iO8OhCijFzA1TDSFw==",
+    "@typescript-eslint/utils@8.77.0": "sha512-KYzsvQe0SpAbLwxQr4QgCNhOl6Vq3HvcqS73GUsZbSWS2Q+XnyQkKB3PffGvMmwZabUfGBp7BVz7xSad077IOA==",
+    "@typescript-eslint/visitor-keys@8.77.0": "sha512-e9PamQeZQ8a69fJwJ4jX18GIGFUgnax2uKBVWJlXznN7wJI8crevWDo3hKIDE5Yw9MAwlb7ICG/uV3DAq4EfsQ==",
+    "minimatch@11.0.21": "sha512-MhIDAXkYLC3dd86HJ0tXjjwa1f0KqNG9God8K4clEF1RoSPN2ewMH9qbglXX2r/ik/S1ihBgFUWYVre2jwTpVg==",
+}
+# The one new package (T8): every fixed minimatch 11 requires it. It has no dependencies, so its
+# packages entry is its key and registry integrity and its snapshot is empty; both sit right
+# before the anchor key, in alphabetical order, in their sections.
+MINIMATCH_FIX_LOCK_PACKAGE_ADDITIONS = [
+    {
+        "package": "@isaacs/nonrecursive-glob-match",
+        "version": "1.1.9",
+        "integrity": "sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==",
+        "before": "@jridgewell/gen-mapping@0.3.13",
+    }
+]
+# Metadata lines of a moved package's packages entry that change in place: the parser peer
+# range of the eslint plugin follows its version, and minimatch 11 dropped Node 18.
+MINIMATCH_FIX_LOCK_METADATA_CHANGES = [
+    {
+        "package": "@typescript-eslint/eslint-plugin@8.77.0",
+        "from": "      '@typescript-eslint/parser': ^8.64.0",
+        "to": "      '@typescript-eslint/parser': ^8.77.0",
+    },
+    {
+        "package": "minimatch@11.0.21",
+        "from": "    engines: {node: 18 || 20 || >=22}",
+        "to": "    engines: {node: 20 || >=22}",
+    },
+]
+_MINIMATCH_FIX_PEERS = "(eslint@9.39.5(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)"
+_MINIMATCH_FIX_PARSER = f"@typescript-eslint/parser@8.77.0{_MINIMATCH_FIX_PEERS}"
+# The lines the new version adds to existing entries, each right after its anchor line in its
+# own block: typescript-estree 8.77.0 declares two optional peers (@typescript/native and tsrs)
+# that pnpm installs nowhere but records in that package's peerDependencies and
+# peerDependenciesMeta and in the transitivePeerDependencies of the six snapshots that reach it;
+# and minimatch 11.0.21 links the new package.
+MINIMATCH_FIX_LOCK_LINE_INSERTIONS = [
+    {
+        "section": "packages",
+        "package": "@typescript-eslint/typescript-estree@8.77.0",
+        "after": "    peerDependencies:",
+        "lines": [
+            "      '@typescript/native': npm:typescript@>=7.1.0-dev.20261009.1 || >=7.1.0-beta <7.1.0-dev",
+            "      tsrs: '>=7.1.0-beta.tsrs2'",
+        ],
+    },
+    {
+        "section": "packages",
+        "package": "@typescript-eslint/typescript-estree@8.77.0",
+        "after": "      typescript: '>=4.8.4 <6.1.0'",
+        "lines": [
+            "    peerDependenciesMeta:",
+            "      '@typescript/native':",
+            "        optional: true",
+            "      tsrs:",
+            "        optional: true",
+        ],
+    },
+    *(
+        insertion
+        for snapshot, native_after in (
+            (
+                f"@typescript-eslint/eslint-plugin@8.77.0({_MINIMATCH_FIX_PARSER}){_MINIMATCH_FIX_PEERS}",
+                "    transitivePeerDependencies:",
+            ),
+            (_MINIMATCH_FIX_PARSER, "    transitivePeerDependencies:"),
+            (
+                f"@typescript-eslint/type-utils@8.77.0{_MINIMATCH_FIX_PEERS}",
+                "    transitivePeerDependencies:",
+            ),
+            (
+                f"@typescript-eslint/utils@8.77.0{_MINIMATCH_FIX_PEERS}",
+                "    transitivePeerDependencies:",
+            ),
+            (
+                f"eslint-config-next@16.4.5({_MINIMATCH_FIX_PARSER}){_MINIMATCH_FIX_PEERS}",
+                "      - '@typescript-eslint/parser'",
+            ),
+            (f"typescript-eslint@8.77.0{_MINIMATCH_FIX_PEERS}", "    transitivePeerDependencies:"),
+        )
+        for insertion in (
+            {
+                "section": "snapshots",
+                "package": snapshot,
+                "after": native_after,
+                "lines": ["      - '@typescript/native'"],
+            },
+            {
+                "section": "snapshots",
+                "package": snapshot,
+                "after": "      - supports-color",
+                "lines": ["      - tsrs"],
+            },
+        )
+    ),
+    {
+        "section": "snapshots",
+        "package": "minimatch@11.0.21",
+        "after": "    dependencies:",
+        "lines": ["      '@isaacs/nonrecursive-glob-match': 1.1.9"],
+    },
+]
+MINIMATCH_FIX_LOCKFILE_SHA256 = "a7b4b62d7d5e4238b94f7ff9e3d213fb297d7b90179adeaec78c13bdcb199e53"
+MINIMATCH_FIX_PREVIOUS_LOCKFILE_SHA256 = DOTNET_WEB_LOCKFILE_SHA256
+MINIMATCH_FIX_LOCK_PACKAGE_COUNT = 476
+# The two acceptances SEC-2026-18 retires, each as braces was retired: status MERGED, the pull
+# request that accepted it and that pull request's validated head.
+MINIMATCH_FIX_RETIRED_ACCEPTANCES = {
+    MINIMATCH_KNOWN_ADVISORY_ID: {
+        "status": "MERGED",
+        "validated_target_sha": "0c0cb877728a96a74b768bdfee3a478a143bffb5",
+        "tracked_pull_request": 325,
+    },
+    MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID: {
+        "status": "MERGED",
+        "validated_target_sha": "f98423a19d0a57e5101c19b07ac0ac0187ce72e4",
+        "tracked_pull_request": 372,
+    },
+}
 # The only authorizations that may rebind a known advisory, active or retired, each with
 # exactly its own base binding.
 KNOWN_ADVISORY_BASE_BINDINGS = {
@@ -1225,6 +1425,7 @@ LOCK_METADATA_CHANGES = {
     VITE_REMEDIATION_ID: VITE_LOCK_METADATA_CHANGES,
     ZOD_REMEDIATION_ID: ZOD_LOCK_METADATA_CHANGES,
     DOTNET_WEB_REMEDIATION_ID: DOTNET_WEB_LOCK_METADATA_CHANGES,
+    MINIMATCH_FIX_REMEDIATION_ID: MINIMATCH_FIX_LOCK_METADATA_CHANGES,
 }
 EXPECTED_MVP0_P0_COUNT = 29
 FIN001_EXPECTED_DEPENDENCIES = {"DSP-002", "EXT-001", "RTE-001"}
@@ -1653,6 +1854,87 @@ def minimatch_escape_authorization() -> dict[str, Any]:
         "allowed_non_dependency_files": list(DOTNET_WEB_NON_DEPENDENCY_FILES),
         "accepted_known_advisory": copy.deepcopy(MINIMATCH_ESCAPE_KNOWN_ADVISORY),
         "target_sharp_version": DOTNET_WEB_TARGET_SHARP_VERSION,
+        "require_sharp_runtime_smoke": True,
+        "prohibited_prereleases": True,
+        "manual_lockfile_edits_allowed": False,
+    }
+
+
+def minimatch_globparts_authorization() -> dict[str, Any]:
+    """The SEC-2026-16 acceptance exactly as it was last active (X3, rebound by SEC-2026-17)."""
+
+    advisory = MINIMATCH_KNOWN_ADVISORY["advisory_id"]
+    return {
+        "id": MINIMATCH_KNOWN_ADVISORY_ID,
+        "mode": SECURITY_REMEDIATION,
+        "authorized_base_sha": "ece1c3e7ccb035fe74ce5b044711da24be4813b3",
+        "authorized_source_branch": MINIMATCH_KNOWN_ADVISORY_BRANCH,
+        "tracked_issue": MINIMATCH_KNOWN_ADVISORY_ISSUE,
+        "tracked_issue_title": MINIMATCH_KNOWN_ADVISORY_ISSUE_TITLE,
+        "issue_advisories": {str(MINIMATCH_KNOWN_ADVISORY_ISSUE): [advisory]},
+        "expected_base_advisories": [advisory],
+        "expected_base_packages": {advisory: MINIMATCH_KNOWN_ADVISORY["package"]},
+        "expected_base_totals": dict(MINIMATCH_KNOWN_ADVISORY_TOTALS),
+        "expected_branch_totals": dict(MINIMATCH_KNOWN_ADVISORY_TOTALS),
+        "allowed_direct_packages": [],
+        "allowed_dependency_files": [MINIMATCH_KNOWN_ADVISORY["lockfile"]],
+        "required_dependency_files": [],
+        "allowed_non_dependency_files": list(MINIMATCH_KNOWN_ADVISORY_NON_DEPENDENCY_FILES),
+        "accepted_known_advisory": copy.deepcopy(MINIMATCH_KNOWN_ADVISORY),
+        "target_sharp_version": MINIMATCH_KNOWN_ADVISORY_TARGET_SHARP_VERSION,
+        "require_sharp_runtime_smoke": True,
+        "prohibited_prereleases": True,
+        "manual_lockfile_edits_allowed": False,
+    }
+
+
+def minimatch_fix_authorization() -> dict[str, Any]:
+    """The exact active SEC-2026-18 authorization, field by field (owner decisions T7, T8).
+
+    Lockfile only: the eleven typescript-eslint packages and minimatch move, one package is
+    added and the declared metadata lines change or appear. Both minimatch advisories leave the
+    branch audit, so both acceptances retire with it and nothing is accepted any more.
+    """
+
+    tracked = list(MINIMATCH_FIX_ADVISORIES)
+    return {
+        "id": MINIMATCH_FIX_REMEDIATION_ID,
+        "mode": SECURITY_REMEDIATION,
+        "authorized_base_sha": MINIMATCH_FIX_BASE_SHA,
+        "authorized_source_branch": MINIMATCH_FIX_BRANCH,
+        "tracked_issue": MINIMATCH_FIX_ISSUE,
+        "tracked_issue_title": MINIMATCH_FIX_ISSUE_TITLE,
+        "issue_advisories": {str(MINIMATCH_FIX_ISSUE): tracked},
+        "expected_base_advisories": list(tracked),
+        "expected_base_packages": {
+            advisory: package for advisory, (package, _, _) in MINIMATCH_FIX_ADVISORIES.items()
+        },
+        "expected_base_severities": {
+            advisory: severity for advisory, (_, severity, _) in MINIMATCH_FIX_ADVISORIES.items()
+        },
+        "expected_base_totals": {"total": 2, "critical": 0, "high": 0, "moderate": 2, "low": 0},
+        "expected_branch_totals": {"total": 0, "critical": 0, "high": 0, "moderate": 0, "low": 0},
+        "expected_cves": {advisory: cve for advisory, (_, _, cve) in MINIMATCH_FIX_ADVISORIES.items()},
+        "advisory_affected_ranges": copy.deepcopy(MINIMATCH_FIX_ADVISORY_AFFECTED_RANGES),
+        "first_patched_versions": copy.deepcopy(MINIMATCH_FIX_FIRST_PATCHED_VERSIONS),
+        "allowed_direct_packages": [],
+        "allowed_dependency_files": list(MINIMATCH_FIX_DEPENDENCY_FILES),
+        "required_dependency_files": list(MINIMATCH_FIX_DEPENDENCY_FILES),
+        "allowed_non_dependency_files": list(MINIMATCH_FIX_NON_DEPENDENCY_FILES),
+        "expected_direct_version_changes": {},
+        "expected_override_changes": {},
+        "expected_override_additions": [],
+        "allowed_overrides": copy.deepcopy(MINIMATCH_FIX_ALLOWED_OVERRIDES),
+        "expected_lock_version_replacements": copy.deepcopy(MINIMATCH_FIX_LOCK_VERSION_REPLACEMENTS),
+        "expected_lock_kept_versions": copy.deepcopy(MINIMATCH_FIX_LOCK_KEPT_VERSIONS),
+        "expected_lock_package_additions": copy.deepcopy(MINIMATCH_FIX_LOCK_PACKAGE_ADDITIONS),
+        "expected_lock_metadata_changes": copy.deepcopy(MINIMATCH_FIX_LOCK_METADATA_CHANGES),
+        "expected_lock_line_insertions": copy.deepcopy(MINIMATCH_FIX_LOCK_LINE_INSERTIONS),
+        "expected_lock_integrities": copy.deepcopy(MINIMATCH_FIX_LOCK_INTEGRITIES),
+        "retired_known_advisories": copy.deepcopy(MINIMATCH_FIX_RETIRED_ACCEPTANCES),
+        "expected_lock_package_count": MINIMATCH_FIX_LOCK_PACKAGE_COUNT,
+        "expected_lockfile_sha256": MINIMATCH_FIX_LOCKFILE_SHA256,
+        "target_sharp_version": MINIMATCH_FIX_TARGET_SHARP_VERSION,
         "require_sharp_runtime_smoke": True,
         "prohibited_prereleases": True,
         "manual_lockfile_edits_allowed": False,
@@ -2501,6 +2783,35 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                 "The minimatch escape accepted known advisory authorization is incomplete or "
                 "inconsistent.",
             )
+        if (
+            authorization.get("id") == MINIMATCH_FIX_REMEDIATION_ID
+            and authorization != minimatch_fix_authorization()
+        ):
+            fail(
+                "REMEDIATION_POLICY_INVALID",
+                "The SEC-2026-18 minimatch remediation authorization is incomplete or "
+                "inconsistent.",
+            )
+    # SEC-2026-18 retires both minimatch acceptances. Wherever it is declared, active or retired,
+    # neither acceptance may be active, and each must be retired exactly as it was last active
+    # plus exactly its declared retirement fields.
+    if any(item.get("id") == MINIMATCH_FIX_REMEDIATION_ID for item in [*historical, *active]):
+        last_active = {
+            MINIMATCH_KNOWN_ADVISORY_ID: minimatch_globparts_authorization,
+            MINIMATCH_ESCAPE_KNOWN_ADVISORY_ID: minimatch_escape_authorization,
+        }
+        for identifier, retirement in MINIMATCH_FIX_RETIRED_ACCEPTANCES.items():
+            retired = [item for item in historical if item.get("id") == identifier]
+            if (
+                any(item.get("id") == identifier for item in active)
+                or len(retired) != 1
+                or retired[0] != {**last_active[identifier](), **retirement}
+            ):
+                fail(
+                    "REMEDIATION_POLICY_INVALID",
+                    "SEC-2026-18 requires both minimatch acceptances retired exactly.",
+                    remediation_id=identifier,
+                )
     # An accepted known advisory exists only under its own exact authorization: the braces
     # acceptance (SEC-2026-10, historical since its retirement and checked exactly above while
     # active), SEC-2026-16 or the SEC-2026-17 minimatch escape acceptance, each with exactly its
@@ -2556,14 +2867,15 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                 "Only the exact SEC-2026-11 authorization may cite a known advisory.",
             )
         # Changing lockfile metadata lines of a package exists only under the exact SEC-2026-14,
-        # SEC-2026-15 or SEC-2026-17 authorization, active or retired, each with its own lines.
+        # SEC-2026-15, SEC-2026-17 or SEC-2026-18 authorization, active or retired, each with its
+        # own lines.
         if "expected_lock_metadata_changes" in authorization and authorization.get(
             "expected_lock_metadata_changes"
         ) != LOCK_METADATA_CHANGES.get(str(authorization.get("id"))):
             fail(
                 "REMEDIATION_POLICY_INVALID",
-                "Only the exact SEC-2026-14, SEC-2026-15 or SEC-2026-17 authorization may change "
-                "lockfile metadata lines, each with its own lines.",
+                "Only the exact SEC-2026-14, SEC-2026-15, SEC-2026-17 or SEC-2026-18 authorization "
+                "may change lockfile metadata lines, each with its own lines.",
             )
         # Rebinding two accepted graphs at once, and dropping a stale NuGet Project-node edge,
         # exist only under the exact SEC-2026-17 authorization, active or retired.
@@ -2585,6 +2897,25 @@ def validate_remediation_policy(policy: Any, *, base_policy: bool = False) -> di
                 "REMEDIATION_POLICY_INVALID",
                 "Only the exact SEC-2026-17 authorization may drop a NuGet Project-node edge.",
             )
+        # Adding a lockfile package, inserting lockfile lines, keeping an unmoved version of a
+        # moved package and retiring accepted known advisories exist only under the exact
+        # SEC-2026-18 authorization, active or retired, each with exactly its own values.
+        for field, expected in (
+            ("expected_lock_kept_versions", MINIMATCH_FIX_LOCK_KEPT_VERSIONS),
+            ("expected_lock_package_additions", MINIMATCH_FIX_LOCK_PACKAGE_ADDITIONS),
+            ("expected_lock_line_insertions", MINIMATCH_FIX_LOCK_LINE_INSERTIONS),
+            ("retired_known_advisories", MINIMATCH_FIX_RETIRED_ACCEPTANCES),
+        ):
+            if field in authorization and (
+                authorization.get("id") != MINIMATCH_FIX_REMEDIATION_ID
+                or authorization.get(field) != expected
+            ):
+                fail(
+                    "REMEDIATION_POLICY_INVALID",
+                    "Only the exact SEC-2026-18 authorization may add a lockfile package, insert "
+                    "lockfile lines, keep an unmoved version or retire accepted known advisories.",
+                    field=field,
+                )
         # Rebinding an accepted graph exists only under the exact SEC-2026-11, SEC-2026-14 or
         # SEC-2026-15 authorization, active or retired, and only with its own exact binding.
         if "known_advisory_base_binding" in authorization and authorization.get(
@@ -10312,6 +10643,383 @@ def validate_dotnet_web_remediation_diff(
     }
 
 
+def _lock_entry_key(line: str) -> str | None:
+    """The key of a lockfile entry line (two-space indent), multi-line or empty (`key: {}`)."""
+
+    match = re.fullmatch(r"  (['\"]?)([^\s'\"].*?)\1:(?: \{\})?", line)
+    return match.group(2) if match else None
+
+
+def _lock_entry_range(lines: list[str], section: str, key: str) -> tuple[int, int]:
+    """The [start, end) lines of the one entry `key` of a top-level lockfile section.
+
+    The entry runs from its key line to the next entry or section, its separating blank line
+    included. A section, or the entry within it, that is missing or duplicated fails closed.
+    """
+
+    sections = [index for index, line in enumerate(lines) if line == f"{section}:"]
+    if len(sections) != 1:
+        fail(
+            "BASE_LOCK_GRAPH_UNEXPECTED",
+            "A lockfile section is missing or duplicated.",
+            section=section,
+        )
+    end_of_section = next(
+        (
+            index
+            for index in range(sections[0] + 1, len(lines))
+            if lines[index] and not lines[index].startswith(" ")
+        ),
+        len(lines),
+    )
+    starts = [
+        index
+        for index in range(sections[0] + 1, end_of_section)
+        if _lock_entry_key(lines[index]) == key
+    ]
+    if len(starts) != 1:
+        fail(
+            "BASE_LOCK_GRAPH_UNEXPECTED",
+            "A lockfile entry of the authorized graph is missing or duplicated.",
+            section=section,
+            package=key,
+        )
+    end = next(
+        (
+            index
+            for index in range(starts[0] + 1, end_of_section)
+            if _lock_entry_key(lines[index]) is not None
+        ),
+        end_of_section,
+    )
+    return starts[0], end
+
+
+def _minimatch_fix_expected_lock_lines(
+    base_lock_text: str, authorization: dict[str, Any]
+) -> list[str]:
+    """Apply only the authorized SEC-2026-18 changes to the base lockfile lines.
+
+    The moves reuse the exact SEC-2026-10 line mapping (package keys, snapshot keys and every
+    reference). Then, in this order: each declared metadata line of a packages entry changes in
+    place, exactly once; each declared insertion lands right after its anchor line, which must
+    occur exactly once in its entry, and must not already be there; and each new package gets
+    its packages entry (key and registry integrity) and its empty snapshot right before its
+    anchor entry, in both sections, without existing in either.
+    """
+
+    expected = _next_og_expected_lock_lines(
+        base_lock_text,
+        authorization["expected_lock_version_replacements"],
+        authorization["expected_override_changes"],
+    )
+    for change in authorization["expected_lock_metadata_changes"]:
+        start, end = _lock_entry_range(expected, "packages", change["package"])
+        matches = [index for index in range(start + 1, end) if expected[index] == change["from"]]
+        if len(matches) != 1:
+            fail(
+                "BASE_LOCK_GRAPH_UNEXPECTED",
+                "The base lockfile no longer carries an authorized metadata line.",
+                package=change["package"],
+                line=change["from"],
+            )
+        expected[matches[0]] = change["to"]
+    for insertion in authorization["expected_lock_line_insertions"]:
+        start, end = _lock_entry_range(expected, insertion["section"], insertion["package"])
+        block = expected[start + 1 : end]
+        anchors = [
+            start + 1 + offset for offset, line in enumerate(block) if line == insertion["after"]
+        ]
+        if len(anchors) != 1 or any(line in block for line in insertion["lines"]):
+            fail(
+                "BASE_LOCK_GRAPH_UNEXPECTED",
+                "The base lockfile no longer matches an authorized line insertion.",
+                section=insertion["section"],
+                package=insertion["package"],
+                line=insertion["after"],
+            )
+        expected[anchors[0] + 1 : anchors[0] + 1] = list(insertion["lines"])
+    for addition in authorization["expected_lock_package_additions"]:
+        key = f"{addition['package']}@{addition['version']}"
+        written = f"'{key}'" if key.startswith("@") else key
+        if any(_lock_entry_key(line) == key for line in expected):
+            fail(
+                "BASE_LOCK_GRAPH_UNEXPECTED",
+                "An authorized new package is already in the base lockfile.",
+                package=key,
+            )
+        resolution = f"    resolution: {{integrity: {addition['integrity']}}}"
+        for section, lines in (
+            ("packages", [f"  {written}:", resolution, ""]),
+            ("snapshots", [f"  {written}: {{}}", ""]),
+        ):
+            start, _ = _lock_entry_range(expected, section, addition["before"])
+            expected[start:start] = lines
+    return expected
+
+
+def validate_minimatch_fix_remediation_diff(
+    repository_root: Path,
+    base_main_sha: str,
+    all_changed: list[str],
+    changed_dependency_files: list[str],
+    authorization: dict[str, Any],
+) -> dict[str, Any]:
+    """SEC-2026-18: prove the web tree is the base plus only the owner's exact table (T7, T8).
+
+    The manifest and the workspace keep their base bytes; only the lockfile changes. Every
+    lockfile line must equal, in order, the base line after the declared moves (the eleven
+    typescript-eslint packages and minimatch 10.2.5), metadata changes, line insertions and the
+    one new package (``_minimatch_fix_expected_lock_lines``); the only other admitted
+    difference is a moved package's registry integrity, which must be exactly the declared one.
+    The lockfile is then pinned byte for byte, by package count (the base plus the new package),
+    target and kept versions and the protected Sharp edge, and no package of the table may be in
+    the production graph the web image smoke enforces.
+    """
+
+    label = "minimatch"
+    allowed_all = set(authorization["allowed_dependency_files"]) | set(
+        authorization["allowed_non_dependency_files"]
+    )
+    unexpected = sorted(set(all_changed) - allowed_all)
+    if unexpected:
+        fail(
+            "SECURITY_REMEDIATION_FILE_SCOPE_INVALID",
+            f"The {label} remediation changed a file outside its exact authorization.",
+            files=unexpected,
+        )
+    required = set(authorization["required_dependency_files"])
+    if set(changed_dependency_files) != required:
+        fail(
+            "SECURITY_REMEDIATION_DEPENDENCY_SCOPE_INVALID",
+            f"The {label} remediation dependency files do not match the exact authorization.",
+            expected=sorted(required),
+            actual=changed_dependency_files,
+        )
+    if (
+        authorization["allowed_direct_packages"]
+        or authorization["expected_direct_version_changes"]
+        or authorization["expected_override_changes"]
+        or authorization["expected_override_additions"]
+    ):
+        fail(
+            "SECURITY_REMEDIATION_DIRECT_SCOPE_INVALID",
+            f"The {label} remediation authorizes no direct dependency or override change.",
+        )
+    replacements = authorization["expected_lock_version_replacements"]
+    kept = authorization["expected_lock_kept_versions"]
+    additions = authorization["expected_lock_package_additions"]
+    for package, versions in [
+        *((package, replacement["to"]) for package, replacement in replacements.items()),
+        *((addition["package"], [addition["version"]]) for addition in additions),
+    ]:
+        if any(_semver_tuple(version) is None for version in versions):
+            fail(
+                "PRERELEASE_DEPENDENCY_REJECTED",
+                "Prerelease dependency versions are forbidden.",
+                package=package,
+            )
+
+    # Neither the manifest nor the workspace is an authorized dependency file, so
+    # validate_dependency_diff already rejects any change to them; compare the bytes too, so
+    # this check never depends on that.
+    for relative in (VITE_MANIFEST, VITE_WORKSPACE):
+        base_text = run_git(repository_root, "show", f"{base_main_sha}:{relative}")
+        current_text = (repository_root / relative).read_text(encoding="utf-8")
+        if current_text.splitlines() != base_text.splitlines() or not current_text.endswith("\n"):
+            fail(
+                "UNAUTHORIZED_DEPENDENCY_MANIFEST_CHANGE",
+                f"The {label} remediation must not change the web manifest or workspace.",
+                file=relative,
+            )
+        if relative == VITE_WORKSPACE and (
+            _workspace_overrides(current_text) != authorization["allowed_overrides"]
+        ):
+            fail(
+                "SECURITY_REMEDIATION_OVERRIDE_INVALID",
+                "The workspace overrides differ from the exact remediation authorization.",
+                expected=authorization["allowed_overrides"],
+                actual=_workspace_overrides(current_text),
+            )
+
+    base_lock_text = run_git(repository_root, "show", f"{base_main_sha}:{VITE_LOCKFILE}")
+    for package, replacement in replacements.items():
+        unmoved = set(kept.get(package, []))
+        base_versions = _lock_key_versions(base_lock_text, package)
+        if (
+            base_versions != set(replacement["from"]) | unmoved
+            or unmoved & (set(replacement["from"]) | set(replacement["to"]))
+        ):
+            fail(
+                "BASE_LOCK_GRAPH_UNEXPECTED",
+                "The base lockfile no longer matches the authorized vulnerable graph.",
+                package=package,
+                expected=sorted(set(replacement["from"]) | unmoved),
+                actual=sorted(base_versions),
+            )
+    if not set(kept).issubset(replacements):
+        fail(
+            "BASE_LOCK_GRAPH_UNEXPECTED",
+            "A kept version must belong to a moved package.",
+            packages=sorted(set(kept) - set(replacements)),
+        )
+    for addition in additions:
+        if addition["package"] in replacements or _lock_key_versions(
+            base_lock_text, addition["package"]
+        ):
+            fail(
+                "BASE_LOCK_GRAPH_UNEXPECTED",
+                "An authorized new package is already in the base lockfile.",
+                package=addition["package"],
+            )
+
+    lock_bytes = (repository_root / VITE_LOCKFILE).read_bytes()
+    lock_text = lock_bytes.decode("utf-8")
+    expected_lines = _minimatch_fix_expected_lock_lines(base_lock_text, authorization)
+    moved_keys = {
+        f"{package}@{version}"
+        for package, replacement in replacements.items()
+        for version in replacement["to"]
+    }
+    integrity = re.compile(r"    resolution: \{integrity: sha512-[A-Za-z0-9+/=]+\}")
+    current_lines = lock_text.splitlines()
+    current_key: str | None = None
+    for index, expected_line in enumerate(expected_lines):
+        key = _lock_entry_key(expected_line)
+        if key is not None:
+            current_key = key
+        line = current_lines[index] if index < len(current_lines) else None
+        if line == expected_line or (
+            line is not None
+            and current_key in moved_keys
+            and integrity.fullmatch(line)
+            and integrity.fullmatch(expected_line)
+        ):
+            continue
+        fail(
+            "LOCKFILE_GRAPH_SCOPE_INVALID",
+            f"The lockfile changed outside the exact authorized {label} graph.",
+            package=current_key,
+            line=(line if line is not None else expected_line)[:200],
+        )
+    if len(current_lines) != len(expected_lines):
+        fail(
+            "LOCKFILE_GRAPH_SCOPE_INVALID",
+            f"The lockfile changed outside the exact authorized {label} graph.",
+            line=current_lines[len(expected_lines)][:200],
+        )
+    for key, expected_integrity in authorization["expected_lock_integrities"].items():
+        actual = _lock_resolution_integrity(lock_text, key)
+        if actual != expected_integrity:
+            fail(
+                "LOCKFILE_GENERATED_GRAPH_INVALID",
+                "A moved package differs from its exact authorized registry integrity.",
+                package=key,
+                expected=expected_integrity,
+                actual=actual,
+            )
+    if set(authorization["expected_lock_integrities"]) != moved_keys:
+        fail(
+            "LOCKFILE_GENERATED_GRAPH_INVALID",
+            "Every moved package needs exactly one declared registry integrity.",
+        )
+    lock_hash = hashlib.sha256(lock_bytes).hexdigest()
+    if lock_hash != authorization["expected_lockfile_sha256"]:
+        fail(
+            "LOCKFILE_GENERATED_GRAPH_INVALID",
+            "The pnpm lockfile differs from the exact authorized generated graph.",
+            expected=authorization["expected_lockfile_sha256"],
+            actual=lock_hash,
+        )
+    lock_keys = _lock_package_keys(lock_text)
+    expected_count = authorization["expected_lock_package_count"]
+    if (
+        len(lock_keys) != expected_count
+        or len(_lock_package_keys(base_lock_text)) + len(additions) != expected_count
+    ):
+        fail(
+            "LOCKFILE_PACKAGE_COUNT_CHANGED",
+            "The remediation lockfile package count changed.",
+            expected=expected_count,
+            actual=len(lock_keys),
+        )
+    for package, versions in [
+        *(
+            (package, set(replacement["to"]) | set(kept.get(package, [])))
+            for package, replacement in replacements.items()
+        ),
+        *((addition["package"], {addition["version"]}) for addition in additions),
+    ]:
+        actual_versions = _lock_key_versions(lock_text, package)
+        if actual_versions != versions:
+            fail(
+                "SECURITY_REMEDIATION_LOCK_VERSION_INVALID",
+                "A security target differs from its exact authorized lockfile version.",
+                package=package,
+                expected=sorted(versions),
+                actual=sorted(actual_versions),
+            )
+    lock_lines = set(current_lines)
+    target_sharp = authorization["target_sharp_version"]
+    sharp_edges = [
+        selector
+        for selector, version in authorization["allowed_overrides"].items()
+        if selector.endswith(">sharp") and version == target_sharp
+    ]
+    if (
+        _lock_key_versions(lock_text, "sharp") != {target_sharp}
+        or len(sharp_edges) != 1
+        or f"  {sharp_edges[0]}: {target_sharp}" not in lock_lines
+    ):
+        fail(
+            "LOCKFILE_INCONSISTENT",
+            "The lockfile does not keep Sharp on its exact protected edge.",
+            expected=target_sharp,
+            actual=sorted(_lock_key_versions(lock_text, "sharp")),
+        )
+    # Development only: no package of the table may reach the graph the web image installs.
+    graph = web_image_dependencies()
+    import yaml
+
+    table = {*replacements, *(addition["package"] for addition in additions)}
+    try:
+        production = graph.production_graph(yaml.safe_load(lock_text))
+        in_production = sorted(key for key in production if graph.package_of(key)[0] in table)
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError, ValueError) as exc:
+        fail(
+            "LOCKFILE_GRAPH_SCOPE_INVALID",
+            "The remediation lockfile graph cannot be read.",
+            error=str(exc),
+        )
+    if in_production:
+        fail(
+            "LOCKFILE_GRAPH_SCOPE_INVALID",
+            f"A package of the {label} table is in the production graph.",
+            snapshots=in_production,
+        )
+    return {
+        "remediation_id": authorization["id"],
+        "dependency_manifest_changed": False,
+        "dependency_lockfile_changed": True,
+        "dependency_workspace_changed": False,
+        "dependency_diff_against_base": "AUTHORIZED_SECURITY_REMEDIATION",
+        "changed_dependency_files": changed_dependency_files,
+        "lockfile_consistency_verified": True,
+        "lockfile_sha256": lock_hash,
+        "lock_package_count": len(lock_keys),
+        "lock_packages_added": [
+            f"{addition['package']}@{addition['version']}" for addition in additions
+        ],
+        "vulnerable_lock_versions": [],
+        "sharp_versions": [target_sharp],
+        "sharp_override_selector": sharp_edges[0],
+        "web_versions": {
+            package: sorted(_lock_key_versions(lock_text, package))
+            for package in ("typescript-eslint", "@typescript-eslint/typescript-estree", "minimatch")
+        },
+    }
+
+
 def validate_dependency_admission_source(
     all_changed: list[str],
     admissions: list[dict[str, Any]],
@@ -10611,6 +11319,14 @@ def validate_dependency_diff(
         # Shaped exactly like SEC-2026-16: a tracking-only run changes no dependency file.
         return validate_minimatch_known_advisory_diff(
             repository_root,
+            all_changed,
+            changed,
+            authorization,
+        )
+    if authorization is not None and authorization.get("id") == MINIMATCH_FIX_REMEDIATION_ID:
+        return validate_minimatch_fix_remediation_diff(
+            repository_root,
+            base_main_sha,
             all_changed,
             changed,
             authorization,
