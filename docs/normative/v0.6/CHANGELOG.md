@@ -1,5 +1,26 @@
 # Changelog
 
+## Herramientas: SDK de .NET 10.0.405 en `global.json` y en las etapas de compilación de las imágenes (DOTNET-SDK-10.0.405-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T5 y T9), registradas en `decision-log.md` con
+  sus contextos, las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: T5
+  "Mover a 10.0.116 (Recommended)" y T9 "Todo a 10.0.405 (Recommended)".
+- T5 no se pudo aplicar tal cual: `mcr.microsoft.com/dotnet/sdk:10.0.116` no existe. Microsoft sólo publica imágenes del
+  SDK de la banda más nueva; las de 10.0.1xx se quedaron en 10.0.103 (runtime 10.0.3, también afectado por
+  CVE-2026-128145) y la única con el runtime corregido 10.0.16 es `sdk:10.0.405`. Como la etapa de compilación copia
+  `global.json`, imagen y `global.json` deben coincidir; por eso se preguntó T9.
+- Aplicado en `main` por #377 (`d933451d`): `global.json` 10.0.101 → 10.0.405 (sigue `rollForward: latestPatch`); la etapa
+  de compilación de `Dockerfile.api`, `Dockerfile.worker`, `Dockerfile.db-ops` y `pilot/Dockerfile.db-ops` pasa a
+  `sdk:10.0.405` (etiqueta, sin digest); `tools/dev-platform.ps1` pide 10.0.405; README, guía de pruebas manuales, runbook
+  de ENV-001 y la prueba de la guarda P24 se actualizan. `docs/development/branching-and-ci.md` anota que un cambio del
+  SDK va a `main` y luego back-sync: PR Gate rechaza `global.json` en `development` y REL-000 no necesita id de
+  remediación.
+- Evidencia: restore bloqueado sin cambios en lockfiles, compilación sin advertencias y Foundation CI 13/13 en #377 y en
+  el push a `main` (la CI instala el SDK 10.0.405 por el canal `10.0.4xx`). Sincronizado a `development` por #378
+  (`d7c816ea`). Este PR sólo agrega la fila del decision-log y esta entrada.
+- Sin cambios en código de la aplicación, paquetes, lockfiles, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni
+  permisos.
+
 ## Piloto: GATE-008 y GATE-009 acotados para los negocios con repartidor propio (GATE-008-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, GATE-009-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, AI-10 release_gates) — 2026-12-23
 
 - Respuesta literal del project owner (ronda T, pregunta T2, 2026-12-23), registrada en `decision-log.md` en dos filas
