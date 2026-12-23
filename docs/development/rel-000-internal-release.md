@@ -815,6 +815,24 @@ tabla:
   fixture; la aceptación de minimatch sigue activa), el back-sync a `development` y la fila
   `SEC-2026-17-NUGET-REMEDIATION-2026-12-23` del decision-log en un PR normal a `development`.
 
+Historia de la remediación:
+
+- **Fusión.** Entró a `main` con #372 (merge `a9c81ec`), después de Foundation CI 13/13 en su
+  cabeza `f98423a`; el árbol de ambos commits es el mismo.
+- **Retiro en `main`.** Un PR pequeño a `main` la movió al final de `historical_remediations`,
+  después de la aceptación retirada de braces, con `status` `MERGED`, `tracked_pull_request` 372 y
+  `validated_target_sha` `f98423a`. También devolvió la línea `REL000_REMEDIATION_ID` de ambos
+  flujos a su forma de `49af748` y quitó la entrada de la remediación de `remediation_issues` del
+  fixture. `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` sigue activa junto a SEC-2026-16, con su Issue
+  #371 en `known_advisory_issues`. No tocó `rel000.py` ni archivos normativos. Las pruebas de
+  SEC-2026-17 reproducen ese commit como la autorización activa que fue; la entrada retirada sigue
+  declarando su grafo NuGet, sus líneas de metadatos, sus dos vinculaciones base y la arista vieja,
+  y la política sólo carga con exactamente esos valores.
+- **Después del retiro.** El modo normal juzga el grafo fusionado como contenido de la base: un
+  cambio que no toca dependencias es `CLEAN`, devolver `next` o `YamlDotNet` a su versión anterior
+  falla cerrado, y los dos avisos de minimatch se aceptan sobre el lockfile generado mientras sus
+  Issues (#324 y #371) sigan abiertos.
+
 ### Retiro del aviso conocido de braces (SEC-2026-10)
 
 `SEC-2026-10-BRACES-DOS-TRACKED` (Issue #180, rama `fix/security-2026-10-braces-dos-tracked`, base
