@@ -341,8 +341,10 @@ Paqueteria.DatabaseMigrator master-data-load \
 ### Origen Blob (ruta S2) y `--expected-sha256`
 
 Decisiones del owner S2 ("Contenedor privado + job"), S6 ("Nadie la ve ni la teclea") y S8 ("Código ya,
-infra después"). Este PR sólo trae el código del job; el contenedor, el job de Container Apps, sus permisos y
-el runbook (cuándo usar cada opción) son infraestructura y esperan a que NTF-008 (#323) se fusione.
+infra después"). La respuesta T3 ("Construirla ya", `MDM-001-PILOT-INFRA-2026-12-23`) quitó la espera a NTF-008:
+el contenedor privado `master-data`, el job `job-pv-pilot-mdm` con su identidad `id-pv-pilot-mdm`, sus permisos
+y el login opcional están en `deploy/azure/pilot/` (guarda P28 de `tools/azr-001/env001_pilot_guards.py`), y el
+runbook del owner (cuándo usar cada opción) está en `docs/operations/env-001-pilot/README.md` §6.8.
 
 - `--blob-account-url`, `--blob-container` y `--blob-name` van juntos y excluyen `--file`. La cuenta se nombra
   sólo por su endpoint Blob `https://<cuenta>.blob.core.windows.net/` (minúsculas): se rechaza cualquier SAS,
@@ -366,8 +368,9 @@ el runbook (cuándo usar cada opción) son infraestructura y esperan a que NTF-0
 - `--delete-after-load` es opcional y está apagado por defecto. Sólo vale con un blob y sin `--dry-run`, y el
   blob se borra (con sus snapshots y sólo si sigue siendo la versión leída) **después** de confirmar la carga:
   nunca en un dry run, ni ante un archivo rechazado, un rechazo de la base o cualquier falla. Si el borrado
-  falla, la carga ya quedó confirmada: `MDM001_BLOB_DELETE_FAILED` y salida 11. Si la cuenta tiene versiones
-  o borrado temporal, el contenido sobrevive al borrado según esa política; eso lo fija la infraestructura.
+  falla, la carga ya quedó confirmada: `MDM001_BLOB_DELETE_FAILED` y salida 11. La cuenta del piloto no tiene
+  versiones y guarda lo borrado 30 días (borrado temporal, `ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20`): un
+  archivo borrado sigue recuperable esos 30 días (README §6.8, "Retention of the uploaded file").
 
 ### Login del job de carga (`runtime-logins`)
 
@@ -386,8 +389,11 @@ o secreto mapeado de Key Vault, como los otros verificadores):
   `platform.master_data_operator_refs` se queda, porque resuelve filas de auditoría append-only;
 - la salida es `RUNTIME_LOGINS_OK api=... worker=... realtime=... master_data=pv_pilot_master_data|absent`.
 
-Conectarlo al flujo de despliegue y a Bicep (secreto en Key Vault, cadena de conexión del job) es
-infraestructura y espera a NTF-008.
+En el piloto, el flujo de despliegue genera su contraseña y escribe su cadena de conexión
+(`pg-master-data-connection`, que lee el job) y su verificador (`pg-master-data-login-verifier`, que lee el job
+de logins) sólo mientras la variable `PILOT_MASTER_DATA_LOADS` del environment `azure-pilot` vale `enabled`; el
+parámetro `masterDataLoads` de `jobs.bicep` agrega entonces el verificador al job de logins. Con la variable
+vacía o `disabled`, el siguiente despliegue elimina el login (README §6.8).
 
 Localmente (después de `DevSeed bootstrap` y `apply`), marca la base como sintética y crea el login:
 
