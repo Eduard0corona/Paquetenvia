@@ -1,5 +1,18 @@
 # Changelog
 
+## Piloto: GATE-008 y GATE-009 acotados para los negocios con repartidor propio (GATE-008-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, GATE-009-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, AI-10 release_gates) — 2026-12-23
+
+- Respuesta literal del project owner (ronda T, pregunta T2, 2026-12-23), registrada en `decision-log.md` en dos filas
+  `Gate scoping` con el contexto, la pregunta, la respuesta, el texto de la opción y la opción no elegida con su texto:
+  T2 "Confirmar ambos (Recommended)". Confirma las propuestas GATE-008-PILOT-OWN-DRIVERS-2026-12-11 y
+  GATE-009-PILOT-OWN-DRIVERS-2026-12-11, que se quedan sin cambios como historia: en el piloto de
+  PILOT-OWN-DRIVER-BUSINESSES-2026-12-11 cada repartidor es el dueño o un empleado de un negocio del piloto, y esos
+  negocios entregan sus propios productos con sus propios vehículos, así que para el piloto no aplican la clasificación,
+  los contratos y el IMSS de los repartidores (GATE-008) ni los seguros de vehículo, responsabilidad, accidentes y carga
+  (GATE-009). Los dos siguen abiertos para repartidores de la plataforma, ofertas externas (EXT-001) y cualquier entrega
+  que opere la plataforma. REL-001 `release_gates` lee GATE-008 y GATE-009 como acotados (SCOPED) y solo quedan abiertos
+  GATE-003 y GATE-010. Sin cambios en contratos, código ni configuración.
+
 ## Seguridad: evento de seguridad para lecturas entre organizaciones rechazadas (REL-001-CROSS-TENANT-SECURITY-EVENT-2026-11-06, AI-08 REL-001) — 2026-11-06
 
 - Respuesta literal del project owner (ronda S continuación, pregunta S4, 2026-11-06), registrada en `decision-log.md`
