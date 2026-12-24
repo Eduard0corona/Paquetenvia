@@ -1563,8 +1563,8 @@ screen_contracts:
         deploy/azure/pilot/web.parameters.json, an apps.bicep parameter without a default, set on the web container only
       - a valid address is an absolute https:// address on a DNS host name of two or more labels, without user, password
         or port, whose path, query or fragment is printable ASCII without spaces, quotes, angle brackets, backslashes or
-        backticks, at most 512 characters; the page, the apps.bicep parameter and env001_pilot_guards.py web-check apply
-        the same rule
+        backticks, at most 512 characters; the page and env001_pilot_guards.py web-check apply the same rule, and the
+        apps.bicep parameter bounds its length to 1-512 characters
       - a missing, empty, invalid or OWNER_DECISION_REQUIRED value shows no link and no text in its place; there is no
         default address (development, CI and synthetic hosts)
       - the pilot deploy stops before touching Azure while webPrivacyNoticeUrl is OWNER_DECISION_REQUIRED or invalid,

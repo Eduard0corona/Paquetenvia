@@ -40,7 +40,7 @@
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "96509e558bc0efaf5c5514316dea0f3520ce974da346d42a43536f8b225763bf"
+      "sha256": "8cb620a000e86c88afceaa5094313b9a6f5c4860b9e8d07232ec0e71bee57694"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
@@ -334,8 +334,8 @@
     },
     {
       "path": "specs/AI-07_UI_CONTRACTS.yaml",
-      "bytes": 149089,
-      "sha256": "d60d79973a2083a7c68338770c6eb1b798b5da846b0389daa44a10954039e0d9"
+      "bytes": 149131,
+      "sha256": "d972b85ee321365d10b6ee04608c006d5ede02fcce522ea0bad95d2e3cb81359"
     },
     {
       "path": "specs/AI-08_BACKLOG.yaml",
