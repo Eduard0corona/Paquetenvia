@@ -13,7 +13,8 @@ namespace Paqueteria.IntegrationTests.Operations;
 /// UI-NEXT-STEP-RETURNS-CLAIMS-2026-10-09 and the rule codes of ORD-002-GUARD-CODES-2026-10-05, among them the close
 /// AI-09 "Cierre financiero" blocks while the cash is not reconciled), "Intento fallido" with the dispatcher's decision
 /// (INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11), "Asignar repartidor" on the detail
-/// (UI-PHASE2-DRIVER-PICKER-2026-10-05), "Enlace de seguimiento" (TRK-002-AUTO-LINK, TRK-002-NO-REVOCATION) and
+/// (UI-PHASE2-DRIVER-PICKER-2026-10-05), "Enlace de seguimiento" (TRK-002-AUTO-LINK, TRK-002-NO-REVOCATION) with its
+/// "Enviar por WhatsApp" link (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24) and
 /// "Avisos al destinatario" with "Detener avisos" (NTF-RECIPIENT-NOTICES-2026-10-20,
 /// NTF-RECIPIENT-NOTICE-PANEL-2026-10-30), and the screen's pause during the dashboard's 429 wait
 /// (SEC-004-PANEL-SCREENS-2026-10-13). The release, the assignment and "Ver enlace" of the main journey run against
@@ -516,8 +517,20 @@ public sealed partial class OrderDetailActionsPwaPlaywrightTests(DriverStopsNext
         await link.GetByRole(AriaRole.Button, new() { Name = "Copiar enlace", Exact = true }).ClickAsync();
         await link.GetByRole(AriaRole.Button, new() { Name = "Copiado", Exact = true }).WaitForAsync();
         Assert.Equal(TrackingUrl, await page.EvaluateAsync<string>("() => navigator.clipboard.readText()"));
+        // «Enviar por WhatsApp» (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24): a plain link to wa.me in a new tab, without a
+        // phone number, carrying the AI-24 text with the número de guía and the link on the line below. It is not
+        // followed here; AssertOnlyAllowedCalls checks that the page itself sends nothing to another origin.
+        var share = link.GetByRole(AriaRole.Link, new() { Name = "Enviar por WhatsApp", Exact = true });
+        Assert.Equal(
+            "https://wa.me/?text=" + Uri.EscapeDataString(
+                $"Hola. Hay un envío para ti con número de guía {order.PublicId}. Puedes ver cómo va en cualquier momento " +
+                $"en el enlace de abajo. Si no esperabas este envío, ignora este mensaje.\n{TrackingUrl}"),
+            await share.GetAttributeAsync("href"));
+        Assert.Equal("_blank", await share.GetAttributeAsync("target"));
+        Assert.Equal("noopener noreferrer", await share.GetAttributeAsync("rel"));
         await link.GetByRole(AriaRole.Button, new() { Name = "Ocultar", Exact = true }).ClickAsync();
         await WaitForAsync(async () => await link.Locator("#tracking-link-url").CountAsync() == 0, "the link stayed after Ocultar");
+        Assert.Equal(0, await share.CountAsync());
         await link.GetByRole(AriaRole.Button, new() { Name = "Ver enlace", Exact = true }).ClickAsync();
         await field.WaitForAsync();
         Assert.Equal(TrackingUrl, await field.InputValueAsync());

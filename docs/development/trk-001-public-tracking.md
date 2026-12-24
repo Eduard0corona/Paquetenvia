@@ -77,6 +77,39 @@ electronico."; sobre PLATFORM_ADMIN: "Sí, con MFA"; sobre quién puede anularla
   retirar la versión de llave, que sustituye cada enlace de esa versión solo cuando se vuelve a leer con
   obtener-o-crear (el lookup público es por hash y no necesita la llave).
 
+## Actualización TRK-WHATSAPP-SHARE-BUTTON-2026-12-24
+
+En el piloto la plataforma no envía el enlace (GATE-004-PILOT-MANUAL-SHARE-2026-12-11: los seis interruptores NTF de
+REL-001 siguen apagados) y el negocio lo comparte desde su propio WhatsApp. El owner aprobó el 2026-12-24 construir el
+botón que esa fila dejaba pendiente (V3 "Construirlo ya (Recommended)", W4 "Texto aprobado + liga (Recommended)", W5
+"No incluirlo (Recommended)"; respuestas literales en `TRK-WHATSAPP-SHARE-BUTTON-2026-12-24`).
+
+- **Qué hace.** Con el enlace a la vista, el panel "Enlace de seguimiento" del detalle de la orden ofrece «Enviar por
+  WhatsApp» junto a «Copiar enlace». Es un enlace normal (`<a>` con estilo de botón, `target="_blank"`,
+  `rel="noopener noreferrer"`) a `https://wa.me/?text=<encodeURIComponent(mensaje)>`: abre el WhatsApp del usuario
+  del negocio con el mensaje ya escrito; el usuario elige el contacto, puede editar el texto y lo manda. Nuestro
+  sistema no hace ninguna petición, no llama a Meta ni a otro proveedor, y no escribe log ni telemetría con el enlace.
+- **Mensaje.** El cuerpo de correo de `recipient.tracking-link` de AI-24 (`templates.email.bodies`, aprobado en E4-P6
+  y E4-P14) con `{{1}}` = número de guía, y el enlace en la línea de abajo: "Hola. Hay un envío para ti con número de
+  guía {{1}}. Puedes ver cómo va en cualquier momento en el enlace de abajo. Si no esperabas este envío, ignora este
+  mensaje." Es neutro y sin marca mientras GATE-001 siga abierto (AI-07 `public_tracking.branding`). No lleva la
+  versión corta del aviso de privacidad (W5); el enlace al aviso va en la página de seguimiento (V2,
+  `TRK-PRIVACY-NOTICE-LINK-2026-12-24`). El texto vive en
+  `apps/web/src/operations/contracts/tracking-link-share.ts` y una prueba lo compara con AI-24.
+- **Sin teléfono.** `OrderDetail` no trae el teléfono del destinatario, así que el enlace de `wa.me` no lleva número.
+- **Quién lo ve.** El mismo panel de siempre: DISPATCHER y PLATFORM_ADMIN (con MFA) de la organización dueña; el
+  backend sigue siendo la barrera. No depende de la casilla de permiso de WhatsApp (`NTF-RECIPIENT-WHATSAPP-CONSENT-V1`),
+  que es para los avisos automáticos de la plataforma.
+- **Contratos.** Sin cambios en AI-05, AI-07, AI-24 ni AI-08: no hay operación nueva y la plataforma sigue sin enviar
+  nada al cliente.
+- **Riesgo residual.** En una computadora, el navegador manda la URL de `wa.me` (con el token dentro del texto) a
+  wa.me y api.whatsapp.com, y la guarda en su historial; copiar y pegar en WhatsApp no lo hace. Es inherente a la
+  forma `wa.me` decidida. El token solo abre la proyección pública (número de guía, estado y horas, sin datos
+  personales), y `noreferrer` junto con `Referrer-Policy: no-referrer` evitan mandar la dirección de la orden.
+- **Pruebas.** Vitest (`tracking-link-share.test.ts`, `operations-tracking-link.test.ts`) y el recorrido Playwright de
+  `OrderDetailActionsPwaPlaywrightTests` revisan el texto, el `href`, `target` y `rel`, que el enlace solo aparece con
+  el enlace a la vista, y que la página no hace peticiones a otro origen.
+
 ## Token, persistencia y ciclo de vida
 
 Se reutiliza exclusivamente `orders.public_tracking_tokens`; no hay DDL,

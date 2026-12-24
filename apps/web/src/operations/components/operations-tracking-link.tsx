@@ -9,6 +9,10 @@ import {
   createTrackingLinkApi,
 } from "../api/tracking-link-api";
 import { DateTime } from "../../components/ui/date-time";
+import {
+  trackingLinkShareLabel,
+  whatsAppShareHref,
+} from "../contracts/tracking-link-share";
 import { readOperationsSession } from "../session/operations-session";
 import {
   TrackingLinkController,
@@ -24,16 +28,22 @@ import {
  * Offered only to DISPATCHER and PLATFORM_ADMIN members of the organization
  * that owns the order; the backend is still the barrier, and a PLATFORM_ADMIN
  * without a second factor is offered the MFA step-up. The link is kept only in
- * component memory while shown and never persisted or logged. Sending it to
- * the customer is not available (GATE-004, GATE-007).
+ * component memory while shown and never persisted or logged. The platform
+ * does not send it to the customer (GATE-004): while it is shown, «Enviar por
+ * WhatsApp» (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24) is a plain link that opens
+ * the business user's own WhatsApp with the approved text and the link already
+ * written; no request leaves our system and nothing is logged.
  * Z17: it reads the session once, when it mounts. The order detail owns the session and unmounts it as soon as the
  * organization changes, so it never reads this order under another organization.
  */
 export function OperationsTrackingLink({
   orderId,
+  publicId,
   ownerOrganizationId,
 }: {
   readonly orderId: string;
+  /** The order's número de guía, written in the WhatsApp message. */
+  readonly publicId: string;
   readonly ownerOrganizationId: string;
 }) {
   const apiBaseUrl = clientApiBaseUrl();
@@ -97,6 +107,35 @@ export function OperationsTrackingLink({
 
   if (!allowed) return null;
 
+  return (
+    <TrackingLinkView
+      state={state}
+      publicId={publicId}
+      onShow={() => void controllerRef.current?.show()}
+      onCopy={() =>
+        void controllerRef.current?.copy(
+          typeof navigator === "undefined" ? undefined : navigator.clipboard,
+        )
+      }
+      onHide={() => controllerRef.current?.hide()}
+    />
+  );
+}
+
+/** The panel itself, from the controller's state; it holds no state of its own. */
+export function TrackingLinkView({
+  state,
+  publicId,
+  onShow,
+  onCopy,
+  onHide,
+}: {
+  readonly state: TrackingLinkState;
+  readonly publicId: string;
+  readonly onShow: () => void;
+  readonly onCopy: () => void;
+  readonly onHide: () => void;
+}) {
   const busy = state.kind === "busy";
   return (
     <section aria-labelledby="tracking-link-title" className="panel opsTrackingLink">
@@ -104,15 +143,16 @@ export function OperationsTrackingLink({
       <p>
         La orden tiene su enlace público desde que se creó; siempre es el mismo.
         Funciona mientras la orden está en curso y 24 horas después de
-        entregarse, devolverse o cancelarse. El envío al cliente por WhatsApp o
-        correo todavía no está disponible.
+        entregarse, devolverse o cancelarse. La plataforma todavía no se lo
+        envía al cliente: cópialo o usa «Enviar por WhatsApp», que abre tu
+        WhatsApp con el mensaje ya escrito; tú eliges el contacto y lo mandas.
       </p>
       <div className="opsFormActions">
         <button
           type="button"
           className="btn btnPrimary"
           disabled={busy}
-          onClick={() => void controllerRef.current?.show()}
+          onClick={onShow}
         >
           {busy ? "Cargando…" : "Ver enlace"}
         </button>
@@ -135,24 +175,18 @@ export function OperationsTrackingLink({
               : <>Vigente hasta: <DateTime value={state.validUntil} /></>}
           </p>
           <div className="opsFormActions">
-            <button
-              type="button"
-              className="btn btnPrimary"
-              onClick={() =>
-                void controllerRef.current?.copy(
-                  typeof navigator === "undefined"
-                    ? undefined
-                    : navigator.clipboard,
-                )
-              }
-            >
+            <button type="button" className="btn btnPrimary" onClick={onCopy}>
               {state.copied ? "Copiado" : "Copiar enlace"}
             </button>
-            <button
-              type="button"
+            <a
               className="btn btnSecondary"
-              onClick={() => controllerRef.current?.hide()}
+              href={whatsAppShareHref(publicId, state.url)}
+              target="_blank"
+              rel="noopener noreferrer"
             >
+              {trackingLinkShareLabel}
+            </a>
+            <button type="button" className="btn btnSecondary" onClick={onHide}>
               Ocultar
             </button>
           </div>

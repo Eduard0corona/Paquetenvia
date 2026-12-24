@@ -191,6 +191,7 @@ describe("tracking link controller (TRK-002-AUTO-LINK)", () => {
       "src/operations/api/tracking-link-api.ts",
       "src/operations/state/tracking-link-controller.ts",
       "src/operations/components/operations-tracking-link.tsx",
+      "src/operations/contracts/tracking-link-share.ts",
     ]
       .map((path) => readFileSync(path, "utf8"))
       .join("\n");
@@ -206,7 +207,7 @@ describe("tracking link controller (TRK-002-AUTO-LINK)", () => {
     expect(component).toContain("canManageTrackingLink(");
     expect(component).toContain("href={state.stepUpHref}");
     expect(component).toContain("siempre es el mismo");
-    expect(component).toContain("todavía no está disponible");
+    expect(component).toContain("La plataforma todavía no se lo");
     expect(component).not.toContain("window.location.origin,");
   });
 });

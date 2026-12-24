@@ -22,6 +22,24 @@
   sigue neutro (W2). El enlace no lleva nada del envío, del token ni de la dirección de la página.
 - Sin cambios en la API (AI-05), AI-04, AI-24, SQL, roles, migraciones ni en el texto del aviso de privacidad.
 
+## «Enviar por WhatsApp» en el enlace de seguimiento de la orden (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24) — 2026-12-24
+
+- Respuestas literales del project owner (ronda V, pregunta V3, y ronda W, preguntas W4 y W5, hechas y contestadas el
+  2026-12-24), registradas en `decision-log.md` con el contexto de las rondas que toca a V3, las preguntas, las
+  respuestas, el texto de las opciones y las opciones no elegidas con su texto: V3 "Construirlo ya (Recommended)", W4
+  "Texto aprobado + liga (Recommended)" y W5 "No incluirlo (Recommended)". Tipo `Product decision`: no resuelve ni acota
+  ninguna compuerta; GATE-004 sigue abierta para los avisos automáticos.
+- El panel "Enlace de seguimiento" del detalle de la orden ofrece, solo con el enlace a la vista, «Enviar por WhatsApp»
+  junto a «Copiar enlace»: un enlace con estilo de botón a `https://wa.me/?text=…` en una pestaña nueva
+  (`rel="noopener noreferrer"`) que abre el WhatsApp del usuario del negocio con el mensaje ya escrito. Es la acción
+  que GATE-004-PILOT-MANUAL-SHARE-2026-12-11 dejaba pendiente.
+- El mensaje es el cuerpo de correo de `recipient.tracking-link` de AI-24 con el número de guía y el enlace en la línea
+  de abajo: sin marca (GATE-001 sigue abierta), sin la versión corta del aviso de privacidad y sin teléfono del
+  destinatario. La plataforma no envía nada ni llama a ningún proveedor; no hay operación nueva de API, ni log ni
+  telemetría con el enlace, y lo ven los mismos roles que el panel.
+- Sin cambios en AI-04, AI-05, AI-06, AI-07, AI-08, AI-12, AI-18, AI-24, migraciones, roles, permisos ni el aviso de
+  privacidad. Los seis interruptores NTF de REL-001 siguen apagados.
+
 ## AI-08 dice la excepción del piloto: los repartidores propios de cada negocio se asignan sin documentos (AI-08-PILOT-DOCUMENT-WAIVER-2026-12-24) — 2026-12-24
 
 - Respuesta literal del project owner (ronda V, pregunta V1, hecha y contestada el 2026-12-24), registrada en
