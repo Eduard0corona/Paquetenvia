@@ -273,7 +273,8 @@ public sealed class DriverEligibilitySortedSidesTests
             {
                 ["IDENTITY"] = new("IDENTITY", "VALID", "FILE", "synthetic/identity", new byte[32], null),
             },
-            "h4-sorted-sides-unit-v1");
+            "h4-sorted-sides-unit-v1",
+            "BUSINESS");
         var result = DriverEligibilityPolicy.Evaluate(
             new EvaluateOwnDriverEligibilityCommand(
                 Guid.NewGuid(),

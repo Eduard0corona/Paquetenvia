@@ -939,10 +939,27 @@ def guard_17_business_settings(ctx: Context) -> GuardResult:
         if not ctx.workload(name).env_includes_business_settings:
             failures.append(f"{name} does not receive the reviewed business settings")
     try:
-        failures.extend(validate_settings(load_settings(ctx.repo_root / SETTINGS_FILE), allow_sentinel=True))
+        settings = load_settings(ctx.repo_root / SETTINGS_FILE)
+        failures.extend(validate_settings(settings, allow_sentinel=True))
+        failures.extend(validate_document_waiver_workloads(ctx, settings))
     except GuardError as error:
         failures.append(str(error))
     return _result(17, "business settings cannot override the platform", failures, "settings file well-formed")
+
+
+def validate_document_waiver_workloads(ctx: Context, settings: list[Any]) -> list[str]:
+    """DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: the API refuses the driver document waiver while Drivers:Documents:Enabled
+    is on (the pilot neither requires nor records driver documents), so with the waiver on no workload that receives
+    the business settings may turn documents on in apps.bicep. PILOT_REAL_PEOPLE, the other start condition, is guard 7."""
+    if not driver_document_waiver_on(settings):
+        return []
+    failures = []
+    for name in (API_APP, WORKER_APP):
+        for key, (kind, value) in ctx.workload(name).env.items():
+            if key.casefold() == DRIVER_DOCUMENTS_ENABLED.casefold() and (kind != "value" or value.strip().casefold() != "false"):
+                failures.append(f"{name} sets {DRIVER_DOCUMENTS_ENABLED} while {ELIGIBILITY_DOCUMENT_WAIVER_SETTING} is "
+                                "true; the API refuses both (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24)")
+    return failures
 
 
 def guard_18_bff_web_image(ctx: Context) -> GuardResult:
@@ -2297,6 +2314,13 @@ ELIGIBILITY_CAPACITY_FIELDS = {
 ELIGIBILITY_REQUIRE_DIMENSIONS = "RequireDimensions"
 ELIGIBILITY_LIST_INDEX = re.compile(r"^(0|[1-9][0-9]{0,2})\Z")
 ELIGIBILITY_POSITIVE_INTEGER = re.compile(r"^[1-9][0-9]*\Z")
+# DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (owner answer U1 "Sin documentos en piloto"): optional bool (false when absent).
+# While true, the API evaluates an OWN driver of a BUSINESS organization without the document checks; the required
+# document lists above stay and still apply to every other driver. The API refuses it with Drivers:Documents:Enabled
+# and outside PILOT_REAL_PEOPLE; guard 17 checks the first against the compiled workloads, guard 7 the second.
+ELIGIBILITY_DOCUMENT_WAIVER = "WaiveDocumentsForBusinessOwnDrivers"
+ELIGIBILITY_DOCUMENT_WAIVER_SETTING = f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_DOCUMENT_WAIVER}"
+DRIVER_DOCUMENTS_ENABLED = "Drivers__Documents__Enabled"
 
 
 def is_eligibility_name(name: str) -> bool:
@@ -2310,12 +2334,26 @@ def _member(segment: str, members: Any) -> str | None:
     return next((member for member in members if member.casefold() == segment.casefold()), None)
 
 
+def driver_document_waiver_on(entries: list[Any]) -> bool:
+    """Whether the settings turn DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 on: a name .NET binds to
+    Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers whose value .NET reads as true (bool parsing ignores case
+    and surrounding spaces)."""
+    return any(
+        isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and entry["name"].casefold() == ELIGIBILITY_DOCUMENT_WAIVER_SETTING.casefold()
+        and isinstance(entry.get("value"), str)
+        and entry["value"].strip().casefold() == "true"
+        for entry in entries)
+
+
 def validate_driver_eligibility(entries: list[Any], *, allow_missing: bool) -> list[str]:
     """Drivers__Eligibility__RequiredDocumentTypesByVehicleType__<TYPE>__<n> and the optional
-    Drivers__Eligibility__NonExpiringDocumentTypes__<n> (each a document type), and
-    Drivers__Eligibility__VehicleCapacity__<TYPE>__<field>, spelled exactly so, for the five vehicle types only.
-    Unless allow_missing, every vehicle type needs at least one document type and the six capacity numbers. Numbers
-    are plain decimal digits. No failure echoes a value."""
+    Drivers__Eligibility__NonExpiringDocumentTypes__<n> (each a document type),
+    Drivers__Eligibility__VehicleCapacity__<TYPE>__<field>, spelled exactly so, for the five vehicle types only, and the
+    optional Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers (true or false,
+    DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24). Unless allow_missing, every vehicle type needs at least one document type and
+    the six capacity numbers, waiver or not. Numbers are plain decimal digits. No failure echoes a value."""
     failures: list[str] = []
     removed = {name.casefold() for name in REMOVED_SETTINGS}
     documents: dict[str, int] = {}
@@ -2331,12 +2369,20 @@ def validate_driver_eligibility(entries: list[Any], *, allow_missing: bool) -> l
             continue
         label = setting_label(position, entry)
         segments = name.split("__")
+        if len(segments) == 3 and segments[2].casefold() == ELIGIBILITY_DOCUMENT_WAIVER.casefold():
+            if name != ELIGIBILITY_DOCUMENT_WAIVER_SETTING:
+                failures.append(f"{label} must be spelled exactly {ELIGIBILITY_DOCUMENT_WAIVER_SETTING} "
+                                "(configuration names ignore case, so another casing still reaches the API)")
+            value = entry.get("value")
+            if isinstance(value, str) and not is_owner_sentinel(value) and value not in ("true", "false"):
+                failures.append(f"{label} must be true or false")
+            continue
         section = _member(segments[2], segment_counts) if len(segments) > 2 else None
         if len(segments) != segment_counts.get(section):
             failures.append(
                 f"{label} is not a driver eligibility setting the API reads ({ELIGIBILITY_PREFIX}__{ELIGIBILITY_DOCUMENTS}"
-                f"__<TYPE>__<n>, {ELIGIBILITY_PREFIX}__{ELIGIBILITY_NON_EXPIRING}__<n> or "
-                f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_CAPACITY}__<TYPE>__<field>)")
+                f"__<TYPE>__<n>, {ELIGIBILITY_PREFIX}__{ELIGIBILITY_NON_EXPIRING}__<n>, "
+                f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_CAPACITY}__<TYPE>__<field> or {ELIGIBILITY_DOCUMENT_WAIVER_SETTING})")
             continue
         vehicle = None if section == ELIGIBILITY_NON_EXPIRING else segments[3]
         if vehicle is not None and vehicle not in ELIGIBILITY_VEHICLE_TYPES:

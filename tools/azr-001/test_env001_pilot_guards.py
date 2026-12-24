@@ -349,6 +349,9 @@ class DriverEligibilitySettingsTests(unittest.TestCase):
             for field, value in zip(SYNTHETIC_CAPACITY, APPROVED_CAPACITY[vehicle]):
                 expected[self.CAPACITY.format(vehicle, field)] = str(value)
             expected[self.CAPACITY.format(vehicle, "RequireDimensions")] = "false"
+        # DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (U1 "Sin documentos en piloto"): the pilot waives the document checks for
+        # OWN drivers of business organizations; the H3 lists above stay as approved.
+        expected[guards.ELIGIBILITY_DOCUMENT_WAIVER_SETTING] = "true"
         entries = guards.load_settings(REPO_ROOT / guards.SETTINGS_FILE)
         eligibility = [entry for entry in entries if guards.is_eligibility_name(entry["name"])]
         self.assertEqual(len(expected), len(eligibility))
@@ -492,6 +495,56 @@ class DriverEligibilitySettingsTests(unittest.TestCase):
         failures = guards.validate_settings(api_failures["vehicle type in lowercase"], allow_sentinel=False)
         self.assertEqual(["setting Drivers__Eligibility__RequiredDocumentTypesByVehicleType__car__1 names no vehicle type "
                           "the API knows (MOTORCYCLE, CAR, VAN, BICYCLE, WALKER, in capitals)"], failures)
+
+    def test_the_document_waiver_is_an_exactly_spelled_bool(self):
+        # DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: optional; true or false only, in the one spelling, waiver or not the H3
+        # lists stay required.
+        name = guards.ELIGIBILITY_DOCUMENT_WAIVER_SETTING
+        self.assertEqual("Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers", name)
+        for value in ("true", "false"):
+            with self.subTest(value=value):
+                entries = SYNTHETIC_ELIGIBILITY + [{"name": name, "value": value}]
+                self.assertEqual([], guards.validate_settings(entries, allow_sentinel=False))
+                self.assertEqual(value == "true", guards.driver_document_waiver_on(entries))
+        self.assertFalse(guards.driver_document_waiver_on(SYNTHETIC_ELIGIBILITY))
+        for value in ("yes", "True", " true", "1", ""):
+            with self.subTest(value=value):
+                failures = guards.validate_settings(SYNTHETIC_ELIGIBILITY + [{"name": name, "value": value}],
+                                                    allow_sentinel=True)
+                self.assertEqual([f"setting {name} must be true or false"], failures)
+        # .NET reads " True " as true, so the workload check treats it as on even though the file check refuses it.
+        self.assertTrue(guards.driver_document_waiver_on([{"name": name.lower(), "value": " True "}]))
+        failures = guards.validate_settings(SYNTHETIC_ELIGIBILITY + [{"name": name.lower(), "value": "true"}],
+                                            allow_sentinel=False)
+        self.assertEqual([f"setting {name.lower()} must be spelled exactly {name} (configuration names ignore case, so "
+                          "another casing still reaches the API)"], failures)
+        # The waiver never replaces a document list: without one the deploy still stops.
+        entries = [entry for entry in SYNTHETIC_ELIGIBILITY if entry["name"] != self.DOCUMENT.format("WALKER", 0)]
+        failures = guards.validate_settings(entries + [{"name": name, "value": "true"}], allow_sentinel=False)
+        self.assertEqual(1, len(failures), failures)
+        self.assertTrue(failures[0].startswith("driver eligibility rules for vehicle type WALKER are missing: "), failures)
+        self.assertEqual(
+            [], guards.validate_settings(entries + [{"name": name, "value": guards.OWNER_SENTINEL}], allow_sentinel=True))
+
+    def test_the_document_waiver_mirrors_every_bound_class_and_the_api_start_validation(self):
+        """Drift check: the four classes bound to Drivers:Eligibility carry the waiver as a bool, and the Drivers start
+        validation refuses it with Drivers:Documents:Enabled and outside PILOT_REAL_PEOPLE and synthetic hosts."""
+        for path in ("src/Modules/Drivers/Drivers.Infrastructure/DriversOptions.cs",
+                     "src/Modules/Routing/Routing.Infrastructure/RoutingOptions.cs",
+                     "src/Modules/Dispatch/Dispatch.Infrastructure/DispatchOptions.cs",
+                     "src/Modules/Orders/Orders.Infrastructure/Orders/PostgreSqlOrderTransitionEligibility.cs"):
+            with self.subTest(path=path):
+                source = (REPO_ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(f"public bool {guards.ELIGIBILITY_DOCUMENT_WAIVER} {{ get; set; }}", source)
+                self.assertRegex(source, r"StringComparer\.Ordinal\),\n\s+" + guards.ELIGIBILITY_DOCUMENT_WAIVER + r"\);")
+        validation = (REPO_ROOT / "src/Modules/Drivers/Drivers.Infrastructure/Eligibility/"
+                      "DriverDocumentWaiverOptionsValidation.cs").read_text(encoding="utf-8")
+        self.assertIn('"Drivers:Eligibility:' + guards.ELIGIBILITY_DOCUMENT_WAIVER + '"', validation)
+        self.assertIn("options.Documents is { Enabled: true }", validation)
+        self.assertIn("DriverDocumentsOptionsValidation.PilotRealPeopleClass", validation)
+        registration = (REPO_ROOT / "src/Modules/Drivers/Drivers.Infrastructure/DependencyInjection.cs").read_text(
+            encoding="utf-8")
+        self.assertIn("IValidateOptions<DriversOptions>, DriverDocumentWaiverOptionsValidation>", registration)
 
     def test_the_guard_mirrors_the_api_start_validation(self):
         """Drift check: the vehicle types, document types and capacity members are the ones the C# validators and every
@@ -2280,6 +2333,20 @@ class TemplateGuardTests(unittest.TestCase):
                 t["apps"]["variables"]["productionEnv"].append({"name": "Notifications__Channel", "value": value})
             with self.subTest(value=value):
                 self.assert_fails(7, self.context(mutate), value)
+
+    def test_documents_on_with_the_document_waiver_fails(self):
+        # DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: apps.settings.json turns the waiver on, and the API refuses it while
+        # Drivers:Documents:Enabled is on, so apps.bicep turning documents on for either .NET workload fails guard 17.
+        self.assertTrue(guards.driver_document_waiver_on(guards.load_settings(REPO_ROOT / guards.SETTINGS_FILE)))
+        for value in ("true", "True", "1"):
+            def mutate(t, value=value):
+                t["apps"]["variables"]["productionEnv"].append({"name": "drivers__documents__enabled", "value": value})
+            with self.subTest(value=value):
+                self.assert_fails(17, self.context(mutate), "while Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers is true")
+
+        def off(t):
+            t["apps"]["variables"]["productionEnv"].append({"name": "Drivers__Documents__Enabled", "value": "false"})
+        self.assertTrue(self.results(self.context(off))[17].passed)
 
     def test_container_apps_secrets_and_secret_refs_are_forbidden(self):
         def kv_reference(t):

@@ -291,7 +291,8 @@ public sealed class PostgreSqlOrderAssignmentGuardReader(
                        AND dsa.org_id=p.org_id AND dsa.status='ACTIVE'
                        AND sa.owner_org_id=p.org_id AND sa.city_id=@city AND sa.status='ACTIVE'
                    ) END,
-                   o.driver_eligibility_policy_version
+                   o.driver_eligibility_policy_version,
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN organizations.organizations o ON o.id=p.org_id
             LEFT JOIN identity.users u ON u.id=p.user_id
@@ -323,7 +324,8 @@ public sealed class PostgreSqlOrderAssignmentGuardReader(
                 reader.GetBoolean(8),
                 reader.IsDBNull(9) ? null : reader.GetBoolean(9),
                 new Dictionary<string, DriverDocumentSnapshot>(StringComparer.Ordinal),
-                reader.GetString(10));
+                reader.GetString(10),
+                reader.GetString(11));
         }
 
         if (!await reader.NextResultAsync(cancellationToken))

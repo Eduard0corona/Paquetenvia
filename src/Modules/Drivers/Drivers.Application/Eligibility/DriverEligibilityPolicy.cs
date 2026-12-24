@@ -20,6 +20,12 @@ public static class DriverDocumentEvidenceKinds
     public const string InPerson = "IN_PERSON";
 }
 
+/// <summary>
+/// What the policy reads about one driver. <see cref="OrganizationType"/> is the stored <c>organization_type</c> of the
+/// driver's organization (<c>PLATFORM</c>, <c>ALLY</c> or <c>BUSINESS</c>), read from the same row as
+/// <see cref="PolicyVersion"/>; DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 waives the document checks only for an OWN driver
+/// of a <c>BUSINESS</c> organization, and only while the waiver is on.
+/// </summary>
 public sealed record DriverEligibilitySnapshot(
     Guid DriverId,
     Guid OrganizationId,
@@ -32,7 +38,16 @@ public sealed record DriverEligibilitySnapshot(
     bool HasActiveDriverMembership,
     bool? ServiceAreaEligible,
     IReadOnlyDictionary<string, DriverDocumentSnapshot> LatestDocuments,
-    string PolicyVersion);
+    string PolicyVersion,
+    string OrganizationType);
+
+/// <summary>The stored <c>organization_type</c> values (AI-06 <c>organizations.organizations</c>).</summary>
+public static class DriverOrganizationTypes
+{
+    public const string Platform = "PLATFORM";
+    public const string Ally = "ALLY";
+    public const string Business = "BUSINESS";
+}
 
 public sealed record VehicleCapacityLimits(
     int MaximumPackageCount,
@@ -47,11 +62,15 @@ public sealed record VehicleCapacityLimits(
 /// The shared eligibility rules (documents and vehicle capacity). Their version is not part of the rules:
 /// POLICY-VERSIONS-PER-ORG-2026-10-02 makes it per organization, so it arrives with the driver snapshot
 /// (<see cref="DriverEligibilitySnapshot.PolicyVersion"/>, the version of the driver's organization).
+/// <see cref="WaiveDocumentsForBusinessOwnDrivers"/> is <c>Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers</c>
+/// (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24), off by default: while on, an OWN driver of a <c>BUSINESS</c> organization is
+/// evaluated without the document checks; the required document lists stay configured and still apply to everyone else.
 /// </summary>
 public sealed record DriverEligibilityPolicyConfiguration(
     IReadOnlyDictionary<string, IReadOnlyList<string>> RequiredDocumentTypesByVehicleType,
     IReadOnlySet<string> NonExpiringDocumentTypes,
-    IReadOnlyDictionary<string, VehicleCapacityLimits> VehicleCapacity);
+    IReadOnlyDictionary<string, VehicleCapacityLimits> VehicleCapacity,
+    bool WaiveDocumentsForBusinessOwnDrivers = false);
 
 public static class DriverEligibilityPolicy
 {
@@ -78,10 +97,15 @@ public static class DriverEligibilityPolicy
             command.EvaluatedAt,
             "OWN",
             DriverEligibilityRejectionCodes.DriverTypeNotOwn,
+            waiverApplies: true,
             snapshot,
             policy);
     }
 
+    /// <summary>
+    /// EXT-001: an EXTERNAL driver always needs its documents. DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 is never applied on
+    /// this path, whatever the setting and whatever the driver's organization.
+    /// </summary>
     public static DriverEligibilityResult EvaluateExternal(
         EvaluateExternalDriverEligibilityCommand command,
         DriverEligibilitySnapshot? snapshot,
@@ -97,9 +121,26 @@ public static class DriverEligibilityPolicy
             command.EvaluatedAt,
             "EXTERNAL",
             DriverEligibilityRejectionCodes.DriverTypeNotExternal,
+            waiverApplies: false,
             snapshot,
             policy);
     }
+
+    /// <summary>
+    /// DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: in the own-driver pilot the platform neither requires nor records driver
+    /// documents, and each business answers for its own driver. The waiver covers exactly an OWN driver (the stored
+    /// <c>driver_type</c>) of a <c>BUSINESS</c> organization (the stored <c>organization_type</c> of the driver's own
+    /// organization), evaluated on the OWN path while the setting is on. A driver of the PLATFORM organization or of an
+    /// ALLY, an EXTERNAL driver and every EXT-001 evaluation keep the document checks.
+    /// </summary>
+    private static bool DocumentsWaived(
+        DriverEligibilitySnapshot snapshot,
+        DriverEligibilityPolicyConfiguration policy,
+        bool waiverApplies) =>
+        waiverApplies &&
+        policy.WaiveDocumentsForBusinessOwnDrivers &&
+        string.Equals(snapshot.DriverType, "OWN", StringComparison.Ordinal) &&
+        string.Equals(snapshot.OrganizationType, DriverOrganizationTypes.Business, StringComparison.Ordinal);
 
     private static DriverEligibilityResult Evaluate(
         Guid organizationId,
@@ -110,6 +151,7 @@ public static class DriverEligibilityPolicy
         DateTimeOffset evaluatedAt,
         string requiredDriverType,
         string driverTypeRejectionCode,
+        bool waiverApplies,
         DriverEligibilitySnapshot? snapshot,
         DriverEligibilityPolicyConfiguration policy)
     {
@@ -146,22 +188,33 @@ public static class DriverEligibilityPolicy
                 DriverEligibilityRejectionCodes.ServiceAreaNotEligible);
         }
 
-        EvaluateDocuments(evaluatedAt, snapshot, policy, codes);
+        var documentsWaived = DocumentsWaived(snapshot, policy, waiverApplies);
+        EvaluateDocuments(evaluatedAt, snapshot, policy, documentsWaived, codes);
         EvaluateCapacity(capacity, snapshot.VehicleType, policy, codes);
 
-        return Result(snapshot.DriverId, snapshot.VehicleType, snapshot.PolicyVersion, codes);
+        return Result(snapshot.DriverId, snapshot.VehicleType, snapshot.PolicyVersion, codes, documentsWaived);
     }
 
     private static void EvaluateDocuments(
         DateTimeOffset evaluatedAt,
         DriverEligibilitySnapshot snapshot,
         DriverEligibilityPolicyConfiguration policy,
+        bool documentsWaived,
         List<string> codes)
     {
+        // A broken clock or a vehicle type without a configured document list stays a policy failure under the waiver:
+        // the waiver skips the documents, never a missing configuration.
         if (evaluatedAt == default ||
             !policy.RequiredDocumentTypesByVehicleType.TryGetValue(snapshot.VehicleType, out var requiredTypes))
         {
             Add(codes, DriverEligibilityRejectionCodes.DocumentPolicyUnavailable);
+            return;
+        }
+
+        // DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: no missing, status, evidence or expiry check, and no recorded document
+        // is read, for a waived driver.
+        if (documentsWaived)
+        {
             return;
         }
 
@@ -310,13 +363,20 @@ public static class DriverEligibilityPolicy
         Guid? driverId,
         string? vehicleType,
         string? policyVersion,
-        IEnumerable<string> codes)
+        IEnumerable<string> codes,
+        bool documentsWaived = false)
     {
         var rejections = codes
             .Distinct(StringComparer.Ordinal)
             .Select(code => new DriverEligibilityRejection(code))
             .ToArray();
-        return new DriverEligibilityResult(rejections.Length == 0, driverId, vehicleType, policyVersion, rejections);
+        return new DriverEligibilityResult(
+            rejections.Length == 0,
+            driverId,
+            vehicleType,
+            policyVersion,
+            rejections,
+            documentsWaived);
     }
 
     private static void AddWhen(List<string> codes, bool condition, string code)

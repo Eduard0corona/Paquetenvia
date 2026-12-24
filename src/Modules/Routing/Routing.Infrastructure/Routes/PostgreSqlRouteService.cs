@@ -647,7 +647,8 @@ public sealed partial class PostgreSqlRouteService(
                      WHERE dsa.driver_id=p.id AND dsa.service_area_id=@service_area
                        AND dsa.org_id=p.org_id AND dsa.status='ACTIVE'
                        AND sa.owner_org_id=p.org_id AND sa.city_id=@city AND sa.status='ACTIVE') END,
-                   o.driver_eligibility_policy_version
+                   o.driver_eligibility_policy_version,
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN organizations.organizations o ON o.id=p.org_id
             LEFT JOIN identity.users u ON u.id=p.user_id
@@ -667,7 +668,8 @@ public sealed partial class PostgreSqlRouteService(
                     reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetGuid(3),
                     reader.GetString(4), reader.GetString(5), reader.GetString(6),
                     reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetBoolean(8),
-                    reader.IsDBNull(9) ? null : reader.GetBoolean(9), reader.GetString(10));
+                    reader.IsDBNull(9) ? null : reader.GetBoolean(9), reader.GetString(10),
+                    reader.GetString(11));
             }
         }
         if (profile is null) return null;
@@ -710,7 +712,8 @@ public sealed partial class PostgreSqlRouteService(
             profile.MembershipActive,
             profile.ServiceAreaEligible,
             documents,
-            profile.PolicyVersion);
+            profile.PolicyVersion,
+            profile.OrganizationType);
     }
 
     private static void EnsureMutable(RouteRow route, int expectedVersion)
@@ -750,7 +753,8 @@ public sealed partial class PostgreSqlRouteService(
         string? UserStatus,
         bool MembershipActive,
         bool? ServiceAreaEligible,
-        string PolicyVersion);
+        string PolicyVersion,
+        string OrganizationType);
 
     private sealed record RouteRow(
         Guid Id,

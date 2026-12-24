@@ -209,7 +209,43 @@ public sealed class RoutingPostgreSqlContractTests(PostgreSqlContractFixture fix
                 scenario.CreateRoute("foreign-driver") with { DriverId = foreign.DriverId }, default));
     }
 
-    private PostgreSqlRouteService CreateService(NpgsqlDataSource dataSource, IRoutingFailureInjector? injector = null)
+    /// <summary>
+    /// DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (U1): with the waiver on, a route for an OWN driver of the BUSINESS
+    /// organization without documents is created and takes a stop; the same driver in a PLATFORM organization, or with
+    /// the waiver off, is DRIVER_INELIGIBLE before any mutation.
+    /// </summary>
+    [PostgreSqlContractFact]
+    public async Task Document_waiver_lets_a_business_OWN_driver_without_documents_take_a_route()
+    {
+        await using var scenario = await RoutingScenario.CreateAsync(fixture);
+        await scenario.ExecuteAsync("DELETE FROM drivers.driver_documents WHERE driver_id=@driver",
+            P("driver", scenario.DriverId));
+
+        var refused = await Assert.ThrowsAsync<RoutingConflictException>(() =>
+            CreateService(fixture.AppDataSource).CreateAsync(scenario.CreateRoute("waiver-off"), default));
+        Assert.Equal(RoutingConflictCode.DriverIneligible, refused.Code);
+
+        await scenario.ExecuteAsync("UPDATE organizations.organizations SET organization_type='PLATFORM' WHERE id=@org",
+            P("org", scenario.OrganizationId));
+        refused = await Assert.ThrowsAsync<RoutingConflictException>(() =>
+            CreateService(fixture.AppDataSource, waiveDocuments: true).CreateAsync(scenario.CreateRoute("waiver-platform"), default));
+        Assert.Equal(RoutingConflictCode.DriverIneligible, refused.Code);
+        Assert.Equal(0L, (await CountRouteEvidenceAsync(scenario.OrganizationId)).Routes);
+        await scenario.ExecuteAsync("UPDATE organizations.organizations SET organization_type='BUSINESS' WHERE id=@org",
+            P("org", scenario.OrganizationId));
+
+        var waived = CreateService(fixture.AppDataSource, waiveDocuments: true);
+        var route = await waived.CreateAsync(scenario.CreateRoute("waiver-business"), default);
+        Assert.Equal(scenario.DriverId, route.DriverId);
+        var withStop = await waived.AddStopAsync(
+            scenario.Add(route.Id, scenario.Order4500Id, route.Version, "waiver-business-stop"), default);
+        Assert.Equal(1, withStop.StopCount);
+    }
+
+    private PostgreSqlRouteService CreateService(
+        NpgsqlDataSource dataSource,
+        IRoutingFailureInjector? injector = null,
+        bool waiveDocuments = false)
     {
         var state = new TenantDatabaseExecutionState();
         var options = new DbContextOptionsBuilder<RoutingDbContext>()
@@ -220,7 +256,7 @@ public sealed class RoutingPostgreSqlContractTests(PostgreSqlContractFixture fix
         return new PostgreSqlRouteService(
             new TenantTransactionContext<RoutingDbContext>(context, state),
             Options.Create(new RoutingOptions { Provider = RoutingProviderKind.PostgreSql }),
-            Options.Create(Eligibility()),
+            Options.Create(Eligibility(waiveDocuments)),
             new PostgreSqlAppendOnlyAuditWriter(state),
             new AuditPayloadRedactor(),
             injector ?? new NoOpRoutingFailureInjector(),
@@ -256,8 +292,9 @@ public sealed class RoutingPostgreSqlContractTests(PostgreSqlContractFixture fix
         return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
     }
 
-    private static RoutingDriverEligibilityOptions Eligibility() => new()
+    private static RoutingDriverEligibilityOptions Eligibility(bool waiveDocuments = false) => new()
     {
+        WaiveDocumentsForBusinessOwnDrivers = waiveDocuments,
         RequiredDocumentTypesByVehicleType = new(StringComparer.Ordinal) { ["MOTORCYCLE"] = ["IDENTITY"] },
         VehicleCapacity = new(StringComparer.Ordinal)
         {

@@ -1,5 +1,26 @@
 # Changelog
 
+## Piloto: sin documentos de repartidor para los repartidores propios de cada negocio (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda U, pregunta U1, preguntada el 2026-12-23 y contestada el 2026-12-24),
+  registrada en `decision-log.md` con el contexto de la ronda, la pregunta, la respuesta, el texto de la opción y las dos
+  opciones no elegidas con su texto: U1 "Sin documentos en piloto (Recommended)". La fila es `Scope decision`: no
+  resuelve ni acota ninguna puerta y GATE-010 sigue abierta.
+- Nueva opción `Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers`, apagada por omisión y encendida sólo en
+  `deploy/azure/pilot/apps.settings.json`: la `DriverEligibilityPolicy` compartida deja de revisar los documentos
+  (faltante, estado, evidencia y hash, vigencia) sólo para un repartidor OWN cuya organización es de tipo BUSINESS, en
+  assignDriver, listAssignableDrivers, rutas y las guardas de ORD-002. Estado, usuario, membresía, ciudad, zona,
+  capacidad y versión de política se siguen revisando. Los repartidores de la organización PLATFORM o de un ALLY, los
+  EXTERNAL y las ofertas externas (EXT-001) siguen exigiendo documentos.
+- La API no arranca con la opción encendida si `Drivers:Documents:Enabled` está encendido o fuera de
+  `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE` (salvo hosts sintéticos); la guarda de ENV-001 valida la opción y
+  rechaza encender documentos junto a ella. La línea de resultado de DSP-002 dice si se omitieron los documentos.
+- Las listas H3 de GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20 se quedan como se aprobaron, para los repartidores de la
+  plataforma y para después. Los documentos (DRV-DOC-001) siguen apagados y el aviso de privacidad v2026-12-11 no cambia.
+  AI-08 no se edita; la fila anota que, con la opción encendida, los criterios de MDM-001 y DRV-DOC-001 sobre documentos
+  no aplican a esos repartidores del piloto.
+- Sin cambios en AI-04, AI-05, AI-06, AI-12, AI-13, AI-18, AI-24, migraciones, roles ni permisos.
+
 ## GATE-007: el aviso aprobado basta para cargar perfiles de repartidor, y los manuales del piloto dejan de decir que GATE-007 está abierta (GATE-007-DRIVER-PROFILES-2026-12-24) — 2026-12-24
 
 - Respuesta literal del project owner (pregunta U2, hecha el 2026-12-23 y contestada el 2026-12-24), registrada en
