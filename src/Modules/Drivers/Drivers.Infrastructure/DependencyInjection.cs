@@ -64,6 +64,10 @@ public static class DependencyInjection
         // DRV-DOC-001-IN-PERSON-2026-11-02 (Y2): Drivers:Documents stays off unless GATE-007 is named where people are real.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<DriversOptions>, DriverDocumentsOptionsValidation>());
+        // DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (U1): the document waiver for OWN drivers of BUSINESS organizations is
+        // refused with Drivers:Documents:Enabled and outside the pilot and synthetic hosts.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<DriversOptions>, DriverDocumentWaiverOptionsValidation>());
 
         // SCL-007: the API's one paqueteria_app pool, shared with every other API module; PostGIS types on it.
         services.AddRuntimeDataSource(configuration, RuntimeDatabaseRole.Application);

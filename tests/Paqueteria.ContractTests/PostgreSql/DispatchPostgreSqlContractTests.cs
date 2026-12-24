@@ -1365,7 +1365,8 @@ public sealed partial class DispatchPostgreSqlContractTests(PostgreSqlContractFi
         IAssignmentIdempotencyAccess? idempotencyAccess = null,
         IAssignmentReplayEvidenceReader? replayEvidenceReader = null,
         DateTimeOffset? now = null,
-        DispatchDriverEligibilityOptions? eligibility = null)
+        DispatchDriverEligibilityOptions? eligibility = null,
+        Microsoft.Extensions.Logging.ILogger<PostgreSqlAssignmentToOrderCoordinator>? logger = null)
     {
         var state = new TenantDatabaseExecutionState();
         var dbOptions = new DbContextOptionsBuilder<DispatchDbContext>()
@@ -1395,7 +1396,7 @@ public sealed partial class DispatchPostgreSqlContractTests(PostgreSqlContractFi
             new AuditPayloadRedactor(),
             injector ?? new NoOpAssignmentFailureInjector(),
             new FixedClock(now ?? OccurredAt),
-            NullLogger<PostgreSqlAssignmentToOrderCoordinator>.Instance);
+            logger ?? NullLogger<PostgreSqlAssignmentToOrderCoordinator>.Instance);
     }
 
     private static PostgreSqlExternalOfferService CreateExternalOfferService(

@@ -21,6 +21,15 @@ public sealed class OrderTransitionDriverEligibilityOptions
     public Dictionary<string, OrderTransitionVehicleCapacityOptions> VehicleCapacity { get; set; } =
         new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: <c>Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers</c>, off by default.
+    /// While on, an OWN driver of a <c>BUSINESS</c> organization is evaluated without the document checks; the
+    /// required document lists above stay and still apply to every other driver. The Drivers start validation
+    /// refuses it with <c>Drivers:Documents:Enabled</c> and on any host that is neither the pilot
+    /// (<c>PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE</c>) nor synthetic.
+    /// </summary>
+    public bool WaiveDocumentsForBusinessOwnDrivers { get; set; }
+
     public DriverEligibilityPolicyConfiguration ToPolicy() => new(
         RequiredDocumentTypesByVehicleType.ToDictionary(
             pair => pair.Key,
@@ -30,7 +39,8 @@ public sealed class OrderTransitionDriverEligibilityOptions
         VehicleCapacity.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.ToLimits(),
-            StringComparer.Ordinal));
+            StringComparer.Ordinal),
+        WaiveDocumentsForBusinessOwnDrivers);
 }
 
 public sealed class OrderTransitionVehicleCapacityOptions

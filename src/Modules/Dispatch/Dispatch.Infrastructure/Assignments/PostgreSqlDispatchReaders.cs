@@ -258,7 +258,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
                    COALESCE(docs.hashes,ARRAY[]::bytea[]),
                    COALESCE(docs.expirations,ARRAY[]::timestamptz[]),
                    o.driver_eligibility_policy_version,
-                   COALESCE(docs.evidence_kinds,ARRAY[]::text[])
+                   COALESCE(docs.evidence_kinds,ARRAY[]::text[]),
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN identity.users u ON u.id=p.user_id AND u.status='ACTIVE'
             JOIN organizations.organizations o ON o.id=p.org_id
@@ -339,7 +340,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
                 true,
                 reader.IsDBNull(8) ? null : reader.GetBoolean(8),
                 documents,
-                reader.GetString(14)));
+                reader.GetString(14),
+                reader.GetString(16)));
         }
 
         return snapshots;
@@ -372,7 +374,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
                        AND dsa.org_id=p.org_id AND dsa.status='ACTIVE'
                        AND sa.owner_org_id=p.org_id AND sa.city_id=@city_id AND sa.status='ACTIVE'
                    ) END,
-                   o.driver_eligibility_policy_version
+                   o.driver_eligibility_policy_version,
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN organizations.organizations o ON o.id=p.org_id
             LEFT JOIN identity.users u ON u.id=p.user_id
@@ -408,7 +411,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
                 reader.IsDBNull(7) ? null : reader.GetString(7),
                 reader.GetBoolean(8),
                 reader.IsDBNull(9) ? null : reader.GetBoolean(9),
-                reader.GetString(10));
+                reader.GetString(10),
+                reader.GetString(11));
         }
 
         if (!await reader.NextResultAsync(cancellationToken))
@@ -447,7 +451,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
             profile.MembershipActive,
             profile.ServiceAreaEligible,
             documents,
-            profile.PolicyVersion);
+            profile.PolicyVersion,
+            profile.OrganizationType);
     }
 
     private static NpgsqlParameter P(string name, NpgsqlDbType type, object? value) => new(name, type)
@@ -466,7 +471,8 @@ public sealed class PostgreSqlDispatchDriverEligibilityReader : IDispatchDriverE
         string? UserStatus,
         bool MembershipActive,
         bool? ServiceAreaEligible,
-        string PolicyVersion);
+        string PolicyVersion,
+        string OrganizationType);
 }
 
 public sealed class PostgreSqlAssignmentReplayEvidenceReader : IAssignmentReplayEvidenceReader

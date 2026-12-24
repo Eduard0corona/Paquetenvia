@@ -341,6 +341,182 @@ public sealed class DriverEligibilityPolicyTests
         Assert.Equal([DriverEligibilityRejectionCodes.DriverTypeNotExternal], Codes(result));
     }
 
+    /// <summary>
+    /// DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (U1): with the waiver on, an OWN driver of a BUSINESS organization is
+    /// eligible without any document, and no recorded document is read (a revoked, unhashed or expired one changes
+    /// nothing); the result says the documents were waived.
+    /// </summary>
+    [Fact]
+    public void Waiver_lets_an_own_driver_of_a_business_be_eligible_without_documents()
+    {
+        var waived = Policy() with { WaiveDocumentsForBusinessOwnDrivers = true };
+        var noDocuments = Snapshot() with { LatestDocuments = new Dictionary<string, DriverDocumentSnapshot>() };
+
+        var result = DriverEligibilityPolicy.Evaluate(Command(), noDocuments, waived);
+
+        Assert.True(result.IsEligible);
+        Assert.True(result.DocumentsWaived);
+        Assert.Empty(result.Rejections);
+        Assert.Equal("dsp-synthetic-v1", result.PolicyVersion);
+
+        foreach (var recorded in new[]
+                 {
+                     Document(status: "REVOKED"),
+                     Document(hashLength: 5),
+                     Document(expiresAt: Now.AddDays(-1)),
+                     Document(hasExpiry: false),
+                     InPerson(status: "REJECTED"),
+                 })
+        {
+            var outcome = DriverEligibilityPolicy.Evaluate(Command(), WithIdentity(recorded), waived);
+            Assert.True(outcome.IsEligible);
+            Assert.True(outcome.DocumentsWaived);
+        }
+    }
+
+    /// <summary>
+    /// The waiver covers the document checks only: status, user, membership, city, service area, capacity and the
+    /// policy version keep failing closed exactly as without it.
+    /// </summary>
+    [Fact]
+    public void Waiver_keeps_every_other_check()
+    {
+        var waived = Policy() with { WaiveDocumentsForBusinessOwnDrivers = true };
+        var snapshot = Snapshot() with
+        {
+            ProfileStatus = "SUSPENDED",
+            UserStatus = "INACTIVE",
+            HasActiveDriverMembership = false,
+            HomeCityId = Guid.NewGuid(),
+            ServiceAreaEligible = false,
+            LatestDocuments = new Dictionary<string, DriverDocumentSnapshot>(),
+        };
+        var command = Command() with
+        {
+            ServiceAreaId = Guid.NewGuid(),
+            Capacity = new DriverCapacityRequirement(3, 2_001, 1_500, [Sides(400, 300, 200), Sides(1, 1, 1), Sides(1, 1, 1)]),
+        };
+
+        var result = DriverEligibilityPolicy.Evaluate(command, snapshot, waived);
+
+        Assert.True(result.DocumentsWaived);
+        Assert.Equal(
+        [
+            DriverEligibilityRejectionCodes.DriverStatusNotActive,
+            DriverEligibilityRejectionCodes.UserNotActive,
+            DriverEligibilityRejectionCodes.DriverMembershipNotActive,
+            DriverEligibilityRejectionCodes.HomeCityMismatch,
+            DriverEligibilityRejectionCodes.ServiceAreaNotEligible,
+            DriverEligibilityRejectionCodes.PackageCountExceeded,
+            DriverEligibilityRejectionCodes.TotalWeightExceeded,
+            DriverEligibilityRejectionCodes.SinglePackageWeightExceeded,
+            DriverEligibilityRejectionCodes.PackageLengthExceeded,
+            DriverEligibilityRejectionCodes.PackageWidthExceeded,
+            DriverEligibilityRejectionCodes.PackageHeightExceeded,
+        ], Codes(result));
+        Assert.Throws<InvalidOperationException>(() => DriverEligibilityPolicy.Evaluate(
+            Command(),
+            Snapshot() with { PolicyVersion = "not safe" },
+            waived));
+    }
+
+    /// <summary>
+    /// The configured document lists stay required under the waiver: a vehicle type without a list, or a default
+    /// evaluation time, is still DOCUMENT_POLICY_UNAVAILABLE.
+    /// </summary>
+    [Fact]
+    public void Waiver_does_not_hide_a_missing_document_policy()
+    {
+        var waived = Policy() with
+        {
+            WaiveDocumentsForBusinessOwnDrivers = true,
+            RequiredDocumentTypesByVehicleType = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal),
+        };
+
+        var missingList = DriverEligibilityPolicy.Evaluate(Command(), Snapshot(), waived);
+        var defaultTime = DriverEligibilityPolicy.Evaluate(
+            Command() with { EvaluatedAt = default },
+            Snapshot(),
+            Policy() with { WaiveDocumentsForBusinessOwnDrivers = true });
+
+        Assert.Equal([DriverEligibilityRejectionCodes.DocumentPolicyUnavailable], Codes(missingList));
+        Assert.Equal([DriverEligibilityRejectionCodes.DocumentPolicyUnavailable], Codes(defaultTime));
+    }
+
+    /// <summary>
+    /// A driver of the PLATFORM organization or of an ALLY, an unknown organization type and an EXTERNAL driver keep
+    /// the document checks with the waiver on; the result never says waived for them.
+    /// </summary>
+    [Theory]
+    [InlineData("PLATFORM")]
+    [InlineData("ALLY")]
+    [InlineData("business")]
+    [InlineData("")]
+    public void Waiver_does_not_apply_outside_business_organizations(string organizationType)
+    {
+        var waived = Policy() with { WaiveDocumentsForBusinessOwnDrivers = true };
+        var snapshot = Snapshot() with
+        {
+            OrganizationType = organizationType,
+            LatestDocuments = new Dictionary<string, DriverDocumentSnapshot>(),
+        };
+
+        var result = DriverEligibilityPolicy.Evaluate(Command(), snapshot, waived);
+
+        Assert.False(result.IsEligible);
+        Assert.False(result.DocumentsWaived);
+        Assert.Equal([DriverEligibilityRejectionCodes.RequiredDocumentMissing], Codes(result));
+    }
+
+    [Fact]
+    public void Waiver_never_applies_to_an_external_driver_or_the_external_path()
+    {
+        var waived = Policy() with { WaiveDocumentsForBusinessOwnDrivers = true };
+        var own = Command();
+        var external = new EvaluateExternalDriverEligibilityCommand(
+            own.ActorId,
+            own.OrganizationId,
+            own.DriverId,
+            own.CityId,
+            own.ServiceAreaId,
+            own.Capacity,
+            own.EvaluatedAt);
+        var noDocuments = new Dictionary<string, DriverDocumentSnapshot>();
+
+        var externalDriver = DriverEligibilityPolicy.EvaluateExternal(
+            external,
+            Snapshot() with { DriverType = "EXTERNAL", LatestDocuments = noDocuments },
+            waived);
+        var externalOnOwnPath = DriverEligibilityPolicy.Evaluate(
+            own,
+            Snapshot() with { DriverType = "EXTERNAL", LatestDocuments = noDocuments },
+            waived);
+
+        Assert.False(externalDriver.DocumentsWaived);
+        Assert.Equal([DriverEligibilityRejectionCodes.RequiredDocumentMissing], Codes(externalDriver));
+        Assert.False(externalOnOwnPath.DocumentsWaived);
+        Assert.Equal(
+            [DriverEligibilityRejectionCodes.DriverTypeNotOwn, DriverEligibilityRejectionCodes.RequiredDocumentMissing],
+            Codes(externalOnOwnPath));
+    }
+
+    /// <summary>The waiver is off by default: the same business OWN driver without documents is refused.</summary>
+    [Fact]
+    public void Without_the_waiver_an_own_driver_of_a_business_still_needs_documents()
+    {
+        Assert.False(Policy().WaiveDocumentsForBusinessOwnDrivers);
+
+        var result = Evaluate(snapshot: Snapshot() with
+        {
+            LatestDocuments = new Dictionary<string, DriverDocumentSnapshot>(),
+        });
+
+        Assert.False(result.IsEligible);
+        Assert.False(result.DocumentsWaived);
+        Assert.Equal([DriverEligibilityRejectionCodes.RequiredDocumentMissing], Codes(result));
+        Assert.False(Evaluate().DocumentsWaived);
+    }
+
     private static readonly Guid DriverId = Guid.Parse("10000000-0000-0000-0000-000000000001");
     private static readonly Guid UserId = Guid.Parse("10000000-0000-0000-0000-000000000002");
     private static readonly Guid OrganizationId = Guid.Parse("10000000-0000-0000-0000-000000000003");
@@ -377,7 +553,8 @@ public sealed class DriverEligibilityPolicyTests
         {
             ["IDENTITY"] = Document(),
         },
-        "dsp-synthetic-v1");
+        "dsp-synthetic-v1",
+        "BUSINESS");
 
     private static DriverDocumentSnapshot Document(
         string status = "VALID",

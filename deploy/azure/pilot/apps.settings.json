@@ -48,5 +48,6 @@
   {"name": "Drivers__Eligibility__VehicleCapacity__WALKER__MaximumLengthMillimeters", "value": "450"},
   {"name": "Drivers__Eligibility__VehicleCapacity__WALKER__MaximumWidthMillimeters", "value": "400"},
   {"name": "Drivers__Eligibility__VehicleCapacity__WALKER__MaximumHeightMillimeters", "value": "300"},
-  {"name": "Drivers__Eligibility__VehicleCapacity__WALKER__RequireDimensions", "value": "false"}
+  {"name": "Drivers__Eligibility__VehicleCapacity__WALKER__RequireDimensions", "value": "false"},
+  {"name": "Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers", "value": "true"}
 ]

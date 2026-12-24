@@ -55,7 +55,8 @@ public sealed class PostgreSqlDriverEligibilityService(
                        AND dsa.org_id=p.org_id AND dsa.status='ACTIVE'
                        AND sa.owner_org_id=p.org_id AND sa.city_id=@city_id AND sa.status='ACTIVE'
                    ) END,
-                   o.driver_eligibility_policy_version
+                   o.driver_eligibility_policy_version,
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN organizations.organizations o ON o.id=p.org_id
             LEFT JOIN identity.users u ON u.id=p.user_id
@@ -73,6 +74,7 @@ public sealed class PostgreSqlDriverEligibilityService(
         bool membershipActive;
         bool? serviceAreaEligible;
         string policyVersion;
+        string organizationType;
 
         await using (var profile = new NpgsqlCommand(profileSql, connection, transaction))
         {
@@ -110,6 +112,7 @@ public sealed class PostgreSqlDriverEligibilityService(
             membershipActive = reader.GetBoolean(8);
             serviceAreaEligible = reader.IsDBNull(9) ? null : reader.GetBoolean(9);
             policyVersion = reader.GetString(10);
+            organizationType = reader.GetString(11);
         }
 
         const string documentsSql =
@@ -157,6 +160,7 @@ public sealed class PostgreSqlDriverEligibilityService(
             membershipActive,
             serviceAreaEligible,
             documents,
-            policyVersion);
+            policyVersion,
+            organizationType);
     }
 }
