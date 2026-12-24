@@ -9,8 +9,13 @@ plan (Recommended)": "se agrega como campo opcional en la nueva orden"; E4-P2 "L
 `recipient_notices.contact`, AI-07 `create_order.recipient_notices.email`.
 
 **Apagado e inerte.** Nada se envía. La configuración del piloto no cambia: `Locations__NoticeKeyProtector` no existe
-en `deploy/azure/pilot` y vale `Disabled`, así que ninguna fila recibe copias de avisos hasta AI-08 NTF-008. Ningún dato
-real entra antes de GATE-007 (PILOT-REAL-PEOPLE).
+en `deploy/azure/pilot` y vale `Disabled`, así que ninguna fila recibe copias de avisos hasta AI-08 NTF-008. GATE-007
+está resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`) y el aviso aprobado, versión 2026-12-11, ya lista el correo
+opcional del destinatario ("Hoy no le enviamos nada a ese correo"). Los correos reales entran, cifrados con la llave de
+datos personales como el resto de los datos del destinatario, cuando el owner llene sus datos de responsable en el
+aviso, lo publique en su URL y ponga esa versión y esa URL en el despliegue (PILOT-REAL-PEOPLE, `docs/legal/README.md`).
+Las copias de avisos siguen sin escribirse aunque haya datos reales: el aviso aprobado deja apagados los avisos al
+destinatario, y encenderlos exige una versión nueva del aviso con su propia fila y la resolución de GATE-004.
 
 ## Qué cambia
 
@@ -120,7 +125,10 @@ pnpm --dir apps/web exec vitest run src/operations
   NTF-005, como un fallo permanente del proveedor.
 - El hash de la cotización es SHA-256 sin llave y ahora puede incluir el correo, como ya incluye nombre, teléfono y
   dirección (`docs/legal/reglas-de-retencion-borrador.md`, sección 3.2).
-- Ningún dato real antes de GATE-007; los borradores de `docs/legal` listan el correo como pendiente.
+- Los correos reales del destinatario entran con los demás datos reales, después de los pasos previos de
+  `GATE-007-PRIVACY-NOTICE-2026-12-11`; el aviso aprobado los cubre y dice que hoy no se les envía nada. Los borradores
+  de `docs/legal` todavía marcan el correo como pendiente, pero no resuelven nada. Las copias de avisos no se escriben
+  mientras los avisos al destinatario sigan apagados.
 
 ## Reversión
 
