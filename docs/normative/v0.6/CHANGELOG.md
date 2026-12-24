@@ -1,5 +1,19 @@
 # Changelog
 
+## AI-08 dice la excepción del piloto: los repartidores propios de cada negocio se asignan sin documentos (AI-08-PILOT-DOCUMENT-WAIVER-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda V, pregunta V1, hecha y contestada el 2026-12-24), registrada en
+  `decision-log.md` con el contexto de la ronda que toca a V1, la pregunta, la respuesta, el texto de la opción y la
+  opción no elegida con su texto: "Ajustar AI-08 (Recommended)". Tipo `Contract wording`: no resuelve ni acota ninguna
+  compuerta y GATE-010 sigue abierta.
+- En `specs/AI-08_BACKLOG.yaml`, el criterio de MDM-001 que terminaba en "no real driver is assignable before
+  DRV-DOC-001" y el de DRV-DOC-001 ("documents are registered and dispatch validates them") agregan la excepción de
+  DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, con su mismo alcance: repartidores OWN de organizaciones BUSINESS en el piloto,
+  con `Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers` encendida sólo en `deploy/azure/pilot/apps.settings.json`,
+  en la ruta OWN. Para los demás repartidores (de la organización PLATFORM o de un ALLY, y los EXTERNAL) y en las ofertas
+  externas (EXT-001), los dos criterios no cambian.
+- Sin cambios de código, configuración, migraciones, otros ítems de AI-08 ni otros contratos.
+
 ## Piloto: sin documentos de repartidor para los repartidores propios de cada negocio (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24) — 2026-12-24
 
 - Respuesta literal del project owner (ronda U, pregunta U1, preguntada el 2026-12-23 y contestada el 2026-12-24),
