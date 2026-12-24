@@ -53,7 +53,7 @@ GATE-007 is resolved by `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolut
 the privacy notice `docs/legal/aviso-de-privacidad.md`, version 2026-12-11), so the owner sets
 `PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11`;
 `env001_pilot_guards.py gate-decision --gate 007 --decision-id GATE-007-PRIVACY-NOTICE-2026-12-11` prints
-`ENV001_GATE_007=PASS`. The notice describes the pilot as it runs: driver location (DRV-003), driver documents
+`ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. The notice describes the pilot as it runs: driver location (DRV-003), driver documents
 (DRV-DOC-001), the masked call bridge (VOICE-001), recipient notices (NTF) and provider geocoding stay off, and enabling
 any of them needs a new notice version and its own decision-log row. Before real PII the owner fills the controller
 data and the URL in the notice, publishes it at that URL and sets `PAQUETERIA_PRIVACY_VERSION` to `2026-12-11` (§4

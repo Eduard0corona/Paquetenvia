@@ -143,7 +143,7 @@ decision log como historia y no resuelve la compuerta.
 
 1. El despliegue del piloto exige esa fila: `PILOT_GATE_007_DECISION` ya puede valer
    `GATE-007-PRIVACY-NOTICE-2026-12-11`, y la verificación `gate-decision` de `tools/azr-001/env001_pilot_guards.py`
-   imprime `ENV001_GATE_007=PASS` (`docs/operations/env-001-pilot/README.md` §1).
+   imprime `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11` (`docs/operations/env-001-pilot/README.md` §1).
 2. Antes de tratar datos reales el owner llena en el aviso sus datos de responsable y su URL, lo publica en esa URL y
    pone `2026-12-11` en `webPrivacyVersion` (`deploy/azure/pilot/web.parameters.json`, que el despliegue entrega como
    `PAQUETERIA_PRIVACY_VERSION`), que hoy vale `OWNER_DECISION_REQUIRED`.

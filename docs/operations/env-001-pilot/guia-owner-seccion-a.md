@@ -56,8 +56,9 @@ con ID que empiece por `GATE-007-` / `GATE-012-` y columna Type exactamente `Gat
 - GATE-007: ya existe `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11): aprobaste el aviso
   de privacidad `docs/legal/aviso-de-privacidad.md`, versión 2026-12-11. Úsala tal cual:
   `env001_pilot_guards.py gate-decision --gate 007 --decision-id GATE-007-PRIVACY-NOTICE-2026-12-11` imprime
-  `ENV001_GATE_007=PASS`. `GATE-007-PRIVACY-DRAFT` (Type `Legal process decision`) queda en el decision log como
-  historia y el validador la rechaza; también rechaza `GATE-007-DRIVER-PROFILES-2026-12-24`, que no es una resolución.
+  `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. `GATE-007-PRIVACY-DRAFT` (Type `Legal process decision`)
+  queda en el decision log como historia y el validador la rechaza; también rechaza
+  `GATE-007-DRIVER-PROFILES-2026-12-24`, que no es una resolución.
 - Perfiles de repartidor: por tu respuesta U2 (`GATE-007-DRIVER-PROFILES-2026-12-24`), el aviso aprobado cuenta como
   GATE-007 cerrado para que el personal de la plataforma cargue el perfil del repartidor (negocio, ciudad, tipo de
   vehículo y estado). Al cargarlos usas `master-data-gate ... --gate-007-closed` y `--allow-real-driver-profiles`; cada

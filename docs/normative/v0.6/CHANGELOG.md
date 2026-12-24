@@ -10,7 +10,7 @@
   plataforma cargue perfiles de repartidor (MDM-001: negocio, ciudad, tipo de vehículo y estado):
   `master-data-gate ... --gate-007-closed` y `--allow-real-driver-profiles`, con el `sub` de AuthCenter de un usuario
   ACTIVE con membresía DRIVER ACTIVE. `PILOT_GATE_007_DECISION` puede valer `GATE-007-PRIVACY-NOTICE-2026-12-11`
-  (`ENV001_GATE_007=PASS`).
+  (`ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`).
 - Nada más cambia: `GATE-007-PRIVACY-NOTICE-2026-12-11` sigue siendo la única resolución de GATE-007 (REL-001 la lee
   RESOLVED por esa fila), `GATE-007-PRIVACY-DRAFT` queda como historia, y la ubicación (DRV-003) y los documentos
   (DRV-DOC-001) del repartidor, las llamadas enmascaradas (VOICE-001), los avisos al destinatario (NTF) y la
