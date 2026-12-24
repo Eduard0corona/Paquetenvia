@@ -705,7 +705,8 @@ class WebParametersTests(unittest.TestCase):
                     "https://avíso.example.com/aviso", " https://example.com/aviso", "https://example.com/aviso ",
                     "https://example.com/aviso\n", "https://example.com/av\tiso", "https://example.com/av iso",
                     "https://example.com/av\x00iso", "https://example.com/av\x7fiso", "https://example.com/av\xa0iso",
-                    "https://example.com/año", 'https://example.com/"aviso"', "https://example.com/<aviso>",
+                    "https://example.com/año", 'https://example.com/"aviso"', "https://example.com/'aviso'",
+                    "https://example.com/<aviso>",
                     "https://example.com\\aviso", "https://example.com/a\\viso", "https://example.com/`aviso`"):
             with self.subTest(url=url):
                 failures = guards.validate_web_parameters(self.owner_values(webPrivacyNoticeUrl=url), allow_sentinel=True)

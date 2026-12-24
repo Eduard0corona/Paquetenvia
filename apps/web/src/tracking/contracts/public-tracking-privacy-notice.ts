@@ -19,7 +19,7 @@ export const publicTrackingPrivacyNoticeUrlMaxLength = 512;
  * backticks. tools/azr-001/env001_pilot_guards.py applies the same pattern.
  */
 const privacyNoticeUrlPattern =
-  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?:[/?#][!#-;=?-[\]-_a-~]*)?$/;
+  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?:[/?#][!#-&(-;=?-[\]-_a-~]*)?$/;
 
 /** Deployment placeholder for a value the owner has not chosen yet (ENV-001). */
 const ownerSentinel = "owner_decision_required";

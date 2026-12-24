@@ -87,6 +87,7 @@ describe("public tracking privacy notice link", () => {
       "https://example.com/av\u00a0iso",
       "https://example.com/año",
       'https://example.com/"aviso"',
+      "https://example.com/'aviso'",
       "https://example.com/<aviso>",
       "https://example.com\\aviso",
       "https://example.com/a\\viso",

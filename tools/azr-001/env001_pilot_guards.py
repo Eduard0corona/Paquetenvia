@@ -1455,7 +1455,7 @@ ACCEPTANCE_VERSION = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
 PRIVACY_NOTICE_URL_MAX_LENGTH = 512
 PRIVACY_NOTICE_URL = re.compile(
     r"^https://[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
-    r"(?:[/?#][!#-;=?-\[\]-_a-~]*)?\Z")
+    r"(?:[/?#][!#-&(-;=?-\[\]-_a-~]*)?\Z")
 
 
 def is_privacy_notice_url(value: str) -> bool:
