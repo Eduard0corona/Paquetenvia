@@ -83,9 +83,18 @@ propónmelos (Recommended)", H2 "Aprobar la tabla (Recommended)" y H3 "Aprobar l
 | `BICYCLE` (bici) | 3 | 10 kg | 10 kg | 45 × 40 × 30 cm | no | INE |
 | `WALKER` (a pie) | 2 | 5 kg | 5 kg | 45 × 40 × 30 cm | no | INE |
 
-- **La API arranca, pero todavía no se puede asignar a ningún repartidor real.** La tarea DRV-DOC-001 (tu decisión
-  DRV-DOC-001-IN-PERSON-2026-11-02: despacho registra en persona, sin fotos ni copias) queda apagada en el piloto hasta
-  que registres GATE-007; mientras tanto cada repartidor recibe `REQUIRED_DOCUMENT_MISSING`.
+- **En el piloto los repartidores no necesitan documentos (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24).** Decidiste
+  (respuesta U1, 2026-12-24, "Sin documentos en piloto") que en el piloto con repartidores propios de cada negocio la
+  plataforma no exige ni registra documentos y el negocio responde por su repartidor. El archivo trae
+  `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers=true`: despacho deja de revisar los documentos (faltante,
+  estado, evidencia, vigencia) solo para un repartidor OWN de una organización `BUSINESS`, así que
+  `REQUIRED_DOCUMENT_MISSING` ya no frena a los repartidores del piloto; estado, usuario, membresía DRIVER, ciudad, zona
+  y capacidad se siguen revisando. Un repartidor de la organización de la plataforma (PLATFORM) o de un aliado (ALLY),
+  un repartidor EXTERNAL y las ofertas externas (EXT-001) siguen necesitando todos los documentos de la tabla, que se
+  queda como la aprobaste. La API no arranca con esa opción si `Drivers:Documents:Enabled` está encendido o fuera de
+  `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE`. El aviso de privacidad no cambia.
+- **El registro de documentos sigue apagado.** La tarea DRV-DOC-001 (tu decisión DRV-DOC-001-IN-PERSON-2026-11-02:
+  despacho registra en persona, sin fotos ni copias) queda apagada en el piloto.
 - **Pickup cuenta como `VAN` y bici de carga como `BICYCLE`** (H2); no hay otros tipos de vehículo.
 - **Para operación: los límites se aplican a cada pedido.** Cada pedido se compara solo, con todos sus paquetes;
   nadie suma los pedidos que ya lleva un repartidor ni los de una ruta. Despacho decide cuántos pedidos lleva cada
@@ -113,8 +122,10 @@ y el nombre de cada valor que falta. El formato, para cada tipo de vehículo (`M
   mayor a menor los tres límites y las tres medidas de cada paquete, así que despacho puede capturarlas en
   cualquier orden.
 - **Opcionales:** `Drivers__Eligibility__VehicleCapacity__<TIPO>__RequireDimensions` (`true` rechaza paquetes
-  sin medidas; `false` si no lo pones) y `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` (documentos que
-  no vencen; los demás necesitan una fecha de vencimiento vigente).
+  sin medidas; `false` si no lo pones), `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` (documentos que
+  no vencen; los demás necesitan una fecha de vencimiento vigente) y
+  `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers` (`true` o `false`, una sola vez, no por tipo de
+  vehículo; `false` si no lo pones): la opción del piloto sin documentos de arriba.
 
 No hay valores por defecto: son reglas de negocio tuyas y el repo no las inventa. Van por PR → `development`
 → `main` como cualquier cambio del archivo (README §4, "Driver eligibility rules"). Sin este alto, un deploy
@@ -985,8 +996,8 @@ Después mándame los dos nombres (no son secretos) para el cambio que conecte e
    Implica tocar `docs/normative/**` con checksums y manifest sincronizados.
 2. ~~apps.settings.json~~: resuelto. Las versiones de política quedaron resueltas por el PR #174 (versión por
    empresa, `piloto-2026-10-v1`) y las reglas de elegibilidad de repartidores que aprobaste (G4, H2 y H3,
-   `GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20`) ya están en el archivo (paso 0.2). Queda: ningún repartidor
-   real se puede asignar hasta DRV-DOC-001 y GATE-007 (punto 1).
+   `GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20`) ya están en el archivo (paso 0.2). Los repartidores propios de
+   cada negocio se asignan sin documentos (tu respuesta U1, DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, paso 0.2).
 3. **Términos y privacidad web** (`PAQUETERIA_TERMS_VERSION`/`PAQUETERIA_PRIVACY_VERSION`): ya están
    cableados (`web.parameters.json`, paso 6.1). **Bloquean el deploy** hasta que definas ambas versiones,
    que dependen del aviso de privacidad aprobado (GATE-007).

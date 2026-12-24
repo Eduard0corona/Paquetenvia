@@ -357,7 +357,9 @@ every vehicle type (`MOTORCYCLE`, `CAR`, `VAN`, `BICYCLE`, `WALKER`) its rules:
   (DRV-ELIGIBILITY-SORTED-DIMENSIONS-2026-10-20);
 - optionally `Drivers__Eligibility__VehicleCapacity__<TYPE>__RequireDimensions` (`true` refuses a package without
   dimensions; `false` when absent) and `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` (document types that need
-  no expiry date; every other required document needs one that has not passed).
+  no expiry date; every other required document needs one that has not passed);
+- optionally `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers` (`true` or `false`; `false` when absent): the
+  pilot document waiver of DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, below.
 
 There is no default: they are business rules the owner chooses. The file carries the ones the owner approved on
 2026-10-20 (G4 "Sí, propónmelos (Recommended)", H2 "Aprobar la tabla (Recommended)", H3 "Aprobar la lista
@@ -382,13 +384,23 @@ There is no default: they are business rules the owner chooses. The file carries
   weight, heaviest package, the largest length, width and height captured); nobody adds up the orders a driver already
   carries or a route holds. Dispatch decides how many orders each driver carries. A quote does not check any vehicle,
   so an order larger than the `VAN` row can be created but no driver can take it.
-- **The API starts, but no real driver can be assigned yet.** AI-08 DRV-DOC-001 (DRV-DOC-001-IN-PERSON-2026-11-02)
-  lets dispatch record in person the documents a driver shows (`recordDriverDocument`, no photo or copy), but
-  `Drivers:Documents:Enabled` stays false in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`)
-  until the owner registers GATE-007, so every driver is refused with `REQUIRED_DOCUMENT_MISSING` until then. Turning
-  it on is an `apps.bicep` change that sets `Drivers__Documents__Enabled=true` and
-  `Drivers__Documents__Gate007DecisionId` to the `GATE-007-…` row; the API refuses to start under `PILOT_REAL_PEOPLE`
-  without it.
+- **Pilot drivers need no documents (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24).** The owner decided (answer U1,
+  2026-12-24, "Sin documentos en piloto") that in the own-driver pilot the platform neither requires nor records driver
+  documents and each business answers for its own driver. The file sets
+  `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers=true`: dispatch skips the document checks (missing,
+  status, evidence, expiry) only for an OWN driver of a `BUSINESS` organization, so `REQUIRED_DOCUMENT_MISSING` and the
+  other document codes no longer block the pilot's drivers; status, user, DRIVER membership, home city, service area
+  and capacity are still checked. A driver of the PLATFORM organization or of an ALLY, an EXTERNAL driver and any
+  EXT-001 external offer still need every document in the table, which stays as approved. The API refuses to start
+  with the waiver on if `Drivers:Documents:Enabled` is true or the host is not
+  `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE`, and guard P17 refuses an `apps.bicep` that turns documents on beside
+  it. The DSP-002 result log line says whether the documents were waived (`documents waived True`). The privacy notice
+  does not change.
+- **Driver documents stay off.** AI-08 DRV-DOC-001 (DRV-DOC-001-IN-PERSON-2026-11-02) lets dispatch record in person
+  the documents a driver shows (`recordDriverDocument`, no photo or copy), but `Drivers:Documents:Enabled` stays false
+  in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`). Turning it on is an `apps.bicep` change
+  that sets `Drivers__Documents__Enabled=true` and `Drivers__Documents__Gate007DecisionId` to the `GATE-007-…` row; the
+  API refuses to start under `PILOT_REAL_PEOPLE` without it, and refuses it while the waiver above is on.
 - GATE-010 stays open (zones, hours, prohibited items, SLA): this decision covers only these vehicle rules. Changing a
   value is a new owner decision and a PR to this file; an organization's `driver_eligibility_policy_version` (above) is
   not raised automatically, so evaluations under different rules would share one version label until it is.
@@ -659,11 +671,13 @@ the owner can confirm in Log Analytics that `ca-pv-pilot-api` logs `realtime_out
 `apps.settings.json` carries the driver eligibility rules for every vehicle type (MOTORCYCLE, CAR, VAN, BICYCLE,
 WALKER): `Drivers__Eligibility__RequiredDocumentTypesByVehicleType__<TYPE>__<n>` and
 `Drivers__Eligibility__VehicleCapacity__<TYPE>__{MaximumPackageCount,MaximumTotalWeightGrams,MaximumSinglePackageWeightGrams,MaximumLengthMillimeters,MaximumWidthMillimeters,MaximumHeightMillimeters}`
-(optionally `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` and
-`Drivers__Eligibility__VehicleCapacity__<TYPE>__RequireDimensions`; §4 "Driver eligibility rules"). The file carries
+(optionally `Drivers__Eligibility__NonExpiringDocumentTypes__<n>`,
+`Drivers__Eligibility__VehicleCapacity__<TYPE>__RequireDimensions` and
+`Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers`; §4 "Driver eligibility rules"). The file carries
 the rules the owner approved (GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20), so the API starts and `settings-check`
-passes; it stops the deploy before touching Azure if any goes missing. After the deploy no real driver can be assigned
-until DRV-DOC-001 and GATE-007 land: every driver gets `REQUIRED_DOCUMENT_MISSING` (§4).
+passes; it stops the deploy before touching Azure if any goes missing. After the deploy an OWN driver of a pilot
+business can be assigned without documents (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, §4 "Pilot drivers need no
+documents"); every other check still applies.
 
 ### 6.2 Redeploy
 

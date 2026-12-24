@@ -66,7 +66,10 @@ tocan solo `drivers.driver_documents`, `platform.audit_logs` y `platform.idempot
 
 Con `Enabled`, el API tampoco arranca si `Drivers:Provider` no es `PostgreSql`, si un tipo exigido no es `IDENTITY`,
 `DRIVER_LICENSE`, `VEHICLE_CARD` o `INSURANCE`, o si `NonExpiringDocumentTypes` tiene algo. En el piloto
-`Drivers__Documents__` es configuración administrada por `apps.bicep`.
+`Drivers__Documents__` es configuración administrada por `apps.bicep`. Tampoco arranca con `Enabled` mientras
+`Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers` esté encendida (piloto sin documentos,
+DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, encendida en `apps.settings.json`): encender este registro exige también apagar
+esa opción.
 
 ## Pasos del owner antes de encenderlo
 
