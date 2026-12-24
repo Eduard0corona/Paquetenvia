@@ -380,10 +380,14 @@ class GateTests(unittest.TestCase):
         self.assertEqual("FAILED", result["status"])
         self.assertEqual(["GATE-004", "GATE-008"], result["open_gates"])
 
-    def test_repository_pilot_gates_are_open(self):
+    def test_repository_pilot_gates_state(self):
+        # Owner decisions of 2026-12-11: GATE-007 resolved, GATE-004 scoped; of 2026-12-23 (T2): GATE-008 and 009
+        # scoped for the own-driver pilot. GATE-003 and 010 stay open.
         normative = rel001.load_normative(REPO_ROOT)
         states = rel001.gate_states((REPO_ROOT / rel001.DECISION_LOG).read_text(encoding="utf-8"), normative["release_gates"])
-        self.assertEqual({"OPEN"}, {state["status"] for state in states.values()})
+        self.assertEqual({"GATE-003": "OPEN", "GATE-004": "SCOPED", "GATE-007": "RESOLVED", "GATE-008": "SCOPED",
+                          "GATE-009": "SCOPED", "GATE-010": "OPEN"},
+                         {gate: state["status"] for gate, state in states.items()})
 
 
 class RecipientNoticeTests(unittest.TestCase):
@@ -844,7 +848,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual({"full_regression": "PASSED", "data_completeness": "MISSING", "latency": "MISSING",
                           "restore_vigente": "MISSING", "recipient_notices_line": "PASSED", "release_gates": "FAILED",
                           "delivery_plan": "PENDING_OWNER_INPUT", "owner_approval": "PENDING_OWNER_INPUT"}, criteria)
-        self.assertEqual(["GATE-003", "GATE-004", "GATE-007", "GATE-008", "GATE-009", "GATE-010"], report["open_gates"])
+        self.assertEqual(["GATE-003", "GATE-010"], report["open_gates"])
         self.assertFalse(report["scope"]["pilot_start_authorized"])
         self.assertFalse(report["scope"]["real_pilot_data_read"])
         self.assertEqual("NOT_STARTED", report["closing_phase"]["status"])

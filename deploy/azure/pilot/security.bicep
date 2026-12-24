@@ -26,12 +26,14 @@ var addressSpace = '10.60.0.0/22'
 var containerAppsSubnetPrefix = '10.60.0.0/23'
 var postgresSubnetPrefix = '10.60.2.0/28'
 
+// id-pv-pilot-mdm: MDM-001 route S2, the master-data load job's own identity (jobs.bicep job-pv-pilot-mdm).
 var identityNames = [
   'id-pv-pilot-api'
   'id-pv-pilot-worker'
   'id-pv-pilot-web'
   'id-pv-pilot-migrate'
   'id-pv-pilot-logins'
+  'id-pv-pilot-mdm'
 ]
 
 resource identities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for name in identityNames: {

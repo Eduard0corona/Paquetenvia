@@ -1,8 +1,31 @@
-# Documentos legales: borradores
+# Documentos legales
 
-**Estado: BORRADORES. No resuelven nada.** Ningún dato personal real entra al piloto hasta que el owner registre su
-aprobación en el decision log, y ningún texto de términos y condiciones está vigente hasta que el abogado del owner lo
-apruebe.
+**Estado:** el [aviso de privacidad versión 2026-12-11](aviso-de-privacidad.md) está **aprobado por el owner** sin
+revisión de abogado (`GATE-007-PRIVACY-NOTICE-2026-12-11` en el decision log). Antes de tratar datos reales falta que el
+owner llene sus datos de responsable, lo publique en su URL y ponga esa versión en el despliegue. Los demás archivos de
+esta carpeta siguen siendo **borradores** y no resuelven nada; ningún texto de términos y condiciones está vigente
+todavía.
+
+### Aprobación del aviso (2026-12-11)
+
+Conversación de voz del owner con Claude, 2026-12-11. Respuestas literales del owner:
+
+> "No hace falta que alguien lo revise, sinceramente confío, confío completamente en el criterio que tienen ustedes
+> ahorita en el punto en el que se encuentran. que hasta estoy casi seguro que pueden hacer el trabajo mejor que un
+> abogado, así que eliminemos el abogado, por favor."
+>
+> "Más bien es adaptar lo que ellos ya hicieron a lo que yo necesito."
+>
+> "Sí, por favor, puedes subirlo a donde van."
+
+El aviso aprobado adapta el [borrador integral](aviso-de-privacidad-integral-borrador.md) al piloto acordado ese día:
+negocios que usan a su propio repartidor (`PILOT-OWN-DRIVER-BUSINESSES-2026-12-11`). La plataforma queda como
+responsable de todos los datos, también los de destinatarios que captura el negocio, para que los negocios del piloto no
+necesiten un aviso propio. Lo que el piloto deja apagado (avisos por WhatsApp o correo, llamadas enmascaradas,
+geocodificación con un proveedor, ubicación y documentos del repartidor) no aparece en el aviso: encender cualquiera
+exige una versión nueva.
+
+## Antecedentes
 
 Los avisos de privacidad y las reglas de retención existen por esta decisión del owner
 (`docs/normative/v0.6/decision-log.md`):
@@ -31,12 +54,13 @@ Los redactó Claude para que los revise el abogado del owner. No son normativos:
 
 | Archivo | Contenido |
 | --- | --- |
+| [`aviso-de-privacidad.md`](aviso-de-privacidad.md) | **Aprobado (versión 2026-12-11).** Aviso integral del piloto, con su versión corta para la página de seguimiento y para WhatsApp. Faltan los datos del responsable y la URL |
 | [`aviso-de-privacidad-integral-borrador.md`](aviso-de-privacidad-integral-borrador.md) | Aviso integral: responsable, datos por tipo de titular, finalidades, fundamento, encargados y transferencias, ARCO, revocación, cookies, cambios y fuentes legales |
 | [`aviso-de-privacidad-simplificado-borrador.md`](aviso-de-privacidad-simplificado-borrador.md) | Tres avisos simplificados: asistente de órdenes, página de seguimiento y alta del repartidor |
 | [`reglas-de-retencion-borrador.md`](reglas-de-retencion-borrador.md) | Plazos propuestos por dato, con tabla y columna, justificación, método de borrado y qué existe hoy en el código; tablas de solo inserción; trabajo técnico pendiente |
 | [`terminos-y-condiciones-borrador.md`](terminos-y-condiciones-borrador.md) | Términos del servicio con los clientes que envían (decisión D1): aceptación, servicio, precio con IVA incluido, cobro contra entrega, artículos prohibidos, intentos y devolución, fotos de entrega, avisos al destinatario, llamadas enmascaradas, responsabilidad y reclamaciones, datos personales, suspensión, versiones y jurisdicción; notas legales para el abogado y fuentes |
 
-Convenciones de los cuatro archivos:
+Convenciones de los cuatro borradores (el aviso aprobado usa las mismas marcas para los datos del owner):
 
 - `[RAZÓN SOCIAL]`, `[DOMICILIO]`, `[CORREO ARCO]`, `[CORREO DE ATENCIÓN]`, `[NOMBRE DEL SERVICIO]`, `[URL DEL AVISO]`,
   `[URL DE LOS TÉRMINOS]`, `[VERSIÓN]` y `[FECHA]` son espacios para datos del owner. No se inventaron.
@@ -59,7 +83,7 @@ AI-10 (`docs/normative/v0.6/specs/AI-10_DECISIONS_AND_GATES.yaml`), severidad `B
 | ARCO | Aviso integral, sección 7; reglas de retención, sección 5 | Procedimiento redactado; no existen herramientas técnicas |
 | Evidencia legal de aceptación | Aviso integral, sección 3.2; reglas de retención, secciones 3.2 y 4 | Descrita como existe (registro asistido, sin IP) |
 | Evidencia de entrega (fotos) | Aviso integral, secciones 3.1 y 3.6; reglas de retención, secciones 3.2 y 4 | Plazo propuesto; sin política de borrado |
-| Documentos del repartidor | Aviso integral, sección 3.4; aviso simplificado; reglas de retención, sección 3.3 | Método decidido (DRV-DOC-001-IN-PERSON-2026-11-02): despacho los revisa en persona y solo anota tipo, vencimiento, estado y quién lo revisó, sin fotos, copias ni números. Construido y apagado en el piloto hasta GATE-007; plazo propuesto vigencia + 1 año, pendiente del abogado |
+| Documentos del repartidor | Aviso integral, sección 3.4; aviso simplificado; reglas de retención, sección 3.3 | Método decidido (DRV-DOC-001-IN-PERSON-2026-11-02): despacho los revisa en persona y solo anota tipo, vencimiento, estado y quién lo revisó, sin fotos, copias ni números. Construido y apagado en el piloto: el aviso aprobado no lo incluye, así que encenderlo exige una versión nueva del aviso y su propia fila; plazo propuesto vigencia + 1 año, pendiente del abogado |
 | Ubicación del repartidor | Aviso integral, sección 3.4; reglas de retención, sección 3.3 | La API existe y la app no la envía; pendiente decidir |
 | Borrado criptográfico y restricción de acceso | Reglas de retención, secciones 2 y 4 | Explica qué permite el sobre de cifrado actual y qué no |
 
@@ -111,24 +135,32 @@ Otros:
     reducida.
 21. Trato de "usted" o "tú".
 
-## Lo que viene después de la aprobación (no lo hace este cambio)
+## Lo que sigue después de la aprobación
 
-Cuando el abogado y el owner terminen:
+GATE-007 quedó resuelta el 2026-12-11 por `GATE-007-PRIVACY-NOTICE-2026-12-11` (tipo `Gate resolution`), que aprueba
+el [aviso de privacidad versión 2026-12-11](aviso-de-privacidad.md). La fila `GATE-007-PRIVACY-DRAFT` sigue en el
+decision log como historia y no resuelve la compuerta.
 
-1. El owner registra en el decision log una fila `GATE-007-…` con tipo `Gate resolution` o `Gate scoping`. El
-   despliegue del piloto exige esa fila: la variable `PILOT_GATE_007_DECISION` y la verificación `gate-decision` de
-   `tools/azr-001/env001_pilot_guards.py`. La fila `GATE-007-PRIVACY-DRAFT` no sirve porque no resuelve la compuerta
-   (`docs/operations/env-001-pilot/README.md`).
-2. Se publica el aviso integral aprobado en su URL y su versión se pone en `webPrivacyVersion`
-   (`deploy/azure/pilot/web.parameters.json`), que hoy vale `OWNER_DECISION_REQUIRED`.
-3. Cambios de interfaz para mostrar los avisos simplificados (ver las notas de implementación del aviso simplificado).
-4. Trabajo técnico de retención y ARCO (reglas de retención, sección 6).
-5. Solo entonces se pueden usar las banderas que dependen de GATE-007: `--gate-007-closed` del comando
-   `master-data-gate` del migrador, que permite cargar perfiles reales de repartidores (MDM-001), y
-   `Voice:Twilio:Gate007DecisionId` (VOICE-001).
+1. El despliegue del piloto exige esa fila: `PILOT_GATE_007_DECISION` ya puede valer
+   `GATE-007-PRIVACY-NOTICE-2026-12-11`, y la verificación `gate-decision` de `tools/azr-001/env001_pilot_guards.py`
+   imprime `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11` (`docs/operations/env-001-pilot/README.md` §1).
+2. Antes de tratar datos reales el owner llena en el aviso sus datos de responsable y su URL, lo publica en esa URL y
+   pone `2026-12-11` en `webPrivacyVersion` (`deploy/azure/pilot/web.parameters.json`, que el despliegue entrega como
+   `PAQUETERIA_PRIVACY_VERSION`), que hoy vale `OWNER_DECISION_REQUIRED`.
+3. El enlace de la página de seguimiento al aviso todavía está por construirse: un cambio de interfaz que pone en el
+   pie de esa página la versión corta de la sección 9 del aviso.
+4. Trabajo técnico de retención y ARCO (reglas de retención, sección 6). Mientras no exista, las solicitudes ARCO y los
+   borrados se atienden a mano (`GATE-007-PRIVACY-NOTICE-2026-12-11`).
+5. Perfiles de repartidor (MDM-001): por la respuesta U2 del owner (`GATE-007-DRIVER-PROFILES-2026-12-24`), el aviso
+   aprobado cuenta como GATE-007 cerrado para que el personal de la plataforma cargue perfiles reales (negocio, ciudad,
+   tipo de vehículo y estado) con `--gate-007-closed` del comando `master-data-gate` del migrador y
+   `--allow-real-driver-profiles` de la carga (`docs/operations/env-001-pilot/README.md` §6.8).
+6. Lo que el aviso deja fuera sigue apagado: ubicación del repartidor (DRV-003), documentos del repartidor
+   (DRV-DOC-001), llamadas enmascaradas (VOICE-001, `Voice:Twilio:Gate007DecisionId`), avisos al destinatario (NTF) y
+   geocodificación con un proveedor. Encender cualquiera exige una versión nueva del aviso y su propia fila en el
+   decision log.
 
-Cada paso tiene su propio PR y sus propias decisiones. Este cambio no agrega filas al decision log ni toca
-`docs/normative/**` ni parámetros de despliegue.
+Cada paso tiene su propio PR y sus propias decisiones.
 
 ## Términos y condiciones (decisión D1)
 

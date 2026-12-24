@@ -1,5 +1,136 @@
 # Changelog
 
+## GATE-007: el aviso aprobado basta para cargar perfiles de repartidor, y los manuales del piloto dejan de decir que GATE-007 está abierta (GATE-007-DRIVER-PROFILES-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (pregunta U2, hecha el 2026-12-23 y contestada el 2026-12-24), registrada en
+  `decision-log.md` con el contexto de la ronda U, la pregunta, la respuesta, el texto de la opción y la opción no
+  elegida con su texto: "Sí, cuenta como cerrado (Recommended)". Tipo `Owner confirmation`: no resuelve ni acota
+  ninguna compuerta.
+- El aviso aprobado en `GATE-007-PRIVACY-NOTICE-2026-12-11` cuenta como GATE-007 cerrada para que el personal de la
+  plataforma cargue perfiles de repartidor (MDM-001: negocio, ciudad, tipo de vehículo y estado):
+  `master-data-gate ... --gate-007-closed` y `--allow-real-driver-profiles`, con el `sub` de AuthCenter de un usuario
+  ACTIVE con membresía DRIVER ACTIVE. `PILOT_GATE_007_DECISION` puede valer `GATE-007-PRIVACY-NOTICE-2026-12-11`
+  (`ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`).
+- Nada más cambia: `GATE-007-PRIVACY-NOTICE-2026-12-11` sigue siendo la única resolución de GATE-007 (REL-001 la lee
+  RESOLVED por esa fila), `GATE-007-PRIVACY-DRAFT` queda como historia, y la ubicación (DRV-003) y los documentos
+  (DRV-DOC-001) del repartidor, las llamadas enmascaradas (VOICE-001), los avisos al destinatario (NTF) y la
+  geocodificación con un proveedor siguen apagados hasta una versión nueva del aviso con su propia fila.
+- Responde al hallazgo MAJOR de la revisión automática del PR de promoción #384: el README de ENV-001 (§1, §4, §6.1 y
+  §6.8), `bootstrap.md` y `guia-owner-seccion-a.md`, además de `docs/legal/README.md` y las notas de MDM-001,
+  DRV-DOC-001, VOICE-001 y GATE-003, ya dicen que GATE-007 está resuelta. Los manuales registran una sola vez la
+  respuesta U1 (sin documentos en el piloto con repartidores propios); hasta que llegue su cambio de código, cada
+  repartidor sigue rechazado con `REQUIRED_DOCUMENT_MISSING`.
+- Sin cambios en código, configuración, migraciones, el aviso de privacidad, AI-04, AI-05, AI-06, AI-12, AI-18, roles
+  ni permisos.
+
+## Remediación de seguridad: los dos avisos de minimatch corregidos con typescript-eslint 8.77.0 (SEC-2026-18-MINIMATCH-FIXED-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T7 y T8), registradas en `decision-log.md` con
+  sus contextos, las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: T7
+  "Corregirlos después (Recommended)" y T8 "Admitir el paquete nuevo (Recommended)".
+- Los dos avisos de minimatch que estaban aceptados como conocidos quedan corregidos: GHSA-g3hv-75wg-m249 (SEC-2026-16,
+  Issue #324) y GHSA-c859-jr93-m5j4 (SEC-2026-17, Issue #371), ambos moderados y sólo de desarrollo (lint).
+- Aplicado en `main` por #379 (`c0839ed`), sólo en `apps/web/pnpm-lock.yaml`, generado el 2026-12-23 con pnpm 11.15.1 y
+  usado tal cual: `typescript-eslint` y los diez `@typescript-eslint/*` pasan de 8.64.0 a 8.77.0 (dentro del `^8.56.0`
+  de `eslint-config-next` 16.4.5, sin override), `minimatch` de 10.2.5 a 11.0.21 y entra `@isaacs/nonrecursive-glob-match`
+  1.1.9 (T8): de 475 a 476 paquetes. `package.json` y `pnpm-workspace.yaml` no cambian y `brace-expansion` sigue en
+  5.0.12; regenerar el lockfile hoy tomaría `minimatch` 11.0.22 y `brace-expansion` 5.1.6, que T8 no admitió.
+- REL-000: autorización exacta `SEC-2026-18-MINIMATCH` con un validador de grafo exacto (movimientos, líneas de metadatos
+  declaradas, el paquete nuevo, integridades del registro npm, hash y 476 paquetes). Las aceptaciones
+  `SEC-2026-16-MINIMATCH-GLOBPARTS-TRACKED` y `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` pasaron a `historical_remediations`
+  (`MERGED`, PRs #325 y #372) y ya no se acepta ningún aviso. Audit web: base 2 moderados, rama 0; el lint da el mismo
+  resultado.
+- Retirada en `main` por #381 (`c8252e4`) y sincronizada a `development` por #382 (`8ec521a`). Este PR sólo agrega la
+  fila del decision-log y esta entrada; después se cierran los Issues #324, #371 y #376.
+- Sin cambios en código de la aplicación, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni permisos.
+
+## Herramientas: SDK de .NET 10.0.405 en `global.json` y en las etapas de compilación de las imágenes (DOTNET-SDK-10.0.405-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T5 y T9), registradas en `decision-log.md` con
+  sus contextos, las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: T5
+  "Mover a 10.0.116 (Recommended)" y T9 "Todo a 10.0.405 (Recommended)".
+- T5 no se pudo aplicar tal cual: `mcr.microsoft.com/dotnet/sdk:10.0.116` no existe. Microsoft sólo publica imágenes del
+  SDK de la banda más nueva; las de 10.0.1xx se quedaron en 10.0.103 (runtime 10.0.3, también afectado por
+  CVE-2026-128145) y la única con el runtime corregido 10.0.16 es `sdk:10.0.405`. Como la etapa de compilación copia
+  `global.json`, imagen y `global.json` deben coincidir; por eso se preguntó T9.
+- Aplicado en `main` por #377 (`d933451d`): `global.json` 10.0.101 → 10.0.405 (sigue `rollForward: latestPatch`); la etapa
+  de compilación de `Dockerfile.api`, `Dockerfile.worker`, `Dockerfile.db-ops` y `pilot/Dockerfile.db-ops` pasa a
+  `sdk:10.0.405` (etiqueta, sin digest); `tools/dev-platform.ps1` pide 10.0.405; README, guía de pruebas manuales, runbook
+  de ENV-001 y la prueba de la guarda P24 se actualizan. `docs/development/branching-and-ci.md` anota que un cambio del
+  SDK va a `main` y luego back-sync: PR Gate rechaza `global.json` en `development` y REL-000 no necesita id de
+  remediación.
+- Evidencia: restore bloqueado sin cambios en lockfiles, compilación sin advertencias y Foundation CI 13/13 en #377 y en
+  el push a `main` (la CI instala el SDK 10.0.405 por el canal `10.0.4xx`). Sincronizado a `development` por #378
+  (`d7c816ea`). Este PR sólo agrega la fila del decision-log y esta entrada.
+- Sin cambios en código de la aplicación, paquetes, lockfiles, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni
+  permisos.
+
+## Piloto: GATE-008 y GATE-009 acotados para los negocios con repartidor propio (GATE-008-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, GATE-009-PILOT-OWN-DRIVERS-SCOPING-2026-12-23, AI-10 release_gates) — 2026-12-23
+
+- Respuesta literal del project owner (ronda T, pregunta T2, 2026-12-23), registrada en `decision-log.md` en dos filas
+  `Gate scoping` con el contexto, la pregunta, la respuesta, el texto de la opción y la opción no elegida con su texto:
+  T2 "Confirmar ambos (Recommended)". Confirma las propuestas GATE-008-PILOT-OWN-DRIVERS-2026-12-11 y
+  GATE-009-PILOT-OWN-DRIVERS-2026-12-11, que se quedan sin cambios como historia: en el piloto de
+  PILOT-OWN-DRIVER-BUSINESSES-2026-12-11 cada repartidor es el dueño o un empleado de un negocio del piloto, y esos
+  negocios entregan sus propios productos con sus propios vehículos, así que para el piloto no aplican la clasificación,
+  los contratos y el IMSS de los repartidores (GATE-008) ni los seguros de vehículo, responsabilidad, accidentes y carga
+  (GATE-009). Los dos siguen abiertos para repartidores de la plataforma, ofertas externas (EXT-001) y cualquier entrega
+  que opere la plataforma. REL-001 `release_gates` lee GATE-008 y GATE-009 como acotados (SCOPED) y solo quedan abiertos
+  GATE-003 y GATE-010. Sin cambios en contratos, código ni configuración.
+
+## Remediación de seguridad NuGet y web: Microsoft.Bcl.Cryptography 10.0.16, YamlDotNet 18.1.2 y Next.js 16.4.5 (SEC-2026-17-NUGET-REMEDIATION-2026-12-23) — 2026-12-23
+
+- Respuestas literales del project owner (2026-12-23, ronda T, preguntas T1, T4 y T6), registradas en
+  `decision-log.md` con sus contextos, las preguntas, los textos de las opciones y las opciones no elegidas: T1
+  "Remediar con la tabla (Recommended)", T4 "Ampliar la tabla (Recommended)" y T6 "Admitir rolldown 1.1.8
+  (Recommended)", por la ruta de SEC-2026-15.
+- Desde el 2026-12-10 todo PR fallaba en `dotnet restore` (NU1903) por GHSA-jhxf-6qff-p2jg (CVE-2026-128145, alto) en
+  `Microsoft.Bcl.Cryptography` 10.0.2, transitivo de `Microsoft.IdentityModel` 8.19.2. Al aplicar esa tabla aparecieron
+  GHSA-r5w3-c3gf-w53h (CVE-2026-142212, alto) en `YamlDotNet` 18.1.0 y trece avisos web sin seguimiento (dos
+  críticos). Como REL-000 toma un solo id de remediación por corrida, una sola autorización cubre NuGet y web, como
+  SEC-2026-08. Issue #370.
+- NuGet: pin central nuevo `Microsoft.Bcl.Cryptography` 10.0.16 y `YamlDotNet` 18.1.0 → 18.1.2. Seis lockfiles
+  regenerados con `dotnet restore --force-evaluate`; en UnitTests la regeneración además quita una arista vieja de
+  un nodo `Project` (`notifications.infrastructure` → `Locations.Application`, desde NTF-005), sin paquete ni versión.
+- Web: `next` y `eslint-config-next` 16.4.1 → 16.4.5, con la arista de Sharp re-anclada a `next@16.4.5>sharp` (Sharp
+  sigue en 0.35.5), y overrides nuevos para vite 8.1.7, cross-spawn 7.1.1, ws 7.5.14 y semver 6.3.2 y 7.8.6. El
+  lockfile, regenerado con pnpm 11.15.1, sigue con 475 paquetes, ninguno nuevo; `rolldown` y sus 15 bindings pasan de
+  1.1.5 a 1.1.8 porque `vite` 8.1.7 pide `~1.1.7` (T6), y el rango peer de `vite` que anota para `vitest` y
+  `@vitest/mocker` pasa a `8.1.7`.
+- minimatch GHSA-c859-jr93-m5j4 (moderado, sólo lint, sin versión 10.x corregida) queda aceptado como aviso conocido
+  junto al de SEC-2026-16, en su propia autorización activa `SEC-2026-17-MINIMATCH-ESCAPE-TRACKED` (Issue #371); la
+  aceptación de SEC-2026-16 sólo se revinculó al hash nuevo del lockfile.
+- REL-000: un validador de grafo exacto para ambos ecosistemas (`validate_dotnet_web_remediation_diff`), dos
+  vinculaciones base para las aceptaciones de minimatch, la arista vieja declarada y pruebas. Audit base 17 (2
+  críticos, 5 altos, 10 moderados); rama, sólo los dos de minimatch; NuGet 0. Nota:
+  `docs/development/rel-000-internal-release.md`.
+- Fusionada en `main` por #372 (a9c81ec), retirada a `historical_remediations` en `main` por #373 (2fbd6a7) y
+  sincronizada a `development` por #374 (2380abb). Este PR sólo agrega la fila del decision-log y esta entrada. Siguen,
+  en PRs aparte: T5 (SDK 10.0.116) y T7 (corregir ambos avisos de minimatch moviendo typescript-eslint).
+- Sin cambios en código de la aplicación, migraciones, AI-04, AI-05, AI-06, AI-12, AI-18, roles ni permisos.
+
+## Operación: infraestructura del piloto para cargar datos maestros (MDM-001-PILOT-INFRA-2026-12-23, AI-08 MDM-001) — 2026-12-23
+
+- Respuesta literal del project owner (ronda T, pregunta T3, 2026-12-23), registrada en `decision-log.md` con el contexto de
+  la ronda, la pregunta, la respuesta, el texto de la opción y la opción no elegida: T3 "Construirla ya (Recommended)". Para
+  la infraestructura y la documentación de operación de la ruta S2 de MDM-001 reemplaza la espera a NTF-008 que registró
+  S8; el borrador #323 (NTF-008) no se toca y, cuando el owner lo libere, se le integra `development`.
+- Infraestructura (#368): identidad `id-pv-pilot-mdm`; contenedor privado `master-data` en la cuenta de almacenamiento que
+  ya existe (mismo borrado temporal de 30 días, Defender y acceso solo con Entra), con *Storage Blob Data Contributor* solo
+  para esa identidad; job manual `job-pv-pilot-mdm` (sin reintentos) que corre `master-data-load` sin archivo ni opciones
+  en la plantilla, con su propio secreto `pg-master-data-connection`; parámetro `masterDataLoads` de `jobs.bicep`.
+- Flujo de despliegue: la variable `PILOT_MASTER_DATA_LOADS` del environment `azure-pilot` (vacía, `enabled` o
+  `disabled`). Solo con `enabled` genera la contraseña del login de operador `pv_pilot_master_data` (nadie la ve, S6), su
+  cadena de conexión y su verificador SCRAM, y el job de logins crea el login; sin ella lo elimina. El flujo nunca arranca
+  el job de datos maestros. Guardas P01, P06, P07, P09, P12 y la nueva P28, con sus pruebas.
+- Runbook del owner en README §6.8: activar y desplegar, `master-data-gate REAL` una vez, subir el archivo revisado con un
+  rol temporal, calcular su SHA-256, prueba y luego carga real (primero las ciudades), quitar el rol, desactivar y
+  desplegar. Dice dónde quedan las referencias de cada corrida (Log Analytics, la fila de auditoría `MASTER_DATA_LOADED`
+  y el nombre de la ejecución) y que un archivo borrado sigue 30 días en el borrado temporal. `bootstrap.md` y la guía de
+  la sección A agregan la variable. Los perfiles de repartidor siguen bloqueados mientras GATE-007 esté abierto.
+- Sin cambios en contratos normativos, AI-05, AI-06, AI-18, roles, permisos de la base, migraciones ni flujos entre
+  módulos. Los roles del deployer y su condición ABAC no cambian.
+
 ## Seguridad: evento de seguridad para lecturas entre organizaciones rechazadas (REL-001-CROSS-TENANT-SECURITY-EVENT-2026-11-06, AI-08 REL-001) — 2026-11-06
 
 - Respuesta literal del project owner (ronda S continuación, pregunta S4, 2026-11-06), registrada en `decision-log.md`

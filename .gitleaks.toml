@@ -45,4 +45,8 @@ regexes = [
   # tracking page. It is only in the history of test/ui-001-playwright-order-detail (commit f384e8b; the suite now
   # uses a repeated synthetic word) and that pushed history cannot be rewritten.
   '''SintEticoSeguimiento_0123456789-abcdefghijk''',
+  # MDM-001 pilot guard constant holding the public id of the Azure built-in role "Key Vault Secrets User" (the same id
+  # every pilot template assigns), never a credential. It is only in the history of feat/mdm-001-pilot-infra (commit
+  # caee61d; the guard now takes the id by name from its role allowlist) and that pushed history cannot be rewritten.
+  '''KEY_VAULT_SECRETS_USER = "4633458b-17de-408a-b874-0445c86b69e6''',
 ]

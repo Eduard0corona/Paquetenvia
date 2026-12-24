@@ -14,7 +14,7 @@ files (`deploy/azure/*.bicep`, `deploy-core.ps1`, `deploy-azure-dev.yml`) or gua
 | OBS-002 alert e-mail (owner) | `deploy/azure/pilot/observability.parameters.json` |
 | Accepted terms and privacy versions for the web (owner, UI-001) | `deploy/azure/pilot/web.parameters.json` |
 | Deployment workflow | `.github/workflows/deploy-azure-pilot.yml` (`workflow_dispatch`, GitHub Environment `azure-pilot`) |
-| Static guards | `tools/azr-001/env001_pilot_guards.py` (28 guards) and `test_env001_pilot_guards.py` |
+| Static guards | `tools/azr-001/env001_pilot_guards.py` (29 guards) and `test_env001_pilot_guards.py` |
 | Restore drill and real restore | `deploy/azure/pilot/restore-drill.sh` (§6.4) |
 | One-time bootstrap (owner) | [`bootstrap.md`](bootstrap.md) |
 
@@ -49,8 +49,20 @@ That row's ID must start with `GATE-007-` / `GATE-012-` and its Type must be exa
 `Gate resolution` or `Gate scoping`. `env001_pilot_guards.py gate-decision` parses the table,
 splitting only on unescaped `|`.
 
+GATE-007 is resolved by `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11: the owner approved
+the privacy notice `docs/legal/aviso-de-privacidad.md`, version 2026-12-11), so the owner sets
+`PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11`;
+`env001_pilot_guards.py gate-decision --gate 007 --decision-id GATE-007-PRIVACY-NOTICE-2026-12-11` prints
+`ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. The notice describes the pilot as it runs: driver location (DRV-003), driver documents
+(DRV-DOC-001), the masked call bridge (VOICE-001), recipient notices (NTF) and provider geocoding stay off, and enabling
+any of them needs a new notice version and its own decision-log row. Before real PII the owner fills the controller
+data and the URL in the notice, publishes it at that URL and sets `PAQUETERIA_PRIVACY_VERSION` to `2026-12-11` (§4
+"Accepted terms and privacy versions"); a link from the public tracking page to the notice is still to be built.
+
 Rows that mention a gate without resolving it are rejected, for example:
-- `GATE-007-PRIVACY-DRAFT` (a legal process decision);
+- `GATE-007-PRIVACY-DRAFT` (a legal process decision, kept in the log as history);
+- `GATE-007-DRIVER-PROFILES-2026-12-24` (an owner confirmation that the approved notice covers loading driver
+  profiles, §6.8);
 - `PILOT-REAL-PEOPLE`;
 - `NTF-001-OWNER-001`.
 
@@ -73,21 +85,22 @@ Otherwise the deploy job stops before logging in to Azure.
                         |
         snet-postgres (delegated) -- PostgreSQL 18 Flexible Server B1ms, private access only
                         ^
-   job-pv-pilot-migrate / job-pv-pilot-logins / job-pv-pilot-verify (manual Container Apps Jobs)
+   job-pv-pilot-migrate / job-pv-pilot-logins / job-pv-pilot-verify (manual Container Apps Jobs, run by the workflow)
+   job-pv-pilot-mdm (manual, run only by the owner) <-- Blob Storage "master-data" (private; MDM-001, §6.8)
 ```
 
 | Resource | Name (suffix = `uniqueString(subscription, resource group)`) |
 |---|---|
-| Identities | `id-pv-pilot-api`, `id-pv-pilot-worker`, `id-pv-pilot-web`, `id-pv-pilot-migrate` (migrate and verify jobs), `id-pv-pilot-logins` (logins job) |
+| Identities | `id-pv-pilot-api`, `id-pv-pilot-worker`, `id-pv-pilot-web`, `id-pv-pilot-migrate` (migrate and verify jobs), `id-pv-pilot-logins` (logins job), `id-pv-pilot-mdm` (master-data job) |
 | Key Vault | `kv-pvp-<suffix13>`: RBAC, soft delete 90 days, purge protection, firewall `Deny` with only the Container Apps subnet admitted (PILOT-KEYVAULT-PRIVATE-APP-READ) |
 | VNet / subnets | `vnet-pv-pilot`: `snet-containerapps` `10.60.0.0/23` (service endpoints Storage and Key Vault), `snet-postgres` `10.60.2.0/28` |
 | Private DNS | `pv-pilot.private.postgres.database.azure.com` |
 | Log Analytics | `law-pv-pilot-<suffix>`: 30 days, 0.3 GB/day cap |
 | Registry | `pvpilot<suffix>`: Basic, admin disabled, pulls by managed identity only |
-| Storage | `stpvpilot<suffix13>` / container `proofs`: Standard LRS, versioning off, blob and container soft delete 30 days (§6.4) |
+| Storage | `stpvpilot<suffix13>` / containers `proofs` and `master-data` (MDM-001, §6.8): Standard LRS, versioning off, blob and container soft delete 30 days (§6.4) |
 | PostgreSQL | the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>` (§6.4): 18, Burstable B1ms, 32 GB with auto-grow, 14-day PITR backups, `require_secure_transport=ON`, `azure.extensions=POSTGIS,PGCRYPTO`, `password_encryption=SCRAM-SHA-256` |
 | Container Apps environment | `cae-pv-pilot-<suffix>` |
-| Apps / jobs | `ca-pv-pilot-{api,worker,web}`, `job-pv-pilot-{migrate,logins,verify}` |
+| Apps / jobs | `ca-pv-pilot-{api,worker,web}`, `job-pv-pilot-{migrate,logins,verify,mdm}` |
 | Alerts (OBS-002, §10) | `sqr-pv-pilot-{outbox-lag,outbox-dead,job-failure,readiness,api-5xx}`, action group `ag-pv-pilot-ops` (e-mail only), workbook *Paquetenvia pilot operations (OBS-002)* |
 | PostgreSQL connection alerts (SCL-007, §10.2) | `mar-pv-pilot-pg-connections-{warning,critical}` (metric alerts on the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>`, same action group) |
 | PostgreSQL resource alerts (SCL-007, §10.3) | `mar-pv-pilot-pg-{cpu,memory,storage,cpu-credits}-warning` (metric alerts on the same server, `PILOT_POSTGRES_SERVER_NAME`, same action group) |
@@ -137,6 +150,15 @@ Otherwise the deploy job stops before logging in to Azure.
   `pv_pilot_api` → `paqueteria_app`, `pv_pilot_worker` → `paqueteria_worker` and `pv_pilot_realtime` →
   `paqueteria_realtime` as `LOGIN NOINHERIT NOBYPASSRLS` with exactly one membership. It receives
   **SCRAM-SHA-256 verifiers only**, so no plaintext runtime password reaches PostgreSQL or its logs.
+  MDM-001 route S2 (S6 "Nadie la ve ni la teclea"): while the `azure-pilot` variable `PILOT_MASTER_DATA_LOADS` is
+  `enabled`, the workflow also passes `jobs.bicep` `masterDataLoads=true`, and the job also receives the verifier of the
+  operator login `pv_pilot_master_data` → `paqueteria_master_data_loader` and creates or re-keys it the same way; on the
+  first run without it, it drops that login (§6.8).
+- `job-pv-pilot-mdm` (MDM-001 route S2, "Contenedor privado + job") runs `master-data-load` as `pv_pilot_master_data`
+  with its own identity `id-pv-pilot-mdm`, which reads its one Key Vault secret and the reviewed file from the private
+  `master-data` container. Every deployment updates it to the run's db-ops image, but the workflow never starts it: the
+  owner starts each run with its own arguments (§6.8). Its template arguments name no file, so a run without them stops
+  at its command line (exit 2) before it reads anything.
 - RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12 (owner: "Rol propio y mínimo (Recommended)"): the API runs the
   realtime outbox dispatchers in process (`Realtime__OutboxDispatcher__Provider=PostgreSql`) with its **own**
   login, `pv_pilot_realtime`, never the Worker's. Its role `paqueteria_realtime` (NOLOGIN NOBYPASSRLS, created by
@@ -201,7 +223,7 @@ Every secret lives only in Key Vault. The vault firewall denies public traffic (
 
 Container Apps Key Vault *references* are **not used**. The platform, not the app, resolves those, and
 there is a public report that they fail behind such a firewall (microsoft/azure-container-apps#1287).
-Instead, API, Worker and the three database jobs read their secrets **themselves** at startup, from
+Instead, API, Worker and the four database jobs read their secrets **themselves** at startup, from
 inside the VNet, with their managed identity (`AZURE_CLIENT_ID`). They use the ADP-001 Key Vault
 secrets source ("Key Vault secrets read by the application" in
 `docs/development/adp-001-production-adapters.md`):
@@ -222,7 +244,8 @@ Guard P06 checks three things:
 | API (`id-pv-pilot-api`) | `pg-api-runtime-connection` → `ConnectionStrings:Paqueteria`; `authcenter-paquetenvia-client-secret` → `AuthCenter:ClientSecret`; `paquetenvia-email-lookup-key-1` → `EmailLookup:Keys:1`; `google-maps-api-key` → `Locations:GoogleMaps:ApiKey`; `public-tracking-link-key` → `PublicTracking:LinkKeys:1`; `pg-realtime-runtime-connection` → `ConnectionStrings:PaqueteriaRealtime` (the in-process realtime dispatchers; never the Worker's connection); `paquetenvia-telemetry-pseudonym-key-1` → `TelemetryPseudonym:Keys:1` (OBS-003) |
 | Worker (`id-pv-pilot-worker`) | `pg-worker-runtime-connection` → `ConnectionStrings:PaqueteriaWorker` and `ConnectionStrings:Paqueteria` (one secret, read once, mapped to both keys); `paquetenvia-telemetry-pseudonym-key-1` → `TelemetryPseudonym:Keys:1` (OBS-003) |
 | Migrate and verify jobs (`id-pv-pilot-migrate`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION` |
-| Logins job (`id-pv-pilot-logins`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION`; `pg-api-login-verifier` → `PAQUETERIA_API_LOGIN_VERIFIER`; `pg-worker-login-verifier` → `PAQUETERIA_WORKER_LOGIN_VERIFIER`; `pg-realtime-login-verifier` → `PAQUETERIA_REALTIME_LOGIN_VERIFIER` |
+| Logins job (`id-pv-pilot-logins`) | `pg-migrate-connection` → `PAQUETERIA_MIGRATION_CONNECTION`; `pg-api-login-verifier` → `PAQUETERIA_API_LOGIN_VERIFIER`; `pg-worker-login-verifier` → `PAQUETERIA_WORKER_LOGIN_VERIFIER`; `pg-realtime-login-verifier` → `PAQUETERIA_REALTIME_LOGIN_VERIFIER`; only while `masterDataLoads`: `pg-master-data-login-verifier` → `PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER` |
+| Master-data job (`id-pv-pilot-mdm`) | `pg-master-data-connection` → `PAQUETERIA_MASTER_DATA_CONNECTION` (its *Key Vault Secrets User* assignment, like the logins job's on the verifier, exists only while `masterDataLoads`: before the owner first opts in neither secret exists) |
 
 The GitHub runner is outside the VNet. `deploy/azure/pilot/kv-firewall.sh` opens a temporary `/32`
 rule for the runner's public IP only around its secret reads and writes, and an `always()` step closes
@@ -240,6 +263,8 @@ new PostgreSQL server (OPS-002-RESTORE-FOLLOWS-SERVER-2026-10-20), and starts ei
 | `pg-migrate-connection` | workflow (every run, derived from the admin password and the server in service, `postgresHost`) | migrate, logins and verify jobs |
 | `pg-api-runtime-connection` / `pg-worker-runtime-connection` / `pg-realtime-runtime-connection` | workflow (generated once, 64 hex chars; again with `rotate_runtime_logins` or when its host is not the server in service) | API / Worker / API realtime dispatchers |
 | `pg-api-login-verifier` / `pg-worker-login-verifier` / `pg-realtime-login-verifier` | workflow (SCRAM of the above) | logins job (its own identity) |
+| `pg-master-data-connection` | workflow, only while `PILOT_MASTER_DATA_LOADS` is `enabled` (generated once, 64 hex chars, login `pv_pilot_master_data`; again with `rotate_runtime_logins` or when its host is not the server in service); kept, unused, after the owner opts out | master-data job (its own identity) |
+| `pg-master-data-login-verifier` | workflow (SCRAM of the above, same rule) | logins job, only while `masterDataLoads` |
 | `paquetenvia-email-lookup-key-1` | workflow (generated once: 32 random bytes, base64) | API (`EmailLookup__Keys__1`) |
 | `authcenter-paquetenvia-client-secret` | **owner** (AuthCenter hands it over once) | API (`AuthCenter__ClientSecret`) |
 | `google-maps-api-key` | **owner** (Google Cloud Console, GATE-003-PROVIDER-GOOGLE) | API (`Locations__GoogleMaps__ApiKey`) |
@@ -360,7 +385,9 @@ There is no default: they are business rules the owner chooses. The file carries
 
 - There is no `NonExpiringDocumentTypes` entry: every required document needs an expiry date that has not passed, and
   a permanent Sinaloa driver license gets a review date of the review day plus 12 months (DRV-DOC-001-IN-PERSON-2026-11-02,
-  Y5). There is no `BACKGROUND_CHECK` for now; it is decided with GATE-007 and GATE-008 (H3).
+  Y5). There is no `BACKGROUND_CHECK` for now: H3 left it to GATE-007 and GATE-008, and the approved privacy notice
+  (GATE-007-PRIVACY-NOTICE-2026-12-11) collects no driver documents, so asking for one needs a new notice version and
+  its own row.
 - The package counts of `MOTORCYCLE`, `CAR`, `BICYCLE` and `WALKER`, and the weights and size of `WALKER`, are
   assumptions without a source, to be adjusted with the real operation (H2). `INSURANCE` is the owner's policy while
   GATE-009 is open; it is removed if the company contracts a fleet policy (H3).
@@ -371,11 +398,13 @@ There is no default: they are business rules the owner chooses. The file carries
   so an order larger than the `VAN` row can be created but no driver can take it.
 - **The API starts, but no real driver can be assigned yet.** AI-08 DRV-DOC-001 (DRV-DOC-001-IN-PERSON-2026-11-02)
   lets dispatch record in person the documents a driver shows (`recordDriverDocument`, no photo or copy), but
-  `Drivers:Documents:Enabled` stays false in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`)
-  until the owner registers GATE-007, so every driver is refused with `REQUIRED_DOCUMENT_MISSING` until then. Turning
-  it on is an `apps.bicep` change that sets `Drivers__Documents__Enabled=true` and
-  `Drivers__Documents__Gate007DecisionId` to the `GATE-007-…` row; the API refuses to start under `PILOT_REAL_PEOPLE`
-  without it.
+  `Drivers:Documents:Enabled` stays false in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`):
+  the approved privacy notice (GATE-007-PRIVACY-NOTICE-2026-12-11) collects no driver documents. The owner decided
+  (answer U1, 2026-12-24) that in the own-driver pilot the platform neither requires nor records documents and the
+  business answers for its own driver; until the code change that implements U1 lands, every driver is still refused
+  with `REQUIRED_DOCUMENT_MISSING`. Turning documents on later needs a new notice version and its own `GATE-007-…`
+  row, then an `apps.bicep` change that sets `Drivers__Documents__Enabled=true` and
+  `Drivers__Documents__Gate007DecisionId` to that row; the API refuses to start under `PILOT_REAL_PEOPLE` without it.
 - GATE-010 stays open (zones, hours, prohibited items, SLA): this decision covers only these vehicle rules. Changing a
   value is a new owner decision and a PR to this file; an organization's `driver_eligibility_policy_version` (above) is
   not raised automatically, so evaluations under different rules would share one version label until it is.
@@ -412,9 +441,10 @@ screen (`/ops/orders/new`) reads two server-only runtime settings on the web con
 characters, for example `2026-10-01`). If either is missing, malformed or `OWNER_DECISION_REQUIRED`, the web
 disables order confirmation. There is no default.
 
-The values are owner decisions. They come with the approved privacy notice (GATE-007) and the terms in force,
-and the owner has not supplied them yet. They live in `deploy/azure/pilot/web.parameters.json`, an ARM
-parameters file like `observability.parameters.json`:
+The values are owner decisions, not supplied yet. The privacy version is `2026-12-11`, the notice the owner approved
+in GATE-007-PRIVACY-NOTICE-2026-12-11; the owner sets it once the notice carries the controller data and its URL and is
+published there. The terms version comes with the terms in force. They live in
+`deploy/azure/pilot/web.parameters.json`, an ARM parameters file like `observability.parameters.json`:
 
 - `webTermsVersion` → `PAQUETERIA_TERMS_VERSION` and `webPrivacyVersion` → `PAQUETERIA_PRIVACY_VERSION`, both
   set on `ca-pv-pilot-web` only. In `apps.bicep` both are string parameters with no default,
@@ -505,17 +535,18 @@ Two further caveats:
 1. The owner runs [`bootstrap.md`](bootstrap.md) once. It creates the resource group in
    `mexicocentral`, the OIDC app registration and federated credential, the roles and the custom role,
    and the `azure-pilot` GitHub Environment with its variables.
-2. The owner records the GATE-007 and GATE-012 decisions (or explicit scopes) in `decision-log.md`,
-   then sets `PILOT_GATE_007_DECISION` / `PILOT_GATE_012_DECISION` to those row ids.
-   `PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE` is already approved (owner, 2026-09-28).
+2. Both gate decisions are recorded in `decision-log.md` (§1). The owner sets
+   `PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11` (Gate resolution, 2026-12-11) and
+   `PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE` (Gate scoping, owner, 2026-09-28).
 3. The owner replaces every `OWNER_DECISION_REQUIRED` and supplies the missing owner values (PR → `development` →
    `main`):
    - `deploy/azure/pilot/apps.settings.json`: nothing left to supply. No placeholder remains since
      POLICY-VERSIONS-PER-ORG-2026-10-02, and the driver eligibility rules (documents and capacity per vehicle type)
      are in the file since GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20 (§4 "Driver eligibility rules");
    - the alert e-mail in `deploy/azure/pilot/observability.parameters.json`;
-   - `webTermsVersion` and `webPrivacyVersion` in `deploy/azure/pilot/web.parameters.json`, the accepted
-     terms and privacy notice versions that come with the approved notice (§4).
+   - `webTermsVersion` and `webPrivacyVersion` in `deploy/azure/pilot/web.parameters.json`: the version of the
+     terms in force, and `2026-12-11` for the approved privacy notice once it carries the controller data and its URL
+     and is published there (§4).
 
    Each file blocks the workflow while a placeholder remains or, in `apps.settings.json`, a driver eligibility rule
    is missing.
@@ -649,8 +680,8 @@ WALKER): `Drivers__Eligibility__RequiredDocumentTypesByVehicleType__<TYPE>__<n>`
 (optionally `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` and
 `Drivers__Eligibility__VehicleCapacity__<TYPE>__RequireDimensions`; §4 "Driver eligibility rules"). The file carries
 the rules the owner approved (GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20), so the API starts and `settings-check`
-passes; it stops the deploy before touching Azure if any goes missing. After the deploy no real driver can be assigned
-until DRV-DOC-001 and GATE-007 land: every driver gets `REQUIRED_DOCUMENT_MISSING` (§4).
+passes; it stops the deploy before touching Azure if any goes missing. After the deploy every driver is still refused
+with `REQUIRED_DOCUMENT_MISSING` (§4 "The API starts, but no real driver can be assigned yet").
 
 ### 6.2 Redeploy
 
@@ -1029,7 +1060,8 @@ too, for example a temporary *Key Vault Secrets Officer* on the vault.
   `DatabasePools__ApplicationMaximumPoolSize`, `DatabasePools__RealtimeMaximumPoolSize` and
   `DatabasePools__WorkerMaximumPoolSize`, with identical values on both `ca-pv-pilot-api` and `ca-pv-pilot-worker`;
   never on one app alone. Today the Bicep sets none. The other 11 are for the migrate, verify and logins jobs
-  (`Maximum Pool Size=4`), the restore drill and administration. `too many connections` means lowering all three
+  (`Maximum Pool Size=4`), the master-data job (`Maximum Pool Size=2`, one connection per run, §6.8), the restore drill
+  and administration. `too many connections` means lowering all three
   `DatabasePools__*` on both apps, identically, or moving to B2s (+≈41 USD/month, over budget).
 - **A PostgreSQL connection alert fired** (`mar-pv-pilot-pg-connections-warning` at 28,
   `mar-pv-pilot-pg-connections-critical` at 33): follow §10.2.
@@ -1045,64 +1077,227 @@ too, for example a temporary *Key Vault Secrets Officer* on the vault.
   PostgreSQL certificate chain, the migrate job fails at connect. Fix the CA bundle; do not downgrade
   to `Require` without an owner decision.
 
-### 6.8 Master data (MDM-001, manual run)
+### 6.8 Master data (MDM-001, route S2 "Contenedor privado + job")
 
-The MDM-001 operator loader (`master-data-load`, owner decision MDM-001-OPERATOR-LOADER) is **not wired
-into `jobs.bicep`**. A pilot job needs its own operator login secret and a way to bring the reviewed file
-into the VNet, and neither is decided yet; the data itself is gated:
+The MDM-001 operator loader (`master-data-load`, owner decision MDM-001-OPERATOR-LOADER) loads a reviewed
+`paquetenvia.master-data.v1` file (cities, service areas, operating zones, tariffs and driver profiles; format and
+error codes in `docs/development/mdm-001-master-data-loader.md`) into the private pilot database. Route S2
+(MDM-001-DRIVER-SUB-2026-11-06, owner answers S2 "Contenedor privado + job" and S6 "Nadie la ve ni la teclea"; built
+without waiting for NTF-008 by owner answer T3, MDM-001-PILOT-INFRA-2026-12-23):
 
-- real service zones and tariffs wait on **GATE-010** and **GATE-011**;
-- real driver profiles wait on **GATE-007**. The database enforces it: the loader function refuses any
-  `driver_profiles` until the deployment marker `platform.master_data_deployment_gate` records GATE-007 as
-  closed. The job also refuses them outside Development, Testing and DEV_SYNTHETIC unless
-  `--allow-real-driver-profiles` is passed; both may only be used once GATE-007 is closed;
-- the pilot database is `REAL`: with no marker row, or after `master-data-gate --deployment-class REAL`, it
-  refuses every `SYNTHETIC` file, so the synthetic examples (`tests/fixtures/mdm-001/`) cannot be loaded
-  into it;
-- the loader role is a platform-operator capability, not a tenant boundary: whoever holds it can load any
-  organization's master data, so only named operator logins the owner controls may hold it.
+- the owner uploads the reviewed file to the private Blob container `master-data`, with a temporary role of their own;
+- the owner starts `job-pv-pilot-mdm` inside the VNet, first as a dry run and then for real. The job reads the file and
+  its Key Vault connection with its own identity `id-pv-pilot-mdm`, and loads as the operator login
+  `pv_pilot_master_data`, a member of `paqueteria_master_data_loader` only;
+- that login exists only while the owner opts in (`PILOT_MASTER_DATA_LOADS=enabled`). Its password is generated by the
+  workflow, lives only in Key Vault (`pg-master-data-connection`) and nobody sees or types it; PostgreSQL receives only
+  its SCRAM verifier (§2 "Database roles", §4). The workflow deploys the job on every run but never starts it.
 
-When the gates are closed, the manual run is:
+**What may be loaded (decision log as of 2026-12-24):**
 
-1. `job-pv-pilot-migrate` has applied the Pricing lane `20260928000100_AddMasterDataLoader` (the `assert`
-   job shows `Pricing: APPLIED`). On a pilot database whose baseline predates MDM-001, the lane's Azure
-   bridge stops with `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` until an Azure administrator has created
-   `paqueteria_master_data_executor NOLOGIN BYPASSRLS` (with SET for the deployment role) and
-   `paqueteria_master_data_loader NOLOGIN NOBYPASSRLS` (granted to the deployment role only
-   `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`: it administers the role but no member of the migrator may
-   be able to use the loader); nothing is written before that check.
-2. Record the deployment class with the migration connection (a manual `job-pv-pilot-migrate`-style run
-   of the db-ops image): `master-data-gate --connection-env PAQUETERIA_MIGRATION_CONNECTION
-   --deployment-class REAL --platform-organization-id <PLATFORM organization>`. Only once GATE-007 is
-   closed, and only to load driver profiles, add `--gate-007-closed`. Every change is audited
-   (`MASTER_DATA_GATE_CHANGED`, PLATFORM organization) and a REAL database is never made SYNTHETIC again.
-   The operator login can neither read nor change this marker.
-3. Create a named operator login (for example `pv_pilot_mdm_ec`, initials rather than a full name, since
-   the login name is recorded in the audit row) as
-   `LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, from a SCRAM-SHA-256
-   verifier (never a plaintext password in SQL), and `GRANT paqueteria_master_data_loader TO pv_pilot_mdm`.
-   Never grant it `paqueteria_app`, `paqueteria_worker` or `paqueteria_migrator`: the loader refuses such a
-   login, and the lane and the `assert` job reject a loader member that is also a deployment principal.
-   Store its connection string in Key Vault like the runtime connections.
-4. From a container inside the VNet running the `paquetenvia-db-ops` image, with the reviewed file copied
-   in and the connection string in `PAQUETERIA_MASTER_DATA_CONNECTION`:
+- **Cities:** only `America/Mazatlan` (MDM-001-TZ-MAZATLAN-ONLY-2026-10-02), in a load for the PLATFORM organization;
+  each organization's own load can only reference existing ACTIVE cities. Cities come first.
+- **Service areas and operating zones:** real zones require GATE-010 resolution or explicit owner scoping (AI-08
+  MDM-001). No decision-log row resolves or scopes GATE-010 for zones yet: GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20
+  covers only the vehicle eligibility rules, and GATE-010 stays open for zones, hours, prohibited items and SLA.
+- **Tariffs:** GATE-011 is resolved (GATE-011-VAT-INCLUDED-2026-09-29): every new tariff rule must be `VAT_INCLUDED`
+  (`MDM001_TARIFF_TAX_MODE_NOT_ALLOWED` otherwise, also in a dry run).
+- **Driver profiles:** GATE-007 is resolved by GATE-007-PRIVACY-NOTICE-2026-12-11 (GATE-007-PRIVACY-DRAFT stays in
+  the log as history), and the owner confirmed that the approved notice closes GATE-007 for this load
+  (GATE-007-DRIVER-PROFILES-2026-12-24, answer U2). The notice covers only the profile that platform staff load:
+  business, city, vehicle type and status; driver location and documents stay off. Driver profiles need both
+  `master-data-gate ... --gate-007-closed` (step 2) and `--allow-real-driver-profiles` on the load (step 5); without
+  the first, the database refuses every `driver_profiles` entry (`MDM001_DRIVER_PROFILES_REQUIRE_GATE_007`). Each
+  driver is named by their AuthCenter `sub` (`identity_subject`, S7) and must already be an ACTIVE user with an ACTIVE
+  DRIVER membership of the loaded organization.
+- The pilot database is `REAL`: it refuses every `SYNTHETIC` file, so the examples in `tests/fixtures/mdm-001/` cannot
+  be loaded into it.
+- The loader role is a platform-operator capability, not a tenant boundary: whoever runs the job can load any
+  organization's master data. Only the owner starts it, and the login exists only while the owner opts in.
+
+**Before the first load:**
+
+- `job-pv-pilot-migrate` has applied the Pricing lane, including `20260928000100_AddMasterDataLoader` and
+  `20261106000100_ResolveDriverIdentitySubjectInMasterDataLoader` (the `assert` job shows `Pricing: APPLIED`). On a
+  pilot database whose baseline predates MDM-001, the lane's Azure bridge stops with
+  `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` until an Azure administrator has created
+  `paqueteria_master_data_executor NOLOGIN BYPASSRLS` (with SET for the deployment role) and
+  `paqueteria_master_data_loader NOLOGIN NOBYPASSRLS` (granted to the deployment role only
+  `WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`: it administers the role but no member of the migrator may be able to use
+  the loader); nothing is written before that check.
+- The PLATFORM organization exists (§6.1 step 10) and you know its `organization_id`, and the `organization_id` of each
+  organization whose data you load. `https://paquetenvia.com/api/v1/me/organization-contexts` lists the organizations of
+  whoever is signed in: you see the PLATFORM organization there, and a member of each business sees that business.
+
+**Runbook.** In Azure Cloud Shell (bash). Steps 1 and 7 set a variable of the `azure-pilot` environment, with the
+GitHub CLI as shown or on the environment's page in GitHub (*Settings → Environments → azure-pilot*):
+
+1. **Opt in and redeploy.** Set the `azure-pilot` variable and run the workflow as in §6.2:
 
    ```bash
-   dotnet /app/migrator/Paqueteria.DatabaseMigrator.dll master-data-load \
-     --connection-env PAQUETERIA_MASTER_DATA_CONNECTION \
-     --file /tmp/reviewed-master-data.json --organization-id <uuid> --dry-run
+   gh variable set PILOT_MASTER_DATA_LOADS --env azure-pilot --repo Eduard0corona/Paquetenvia --body enabled
    ```
 
-   Review the counts and the `CREATE/UPDATE section[n] fields=...` diff, then run it again without
-   `--dry-run`. Keep `DOTNET_ENVIRONMENT=Production` and `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE`.
-   Cities come first, in a load for the PLATFORM organization; each organization's load can only
-   reference existing ACTIVE cities.
-5. The load leaves one `MASTER_DATA_LOADED` row in `platform.audit_logs` with a pseudonymous `operator_ref`
-   (a random UUID per operator login, kept in the platform-only `platform.master_data_operator_refs` and
-   readable only as `paqueteria_migrator`; never the login itself or a hash of it, since tenants can read
-   their audit rows; rows written before the MDM-001 hardening keep the former SHA-256 format), the file's SHA-256 and PostgreSQL's own SHA-256 of the document; keep the reviewed
-   file, its hash and the login with the change record. A re-run of the same file changes no master data.
-6. Remove the operator login (`DROP ROLE pv_pilot_mdm_ec`) or rotate its secret when the load is done.
+   The run generates the master-data credential the first time (later runs keep it, like a runtime login, unless
+   `rotate_runtime_logins` is set or the PostgreSQL server changed), passes `masterDataLoads=true` to `jobs.bicep`,
+   and the logins job creates `pv_pilot_master_data`. Check that the run summary says
+   `master-data loads (MDM-001, README §6.8): true`, and in Log Analytics:
+   `ContainerAppConsoleLogs_CL | where ContainerJobName_s == "job-pv-pilot-logins" | where Log_s has "RUNTIME_LOGINS_OK" | order by TimeGenerated desc`
+   shows `master_data=pv_pilot_master_data`. On the first run after opting in, the two Key Vault role assignments are
+   new: if the logins job fails reading `pg-master-data-login-verifier` (Key Vault 403), Azure RBAC had not reached it
+   yet; run the workflow again.
+2. **Record the deployment class, once.** In an execution of `job-pv-pilot-migrate` (same image, identity and
+   migration connection; only this execution's arguments change, exactly as `platform-bootstrap` in §6.1 step 10):
+
+   ```bash
+   RG=rg-pv-pilot
+   JOB=job-pv-pilot-migrate
+   PLATFORM_ORG='<organization_id of the PLATFORM organization>'
+   az containerapp job show -g "$RG" -n "$JOB" --query properties.template -o json > pv-gate.json
+   python3 - "$PLATFORM_ORG" <<'PY'
+   import json, sys
+   template = json.load(open("pv-gate.json"))
+   container = template["containers"][0]
+   container["args"] = ["master-data-gate", "--connection-env", "PAQUETERIA_MIGRATION_CONNECTION",
+                        "--deployment-class", "REAL", "--platform-organization-id", sys.argv[1]]
+   json.dump({"containers": [container]}, open("pv-gate.json", "w"))
+   PY
+   execution="$(az containerapp job start -g "$RG" -n "$JOB" --yaml pv-gate.json --query name -o tsv)"
+   rm -f pv-gate.json
+   az containerapp job execution show -g "$RG" -n "$JOB" --job-execution-name "$execution" --query properties.status -o tsv
+   ```
+
+   Then `ContainerAppConsoleLogs_CL | where ContainerJobName_s == "job-pv-pilot-migrate" | where Log_s has "MDM001_GATE" | order by TimeGenerated desc`
+   shows `MDM001_GATE_SET deployment_class=REAL gate_007_closed=false (audited)`. Every change is audited
+   (`MASTER_DATA_GATE_CHANGED`, PLATFORM organization) and a REAL database is never made SYNTHETIC again. GATE-007 is
+   closed for driver profiles (GATE-007-DRIVER-PROFILES-2026-12-24): only to load driver profiles, run it again with
+   `"--gate-007-closed"` appended to the arguments; the line then says `gate_007_closed=true`. The operator login can
+   neither read nor change this marker.
+3. **Upload the reviewed file with a temporary role.** Give yourself *Storage Blob Data Contributor* on the
+   `master-data` container only (you are a subscription Owner, so you can; Owner alone has no access to blob data),
+   then upload with your Entra sign-in (shared keys are disabled, so `--auth-mode login` is required):
+
+   ```bash
+   RG=rg-pv-pilot
+   ACCOUNT="$(az deployment group show -g "$RG" -n env001-platform --query properties.outputs.storageAccountName.value -o tsv)"
+   SCOPE="$(az storage account show -g "$RG" -n "$ACCOUNT" --query id -o tsv)/blobServices/default/containers/master-data"
+   ME="$(az ad signed-in-user show --query id -o tsv)"
+   az role assignment create --assignee-object-id "$ME" --assignee-principal-type User \
+     --role "Storage Blob Data Contributor" --scope "$SCOPE" --output none
+   # Azure RBAC can take a few minutes to apply; retry the upload if it answers 403.
+   FILE=./2026-12-platform-cities.json        # the reviewed file, uploaded to Cloud Shell
+   BLOB=2026-12-platform-cities.json          # its name in the container
+   az storage blob upload --auth-mode login --account-name "$ACCOUNT" --container-name master-data \
+     --name "$BLOB" --file "$FILE" --overwrite false --only-show-errors
+   ```
+
+   Give every file version a new name (up to 9 `/`-separated segments of letters, digits, `.`, `_` and `-`, each
+   starting with a letter or digit), and never a name that says anything about a person: the job prints the account,
+   container and blob name, and the execution history keeps them. With `--overwrite false` the upload refuses an
+   existing name.
+4. **Compute the SHA-256** of the reviewed file you uploaded:
+
+   ```bash
+   SHA="$(sha256sum "$FILE" | cut -d' ' -f1)"; echo "$SHA"
+   ```
+
+   The job reads the blob, compares its bytes with this hash before validating or connecting to anything, and refuses a
+   mismatch (`MDM001_FILE_SHA256_MISMATCH`, exit 8). Keep the hash with the reviewed file.
+5. **Dry run, then the real load (cities first).** Each run is an execution of `job-pv-pilot-mdm` with its whole
+   argument list; the job's own template names no file, so it does nothing without them:
+
+   ```bash
+   JOB=job-pv-pilot-mdm
+   ORG='<organization_id loaded by this file>'   # the PLATFORM organization for the cities file
+   mdm_run() {  # mdm_run [--dry-run | --delete-after-load] [--allow-real-driver-profiles]; prints the execution name
+     az containerapp job show -g "$RG" -n "$JOB" --query properties.template -o json > pv-mdm.json
+     python3 - "https://${ACCOUNT}.blob.core.windows.net/" "$BLOB" "$SHA" "$ORG" "$@" <<'PY'
+   import json, sys
+   account_url, blob, sha, organization, *flags = sys.argv[1:]
+   template = json.load(open("pv-mdm.json"))
+   container = template["containers"][0]
+   container["args"] = ["master-data-load", "--connection-env", "PAQUETERIA_MASTER_DATA_CONNECTION",
+                        "--blob-account-url", account_url, "--blob-container", "master-data", "--blob-name", blob,
+                        "--expected-sha256", sha, "--organization-id", organization, *flags]
+   json.dump({"containers": [container]}, open("pv-mdm.json", "w"))
+   PY
+     az containerapp job start -g "$RG" -n "$JOB" --yaml pv-mdm.json --query name -o tsv
+     rm -f pv-mdm.json
+   }
+   execution="$(mdm_run --dry-run)"; echo "$execution"
+   az containerapp job execution show -g "$RG" -n "$JOB" --job-execution-name "$execution" --query properties.status -o tsv
+   ```
+
+   Repeat the last line until it no longer says `Running`, then read the run in Log Analytics:
+   `ContainerAppConsoleLogs_CL | where ContainerJobName_s == "job-pv-pilot-mdm" | order by TimeGenerated desc`.
+   A dry run prints `MDM001_SOURCE source=blob account=... container=master-data blob=... bytes=... sha256=...`, then
+   `MDM001_DRY_RUN ... (nothing written)`, the counts per entity and one line per change
+   (`CREATE|UPDATE section[n] fields=...`), never the file's content. Review them against the reviewed file. Then run
+   the real load:
+
+   ```bash
+   execution="$(mdm_run --delete-after-load)"; echo "$execution"
+   ```
+
+   It prints `MDM001_LOAD_OK load_id=<uuid> ...` and, with `--delete-after-load`, `MDM001_BLOB_DELETED ...` after the
+   commit. Without that flag the file stays in the container until you delete it
+   (`az storage blob delete --auth-mode login --account-name "$ACCOUNT" --container-name master-data --name "$BLOB"`).
+   Then repeat the upload of step 3 (you already have the role), step 4 and step 5 for each organization's file, in the
+   same Cloud Shell session (they reuse `RG`, `ACCOUNT` and `ME`), with that file's `ORG`, `FILE`, `BLOB` and `SHA`. A
+   re-run of the same file changes no master data.
+   - Driver profiles (GATE-007 closed for them by GATE-007-DRIVER-PROFILES-2026-12-24): step 2 with
+     `--gate-007-closed`, then `mdm_run --dry-run --allow-real-driver-profiles` and
+     `mdm_run --delete-after-load --allow-real-driver-profiles`.
+   - Exit codes (the execution shows `Failed` for any but 0): 2 the arguments (nothing was read); 5 a failure outside
+     the loader's own checks, such as reading the Key Vault connection (never opted in, or RBAC not applied yet) or
+     connecting with a login that no longer exists (opted out); 8 the file (unreadable blob, size, SHA-256
+     or content: `MDM001_VALIDATION_ERROR section[n].field: CODE` lines); 9 the database refused it (nothing written);
+     10 a gate (GATE-007, or a login that is not the operator login); 11 the load committed but the blob could not be
+     deleted: delete it by hand as above, before step 6.
+6. **Remove your role** when the uploads and loads are done:
+
+   ```bash
+   az role assignment delete --assignee "$ME" --role "Storage Blob Data Contributor" --scope "$SCOPE"
+   ```
+
+7. **Opt out and redeploy** when no more loads are planned:
+
+   ```bash
+   gh variable set PILOT_MASTER_DATA_LOADS --env azure-pilot --repo Eduard0corona/Paquetenvia --body disabled
+   ```
+
+   Run the workflow again. The summary says `false`, the logins job no longer receives the verifier and drops the
+   login (`RUNTIME_LOGINS_OK ... master_data=absent`). The job, its identity, the empty container and the two Key Vault
+   secrets stay; the connection names a login that no longer exists, so a run fails at its login. The next time you
+   plan loads, start again at step 1.
+
+**Where each run leaves its references:**
+
+- **Log Analytics** (30 days): the job's console lines above (`MDM001_SOURCE` with account, container, blob, size and
+  SHA-256; `MDM001_DRY_RUN` or `MDM001_LOAD_OK load_id=...`; counts and changes; `MDM001_BLOB_DELETED`). No content of
+  the file, no names, no coordinates, no user identifiers.
+- **The audit row:** each real load writes one append-only `MASTER_DATA_LOADED` row in `platform.audit_logs` for the
+  loaded organization (`entity_id` = the printed `load_id`, `request_id` `mdm-001`), with the file's SHA-256, the SHA-256
+  PostgreSQL computed of the document, the counts and a pseudonymous `operator_ref` (a random UUID per operator login,
+  kept in the platform-only `platform.master_data_operator_refs`, never the login itself or a hash of it, since tenants
+  can read their audit rows; rows written before the MDM-001 hardening keep the former SHA-256 format). A dry run
+  writes nothing.
+- **The execution name** printed by `az containerapp job start` (also in
+  `az containerapp job execution list -g "$RG" -n job-pv-pilot-mdm -o table`). The execution history keeps that run's
+  arguments (blob name, SHA-256 and organization id), readable by whoever can read the resource group; none of them is
+  a secret.
+
+Keep the reviewed file, its SHA-256, the execution name and the `load_id` with the change record.
+
+**Retention of the uploaded file.** A file the job deletes with `--delete-after-load`, or that you delete by hand, stays
+recoverable for 30 days under the storage account's blob soft delete, the same 30 days the proof photos have
+(ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guard P12); deleting the whole container would not shorten it (container soft
+delete, also 30 days), and a blob uploaded over an existing name keeps the earlier bytes as a soft-deleted snapshot for
+30 days. Only then is it gone. The retention rules draft (`docs/legal/reglas-de-retencion-borrador.md` §2.3), from
+which the approved privacy notice (GATE-007-PRIVACY-NOTICE-2026-12-11, section 7) took its retention periods, lists that
+30-day Blob soft delete only for the proof photos; neither the draft nor the notice lists the master-data files. Zones
+and tariffs are business data, but a file that carries driver profiles holds personal data, so its 30 days after
+deletion are still to be added to the retention rules.
 
 Details, format and error codes: `docs/development/mdm-001-master-data-loader.md`.
 
@@ -1119,6 +1314,10 @@ Details, format and error codes: `docs/development/mdm-001-master-data-loader.md
     so that switching `defaultAction` to `Deny` later keeps the workloads' access and cuts off only
     browsers.
   - A private endpoint (about 7.30 USD per month) would not help: phones are not in the VNet.
+  - The private `master-data` container (MDM-001 route S2) has one role: *Storage Blob Data Contributor* for
+    `id-pv-pilot-mdm`, the smallest allowlisted role that can read a file and delete it (`--delete-after-load`). The API
+    can sign user-delegation SAS only within its own roles, and it has none on that container, so no SAS it signs
+    reaches it. The owner uploads with a temporary role of their own (§6.8).
 - **Key Vault (PILOT-KEYVAULT-PRIVATE-APP-READ):** `defaultAction: Deny`, `bypass: None`, and only the
   Container Apps subnet admitted.
   - The apps and jobs read their secrets themselves with their managed identities (§4).
@@ -1139,11 +1338,11 @@ Details, format and error codes: `docs/development/mdm-001-master-data-loader.md
 
 ## 8. Static guards (`tools/azr-001/env001_pilot_guards.py`)
 
-The 28 guards (P00–P27) run on the compiled ARM output, the workflow, the pilot Dockerfiles and the restore drill
+The 29 guards (P00–P28) run on the compiled ARM output, the workflow, the pilot Dockerfiles and the restore drill
 script:
 
-- **Resources:** only authorized resource types and exactly six workloads. Redis, Azure SignalR,
-  Front Door and PostgreSQL firewall rules are rejected.
+- **Resources:** only authorized resource types and exactly seven workloads (since MDM-001, `job-pv-pilot-mdm`). Redis,
+  Azure SignalR, Front Door and PostgreSQL firewall rules are rejected.
 - **Workflow:**
   - `workflow_dispatch` only, `permissions: {}`, the `azure-pilot` environment and concurrency, and
     every third-party action pinned by SHA.
@@ -1152,17 +1351,21 @@ script:
   - Every job that runs a guard tool first sets up Python and installs `PyYAML==6.0.3` (P20).
 - **Secrets and settings:**
   - Secrets come only from Key Vault, read by the application. The per-workload mappings equal the per-secret RBAC, and there are no Container Apps secrets or `secretRef`.
+    The master-data verifier mapping of the logins job is an opt-in mapping: P06 compares it with its own RBAC array
+    (`masterDataVerifierSecretNames`), and P28 checks that only `masterDataLoads` adds it.
     P06 includes `TelemetryPseudonym:Keys:1` for the API and the Worker and treats `TelemetryPseudonym__Keys__*` as
     sensitive, so the key can never be a plain setting.
   - Workloads run as `Production`/`PILOT_REAL_PEOPLE`, with no Mock or Synthetic values.
 - **Replicas and migrations:** a single API and Worker replica on `InProcess`. Migrations run only
-  through the canonical migrator jobs, and the pilot db-ops image contains no DevSeed.
+  through the canonical migrator jobs (`apply`, `runtime-logins`, `assert` and `master-data-load`, each manual and
+  without retries), and the pilot db-ops image contains no DevSeed.
 - **Routing:** the exact same-origin rules, with internal ingress for API and Web.
 - **Data services:**
   - PostgreSQL is private, version 18, with ≥ 7-day backups, secure transport and the extension
     allowlist, in a VNet-injected Consumption environment.
   - Storage flags and Defender scanning are set. Blob versioning is off, and blob and container soft delete are on
-    for exactly 30 days with no permanent delete (P12, ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20).
+    for exactly 30 days with no permanent delete (P12, ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20). The blob containers
+    are exactly `proofs` and `master-data`, both private.
   - Key Vault denies public traffic (only the Container Apps subnet, no bypass, no standing IP rule) and has RBAC, purge protection and wrap-only RSA keys of at least 3072 bits.
 - **RBAC:** role assignments stay within the allowlist.
 - **Cost:** the 100 USD budget exists and the log cap is set.
@@ -1266,6 +1469,31 @@ script:
   commit are built; a push over an existing locked tag is refused and stops the step; a tag that does not read back
   locked on the digest stops it; a failing registry read stops it before any build; a failed build stops it; a
   checkout other than `tested_git_sha` stops it before the registry.
+- **Master-data job, container and opt-in login (P28, MDM-001 route S2):**
+  - `jobs.bicep` takes the bool `masterDataLoads`, `false` by default. `job-pv-pilot-mdm` runs as `id-pv-pilot-mdm`
+    only (image pull, Key Vault and Blob Storage); no other workload uses that identity. It is manual, with one replica
+    and no retries, schedule or event trigger, and runs exactly
+    `dotnet /app/migrator/Paqueteria.DatabaseMigrator.dll master-data-load --connection-env PAQUETERIA_MASTER_DATA_CONNECTION`:
+    no file, blob, hash, organization or flag in the template;
+  - the logins job appends the variable `loginsMasterDataVerifierEnv` (exactly mapping 4,
+    `pg-master-data-login-verifier` → `PAQUETERIA_MASTER_DATA_LOGIN_VERIFIER`) only as
+    `if(parameters('masterDataLoads'), ..., createArray())`, and no workload names that secret elsewhere; the two
+    *Key Vault Secrets User* loops on the master-data secrets carry the condition `[parameters('masterDataLoads')]`,
+    one for the logins identity on the verifier and one for `id-pv-pilot-mdm` on its connection;
+  - `platform.bicep` declares the private `master-data` container (only `publicAccess: None`) in the pilot account, so
+    the account's soft delete covers it; the only role on it is *Storage Blob Data Contributor* for `id-pv-pilot-mdm`,
+    which holds no other role than that, AcrPull and its Key Vault secret;
+  - the deploy job reads `PILOT_MASTER_DATA_LOADS` once and accepts only empty, `enabled` or `disabled` before
+    `azure/login`; the connections step writes `pg-master-data-connection` and `pg-master-data-login-verifier` only
+    inside its `enabled` branch, with a generated password, a SCRAM verifier and the same keep, rotate and server rules
+    as a runtime login, never touching `runtime_logins_changed`, and reports `master_data_loads`; no other step names
+    those secrets; stage 3 passes that output (only `true` or `false`) as `masterDataLoads`; and the workflow starts
+    only the migrate, logins and verify jobs, never `job-pv-pilot-mdm`.
+
+  The unit tests also run the connections step (opted out, opting in, kept, rotated, another server, a missing
+  verifier, opting out again), stage 3 (the parameter reaches the deployment, the master-data job is never started,
+  any other value stops before Azure) and the input check with a stand-in `az`, and mutate the compiled templates and
+  the workflow for every rule above.
 
 The unit tests compile the real templates whenever the pinned Bicep CLI is present (the azr-static CI
 job installs it). They mutate the ARM output to prove that each guard fails closed.
@@ -1278,7 +1506,7 @@ The AZR-001 guards only glob `deploy/azure/*` and never read `deploy/azure/pilot
 **Verified without Azure:**
 
 - `bicep build` and `bicep lint` pass with the pinned v0.47.16, with no warnings.
-- 28/28 pilot guards (P00–P27) and 31/31 AZR-001 guards pass, along with the guard unit tests and the CI
+- 29/29 pilot guards (P00–P28) and 31/31 AZR-001 guards pass, along with the guard unit tests and the CI
   tooling tests. The gitleaks scan was not re-run for OBS-002.
 - The SCL-007 PostgreSQL connection and resource alerts build and lint with no diagnostic, and P21 pins them.
 - The OBS-002 alert and workbook queries parse and type-check offline (Kusto language service).
