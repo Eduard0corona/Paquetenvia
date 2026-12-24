@@ -8,7 +8,11 @@ PR-4. Contrato: AI-24 `recipient_notices`, AI-06 y AI-18 (paso 6 de avisos y ase
 **Estado: implementado y apagado.** `Notifications:RecipientNotices:Enabled` es falso y todos los proveedores están en
 `Disabled`. Desde NTF-004 la transición ORD-002 escribe `orders.recipient-notice-requested` y el Worker lee el permiso de
 WhatsApp de `orders.recipient_notice_consents` ([`ntf-004-recipient-notice-producer.md`](ntf-004-recipient-notice-producer.md)).
-GATE-004 y GATE-007 siguen abiertas: nada llega a un cliente real.
+Ningún aviso llega a un cliente real. GATE-007 está resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso
+aprobado deja apagados los avisos al destinatario. GATE-004 quedó acotada al envío manual para el arranque del piloto
+(`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga desde su propio WhatsApp y los seis interruptores
+NTF siguen apagados) y sigue abierta para los avisos automáticos. Encenderlos exige una versión nueva del aviso con su
+propia fila y la resolución de GATE-004; el paso a WhatsApp automático se revisa el 2027-02-15.
 
 ## Flujo en el Worker
 

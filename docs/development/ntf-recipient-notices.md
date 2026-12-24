@@ -17,8 +17,12 @@ con AI-08 NTF-006 (PR-5), los webhooks de Meta y Event Grid, los acuses, las baj
 de baja del correo ([`ntf-006-receipts-optouts-autoreply.md`](ntf-006-receipts-optouts-autoreply.md),
 `NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25`); con AI-08 NTF-007 (PR-6), el panel "Avisos al destinatario" del detalle de la
 orden y "Detener avisos" ([`ntf-007-recipient-notice-panel.md`](ntf-007-recipient-notice-panel.md),
-`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`). Nada se envía ni está encendido.** GATE-004 y GATE-007 siguen abiertas; solo
-el cambio que registre sus filas de resolución enciende los avisos.
+`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`). Nada se envía ni está encendido.** GATE-007 está resuelta
+(`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al destinatario. GATE-004 quedó
+acotada al envío manual para el arranque del piloto (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga
+desde su propio WhatsApp y los seis interruptores NTF siguen apagados) y sigue abierta para los avisos automáticos. Solo
+el cambio que registre una versión nueva del aviso con su propia fila y la resolución de GATE-004 enciende los avisos;
+el paso a WhatsApp automático se revisa el 2027-02-15.
 
 ## Arquitectura
 
