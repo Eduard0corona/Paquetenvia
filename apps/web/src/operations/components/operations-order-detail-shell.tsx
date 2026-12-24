@@ -190,6 +190,7 @@ export function OperationsOrderDetailShell({
 
       <OperationsTrackingLink
         orderId={order.id}
+        publicId={order.public_id}
         ownerOrganizationId={order.owner_org_id}
       />
 
