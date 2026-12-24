@@ -44,6 +44,29 @@ public sealed partial class PublicTrackingNeutralBrandTests(DriverStopsNextServe
         }
     }
 
+    /// <summary>
+    /// TRK-PRIVACY-NOTICE-LINK-2026-12-24: without <c>PAQUETERIA_PRIVACY_NOTICE_URL</c> (development, CI and
+    /// synthetic hosts) public tracking shows no privacy notice link and nothing in its place; there is no default
+    /// address. The pilot deploy refuses to start without it (env001 web-check).
+    /// </summary>
+    [Theory]
+    [Trait("Category", "DriverStopsPwa")]
+    [InlineData("/track")]
+    [InlineData("/track/" + Token)]
+    [InlineData("/track/not-valid")]
+    public async Task Public_tracking_pages_show_no_privacy_notice_link_without_the_owner_setting(string path)
+    {
+        using var client = new HttpClient { BaseAddress = server.BaseAddress };
+
+        using var response = await client.GetAsync(path);
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains($"<p class=\"trackingHeading\">{Heading}</p>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("trackingFooter", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Aviso de privacidad", html, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("<title>(?<title>[^<]*)</title>")]
     private static partial Regex TitlePattern();
 

@@ -1496,6 +1496,7 @@ screen_contracts:
     - timeline
     - delivery window
     - support channel
+    - privacy notice link (see privacy_notice)
     hide:
     - driver full name
     - driver phone
@@ -1545,6 +1546,31 @@ screen_contracts:
       - 'support channel (GATE-001-TRACKING-SUPPORT-LINK-2026-10-11): no support link while GATE-001 is open;
         NEXT_PUBLIC_TRACKING_SUPPORT_URL stays empty, the page tells the recipient to reply through the channel the link
         came by, and the web build refuses a link that names the commercial name'
+      - 'privacy notice link (TRK-PRIVACY-NOTICE-LINK-2026-12-24, W2): the only exception to these rules. Its text is
+        only "Aviso de privacidad" and names no brand, but its address and the notice it opens may name the commercial
+        name, because the notice must identify the controller; GATE-001 stays open and nothing else on the page changes'
+    privacy_notice:
+      decision: TRK-PRIVACY-NOTICE-LINK-2026-12-24 (owner answers V2 "Construirlo ya", W1 "Detener el despliegue", W2
+        "Permitirlo para el aviso" and W3 "Solo el enlace")
+      notice: docs/legal/aviso-de-privacidad.md as approved in GATE-007-PRIVACY-NOTICE-2026-12-11, published by the owner at
+        the configured address
+      rules:
+      - every state (loading, not found, unavailable, rate limited, tracking) ends with the same footer holding one link
+        whose text is exactly "Aviso de privacidad" and nothing else (W3); the section 9 short version of the notice is
+        not shown
+      - the address is the server-only runtime setting PAQUETERIA_PRIVACY_NOTICE_URL, read by the /track page on every
+        request and never compiled into the image; in the pilot it comes from webPrivacyNoticeUrl in
+        deploy/azure/pilot/web.parameters.json, an apps.bicep parameter without a default, set on the web container only
+      - a valid address is an absolute https:// address on a DNS host name of two or more labels, without user, password
+        or port, whose path, query or fragment is printable ASCII without spaces, quotes, angle brackets, backslashes or
+        backticks, at most 512 characters; the page, the apps.bicep parameter and env001_pilot_guards.py web-check apply
+        the same rule
+      - a missing, empty, invalid or OWNER_DECISION_REQUIRED value shows no link and no text in its place; there is no
+        default address (development, CI and synthetic hosts)
+      - the pilot deploy stops before touching Azure while webPrivacyNoticeUrl is OWNER_DECISION_REQUIRED or invalid,
+        exactly like webPrivacyVersion (W1)
+      - the link opens in a new tab with rel="noopener noreferrer"; it is static and carries nothing from the shipment,
+        the token or the page address, and no telemetry or log line records it
   csv_order_import:
     release: MVP-1
     route: /ops/orders/import

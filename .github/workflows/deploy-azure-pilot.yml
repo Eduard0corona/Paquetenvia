@@ -150,9 +150,10 @@ jobs:
         shell: bash
         run: python ./tools/azr-001/env001_pilot_guards.py observability-check --file tested/deploy/azure/pilot/observability.parameters.json
 
-      # UI-001: the web needs the accepted terms and privacy notice versions to confirm orders; stop before
-      # touching Azure while either is missing, malformed or still OWNER_DECISION_REQUIRED.
-      - name: Require the accepted terms and privacy versions (STOP_FOR_OWNER_DECISION)
+      # UI-001: the web needs the accepted terms and privacy notice versions to confirm orders, and
+      # (TRK-PRIVACY-NOTICE-LINK-2026-12-24) the https address of the published privacy notice that public tracking
+      # links to; stop before touching Azure while any is missing, malformed or still OWNER_DECISION_REQUIRED.
+      - name: Require the accepted terms and privacy versions and the privacy notice address (STOP_FOR_OWNER_DECISION)
         shell: bash
         run: python ./tools/azr-001/env001_pilot_guards.py web-check --file tested/deploy/azure/pilot/web.parameters.json
 

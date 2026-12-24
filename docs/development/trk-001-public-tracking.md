@@ -181,9 +181,11 @@ temporal. Una respuesta ampliada o inválida falla cerrado y no reemplaza el
 último snapshot válido.
 
 La página muestra el encabezado neutro “Seguimiento de envío”, public ID,
-estado, timeline, ventana/fallback, actualización, conexión, soporte y botón
-Actualizar. Sólo agrega `NEXT_PUBLIC_TRACKING_BRAND_NAME` y
-`NEXT_PUBLIC_TRACKING_SUPPORT_URL`; soporte admite HTTPS o `mailto:`. Sin URL
+estado, timeline, ventana/fallback, actualización, conexión, soporte, botón
+Actualizar y el enlace al aviso de privacidad. Sólo agrega
+`NEXT_PUBLIC_TRACKING_BRAND_NAME`, `NEXT_PUBLIC_TRACKING_SUPPORT_URL` y el ajuste
+de servidor `PAQUETERIA_PRIVACY_NOTICE_URL` (ver abajo); soporte admite HTTPS o
+`mailto:`. Sin URL
 muestra “Comunícate por el mismo canal donde recibiste este enlace.” No existe
 branding o soporte tenant-specific. Mientras GATE-001 siga abierto no hay enlace
 de soporte (`GATE-001-TRACKING-SUPPORT-LINK-2026-10-11`): el workflow del piloto
@@ -201,6 +203,28 @@ el 404 de un enlace mal formado (`/track/a/b`) se titula “Página no encontrad
 falla si nombra “Paquetenvia” en cualquier variante; sólo una marca validada,
 tras cerrar GATE-001, puede ir encima del encabezado. Las pantallas internas, el
 login y la PWA del repartidor conservan “Paquetenvia”.
+
+Enlace al aviso de privacidad (`TRK-PRIVACY-NOTICE-LINK-2026-12-24`, respuestas
+del owner V2, W1, W2 y W3; AI-07 `public_tracking.privacy_notice`): todos los
+estados terminan con un `<footer class="trackingFooter">` y un solo enlace
+«Aviso de privacidad», que abre el aviso aprobado en
+GATE-007-PRIVACY-NOTICE-2026-12-11 en otra pestaña con
+`rel="noopener noreferrer"`. La dirección es el ajuste de servidor
+`PAQUETERIA_PRIVACY_NOTICE_URL`: `app/track/page.tsx` (ya `force-dynamic`) lo
+lee en cada solicitud, lo valida con `resolvePublicTrackingPrivacyNoticeUrl` y
+lo pasa al shell como prop; el componente lo vuelve a validar antes de ponerlo
+en el `href`. No es `NEXT_PUBLIC_`, así que no queda en la imagen. Válida es una
+dirección `https://` absoluta en un host DNS de dos o más etiquetas, sin
+usuario, contraseña ni puerto, con ruta, query o fragmento de ASCII imprimible
+sin espacios, comillas, `<`, `>`, `\` ni backtick, de hasta 512 caracteres; la
+misma regla está en `env001_pilot_guards.py web-check`. Sin valor válido
+(desarrollo, CI, sintéticos) no hay enlace ni texto en su lugar. En el piloto el
+valor sale de `webPrivacyNoticeUrl` (`deploy/azure/pilot/web.parameters.json`) y
+el despliegue se detiene mientras valga `OWNER_DECISION_REQUIRED` (W1). La
+dirección y el aviso pueden nombrar la marca; el texto del enlace no (W2). La
+página no muestra la versión corta de la sección 9 del aviso (W3). El enlace es
+estático: no lleva nada del envío, del token ni de la dirección de la página, y
+la página mantiene `Referrer-Policy: no-referrer`.
 
 Los timestamps llegan en UTC y todas las superficies públicas se muestran
 mediante `Intl.DateTimeFormat` con `timeZone: "America/Mazatlan"`,

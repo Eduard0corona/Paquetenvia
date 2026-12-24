@@ -12,7 +12,7 @@ files (`deploy/azure/*.bicep`, `deploy-core.ps1`, `deploy-azure-dev.yml`) or gua
 | API and Worker images | `deploy/azure/Dockerfile.api`, `deploy/azure/Dockerfile.worker` (shared; run as the non-root `app` user, `USER $APP_UID`) |
 | Business settings reviewed by the owner | `deploy/azure/pilot/apps.settings.json` |
 | OBS-002 alert e-mail (owner) | `deploy/azure/pilot/observability.parameters.json` |
-| Accepted terms and privacy versions for the web (owner, UI-001) | `deploy/azure/pilot/web.parameters.json` |
+| Accepted terms and privacy versions and the privacy notice address for the web (owner, UI-001, TRK-PRIVACY-NOTICE-LINK-2026-12-24) | `deploy/azure/pilot/web.parameters.json` |
 | Deployment workflow | `.github/workflows/deploy-azure-pilot.yml` (`workflow_dispatch`, GitHub Environment `azure-pilot`) |
 | Static guards | `tools/azr-001/env001_pilot_guards.py` (29 guards) and `test_env001_pilot_guards.py` |
 | Restore drill and real restore | `deploy/azure/pilot/restore-drill.sh` (§6.4) |
@@ -56,8 +56,9 @@ the privacy notice `docs/legal/aviso-de-privacidad.md`, version 2026-12-11), so 
 `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. The notice describes the pilot as it runs: driver location (DRV-003), driver documents
 (DRV-DOC-001), the masked call bridge (VOICE-001), recipient notices (NTF) and provider geocoding stay off, and enabling
 any of them needs a new notice version and its own decision-log row. Before real PII the owner fills the controller
-data and the URL in the notice, publishes it at that URL and sets `PAQUETERIA_PRIVACY_VERSION` to `2026-12-11` (§4
-"Accepted terms and privacy versions"); a link from the public tracking page to the notice is still to be built.
+data and the URL in the notice, publishes it at that URL, sets `PAQUETERIA_PRIVACY_VERSION` to `2026-12-11` and sets
+`PAQUETERIA_PRIVACY_NOTICE_URL` to that URL (§4 "Accepted terms and privacy versions" and "Privacy notice link on
+public tracking"). Public tracking links to the notice (TRK-PRIVACY-NOTICE-LINK-2026-12-24).
 
 Rows that mention a gate without resolving it are rejected, for example:
 - `GATE-007-PRIVACY-DRAFT` (a legal process decision, kept in the log as history);
@@ -323,8 +324,9 @@ App settings wired by `apps.bicep`:
   `Notifications`, `Orders__ClaimWindowFinalization__Enabled=true`, and `Urls=http://+:8080` for the
   probes.
 - **Web:** `NODE_ENV=production`, `PAQUETERIA_CSP_CONNECT_SOURCES=<blob endpoint>` (so drivers can
-  PUT proofs directly), and `PAQUETERIA_TERMS_VERSION` / `PAQUETERIA_PRIVACY_VERSION` from
-  `web.parameters.json` (see "Accepted terms and privacy versions" below). The image is built with
+  PUT proofs directly), `PAQUETERIA_TERMS_VERSION` / `PAQUETERIA_PRIVACY_VERSION` and
+  `PAQUETERIA_PRIVACY_NOTICE_URL` from `web.parameters.json` (see "Accepted terms and privacy versions" and
+  "Privacy notice link on public tracking" below). The image is built with
   `NEXT_PUBLIC_AUTH_MODE=bff` and **without** `NEXT_PUBLIC_API_BASE_URL`.
 
 > The shared `deploy/azure/Dockerfile.web` cannot produce a BFF build. It always defines
@@ -473,6 +475,31 @@ They are not in `apps.settings.json`, because that file only reaches the API and
 `.NET` `Section__Key` names, and treats the `PAQUETERIA_` prefix as platform-managed. Changing a version
 later is a reviewed PR to `web.parameters.json` and a redeploy; new orders then record the new version.
 
+**Privacy notice link on public tracking (TRK-PRIVACY-NOTICE-LINK-2026-12-24, owner decision pending).** Every
+state of the public tracking page (`/track/:token`) ends with one link, «Aviso de privacidad», that opens the notice
+approved in GATE-007-PRIVACY-NOTICE-2026-12-11 in a new tab (`rel="noopener noreferrer"`). The page shows only that
+link: the short version of section 9 of the notice is not shown (owner answer W3). The address is the server-only
+runtime setting `PAQUETERIA_PRIVACY_NOTICE_URL`, read on every request, so changing it needs no image rebuild:
+
+- `webPrivacyNoticeUrl` in `deploy/azure/pilot/web.parameters.json` → `PAQUETERIA_PRIVACY_NOTICE_URL`, set on
+  `ca-pv-pilot-web` only. In `apps.bicep` it is a string parameter with no default, `@minLength(1)` and
+  `@maxLength(512)`.
+- It must be an absolute `https://` address on a host name (two or more labels, for example
+  `https://avisos.example.com/privacidad`), without user, password or port, without spaces, quotes, angle brackets,
+  backslashes or backticks, at most 512 characters. A path, query or fragment is allowed. The address may contain the
+  commercial name and the notice it opens may name it (owner answer W2, an exception for this link only; GATE-001
+  stays open and the rest of the page stays neutral).
+- It starts as `OWNER_DECISION_REQUIRED`. `env001_pilot_guards.py web-check` fails with
+  `STOP_FOR_OWNER_DECISION: webPrivacyNoticeUrl (PAQUETERIA_PRIVACY_NOTICE_URL) ...` while it is the placeholder or
+  not a valid address, so **the pilot deploy stops before touching Azure** until the owner sets it, exactly like the
+  privacy version (owner answer W1). Guard P22 checks the parameter (no default, 1 to 512), that only the web
+  receives the variable, and that the workflow checks and deploys the file.
+- No page of the pilot host serves the notice (every apex path except `/api`, `/hubs`, `/auth` and
+  `/signin-authcenter` goes to the web app, which has no notice page), so the owner publishes it on another site
+  before the first deploy.
+- Without a valid value (development, CI and synthetic hosts) the page shows no link and nothing in its place. The
+  link carries nothing from the shipment, the token or the page address.
+
 **Cleanups (PILOT-CLEANUPS-ENABLED, owner 2026-09-28).** The Worker runs:
 
 - **OPS-004 outbox retention:** `OutboxRetention__Enabled=true`, `DryRun=false`. It purges only old
@@ -556,9 +583,9 @@ Two further caveats:
      POLICY-VERSIONS-PER-ORG-2026-10-02, and the driver eligibility rules (documents and capacity per vehicle type)
      are in the file since GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20 (§4 "Driver eligibility rules");
    - the alert e-mail in `deploy/azure/pilot/observability.parameters.json`;
-   - `webTermsVersion` and `webPrivacyVersion` in `deploy/azure/pilot/web.parameters.json`: the version of the
-     terms in force, and `2026-12-11` for the approved privacy notice once it carries the controller data and its URL
-     and is published there (§4).
+   - `webTermsVersion`, `webPrivacyVersion` and `webPrivacyNoticeUrl` in `deploy/azure/pilot/web.parameters.json`:
+     the version of the terms in force, `2026-12-11` for the approved privacy notice once it carries the controller
+     data and its URL and is published there, and that `https://` URL, which public tracking links to (§4).
 
    Each file blocks the workflow while a placeholder remains or, in `apps.settings.json`, a driver eligibility rule
    is missing.
@@ -1423,9 +1450,11 @@ script:
     workload gets telemetry settings;
   - alert and workbook queries read no Application Insights table and no pseudonym or role kind;
   - the workflow stops in window 2 while `paquetenvia-telemetry-pseudonym-key-1` is missing.
-- **Accepted terms and privacy versions (P22, UI-001):** the web receives `PAQUETERIA_TERMS_VERSION` and
-  `PAQUETERIA_PRIVACY_VERSION` from `apps.bicep` parameters without a default (1 to 64 characters), no
-  other workload receives them, `web.parameters.json` is well formed, and the workflow checks and deploys it.
+- **Accepted terms and privacy versions and the privacy notice address (P22, UI-001,
+  TRK-PRIVACY-NOTICE-LINK-2026-12-24):** the web receives `PAQUETERIA_TERMS_VERSION` and
+  `PAQUETERIA_PRIVACY_VERSION` (1 to 64 characters) and `PAQUETERIA_PRIVACY_NOTICE_URL` (1 to 512) from
+  `apps.bicep` parameters without a default, no other workload receives them, `web.parameters.json` is well formed,
+  and the workflow checks and deploys it.
 - **API realtime dispatcher credential (P23, RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12):** with the PostgreSQL
   dispatcher on, the API maps `ConnectionStrings:PaqueteriaRealtime` from `pg-realtime-runtime-connection`; it never
   maps `ConnectionStrings:PaqueteriaWorker` or a Worker secret (the shared OBS-003 pseudonym key is not a Worker
