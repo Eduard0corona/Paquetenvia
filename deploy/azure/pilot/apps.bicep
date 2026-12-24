@@ -40,6 +40,14 @@ param webTermsVersion string
 @maxLength(64)
 param webPrivacyVersion string
 
+// TRK-PRIVACY-NOTICE-LINK-2026-12-24: address of the published privacy notice that public tracking links to. Owner
+// value from web.parameters.json (no default); env001_pilot_guards.py web-check refuses to deploy while it is
+// OWNER_DECISION_REQUIRED or not an absolute https:// address on a host name (no user, password or port), at most 512.
+@description('Published privacy notice address for PAQUETERIA_PRIVACY_NOTICE_URL on the web container (public tracking link).')
+@minLength(1)
+@maxLength(512)
+param webPrivacyNoticeUrl string
+
 @description('Versionless Key Vault key URIs from security.bicep.')
 param piiKeyUri string
 param dataProtectionKeyUri string
@@ -697,6 +705,11 @@ resource web 'Microsoft.App/containerApps@2025-07-01' = {
             {
               name: 'PAQUETERIA_PRIVACY_VERSION'
               value: webPrivacyVersion
+            }
+            // TRK-PRIVACY-NOTICE-LINK-2026-12-24: server-only, read by /track per request; an invalid value shows no link.
+            {
+              name: 'PAQUETERIA_PRIVACY_NOTICE_URL'
+              value: webPrivacyNoticeUrl
             }
           ]
           resources: {

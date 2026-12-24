@@ -2,7 +2,7 @@
 
 **Estado:** el [aviso de privacidad versión 2026-12-11](aviso-de-privacidad.md) está **aprobado por el owner** sin
 revisión de abogado (`GATE-007-PRIVACY-NOTICE-2026-12-11` en el decision log). Antes de tratar datos reales falta que el
-owner llene sus datos de responsable, lo publique en su URL y ponga esa versión en el despliegue. Los demás archivos de
+owner llene sus datos de responsable, lo publique en su URL y ponga esa versión y esa URL en el despliegue. Los demás archivos de
 esta carpeta siguen siendo **borradores** y no resuelven nada; ningún texto de términos y condiciones está vigente
 todavía.
 
@@ -54,7 +54,7 @@ Los redactó Claude para que los revise el abogado del owner. No son normativos:
 
 | Archivo | Contenido |
 | --- | --- |
-| [`aviso-de-privacidad.md`](aviso-de-privacidad.md) | **Aprobado (versión 2026-12-11).** Aviso integral del piloto, con su versión corta para la página de seguimiento y para WhatsApp. Faltan los datos del responsable y la URL |
+| [`aviso-de-privacidad.md`](aviso-de-privacidad.md) | **Aprobado (versión 2026-12-11).** Aviso integral del piloto, con su versión corta para la página de seguimiento y para WhatsApp (la página de seguimiento todavía no muestra la versión corta, solo el enlace al aviso). Faltan los datos del responsable y la URL |
 | [`aviso-de-privacidad-integral-borrador.md`](aviso-de-privacidad-integral-borrador.md) | Aviso integral: responsable, datos por tipo de titular, finalidades, fundamento, encargados y transferencias, ARCO, revocación, cookies, cambios y fuentes legales |
 | [`aviso-de-privacidad-simplificado-borrador.md`](aviso-de-privacidad-simplificado-borrador.md) | Tres avisos simplificados: asistente de órdenes, página de seguimiento y alta del repartidor |
 | [`reglas-de-retencion-borrador.md`](reglas-de-retencion-borrador.md) | Plazos propuestos por dato, con tabla y columna, justificación, método de borrado y qué existe hoy en el código; tablas de solo inserción; trabajo técnico pendiente |
@@ -145,10 +145,16 @@ decision log como historia y no resuelve la compuerta.
    `GATE-007-PRIVACY-NOTICE-2026-12-11`, y la verificación `gate-decision` de `tools/azr-001/env001_pilot_guards.py`
    imprime `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11` (`docs/operations/env-001-pilot/README.md` §1).
 2. Antes de tratar datos reales el owner llena en el aviso sus datos de responsable y su URL, lo publica en esa URL y
-   pone `2026-12-11` en `webPrivacyVersion` (`deploy/azure/pilot/web.parameters.json`, que el despliegue entrega como
-   `PAQUETERIA_PRIVACY_VERSION`), que hoy vale `OWNER_DECISION_REQUIRED`.
-3. El enlace de la página de seguimiento al aviso todavía está por construirse: un cambio de interfaz que pone en el
-   pie de esa página la versión corta de la sección 9 del aviso.
+   pone `2026-12-11` en `webPrivacyVersion` y esa URL en `webPrivacyNoticeUrl` (`deploy/azure/pilot/web.parameters.json`,
+   que el despliegue entrega como `PAQUETERIA_PRIVACY_VERSION` y `PAQUETERIA_PRIVACY_NOTICE_URL`); los dos valen hoy
+   `OWNER_DECISION_REQUIRED` y el despliegue se detiene mientras sigan así. Ninguna página de `paquetenvia.com` sirve el
+   aviso, así que se publica en otro sitio.
+3. Enlace de la página de seguimiento al aviso: construido por `TRK-PRIVACY-NOTICE-LINK-2026-12-24` (respuestas del
+   owner V2, W1, W2 y W3 del 2026-12-24). Todos los estados de la página terminan con un enlace «Aviso de privacidad»
+   que abre el aviso completo en la URL configurada. La dirección y el aviso pueden nombrar la marca (W2, excepción solo
+   para este enlace; GATE-001 sigue abierta). Por la respuesta W3 ("Solo el enlace"), la página **no** muestra la
+   versión corta de la sección 9 ("Para el pie de la página de seguimiento"), que necesitaría el nombre o razón social
+   del responsable y el correo de privacidad: queda pendiente y requiere otra decisión del owner.
 4. Trabajo técnico de retención y ARCO (reglas de retención, sección 6). Mientras no exista, las solicitudes ARCO y los
    borrados se atienden a mano (`GATE-007-PRIVACY-NOTICE-2026-12-11`).
 5. Perfiles de repartidor (MDM-001): por la respuesta U2 del owner (`GATE-007-DRIVER-PROFILES-2026-12-24`), el aviso

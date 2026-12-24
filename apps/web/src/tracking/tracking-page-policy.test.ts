@@ -111,3 +111,42 @@ describe("public tracking neutral branding", () => {
     expect(contract).toContain("heading: Seguimiento de envío");
   });
 });
+
+// TRK-PRIVACY-NOTICE-LINK-2026-12-24 (owner answers V2, W1, W2 and W3).
+describe("public tracking privacy notice link", () => {
+  it("reads the owner-set address on the server per request, never at build time", () => {
+    const page = read("src/app/track/page.tsx");
+    expect(page).toContain('export const dynamic = "force-dynamic";');
+    expect(page).toContain("resolvePublicTrackingPrivacyNoticeUrl(\n    process.env.PAQUETERIA_PRIVACY_NOTICE_URL,\n  )");
+    expect(page).toContain("<PublicTrackingShell privacyNoticeUrl={privacyNoticeUrl} />");
+    const files = [
+      ...sources(resolve(process.cwd(), "src/tracking")),
+      resolve(process.cwd(), "src/app/track/page.tsx"),
+      resolve(process.cwd(), "next.config.ts"),
+    ];
+    for (const file of files) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(/NEXT_PUBLIC_[A-Z_]*PRIVACY/);
+    }
+    for (const file of sources(resolve(process.cwd(), "src/tracking"))) {
+      expect(readFileSync(file, "utf8"), file).not.toContain("process.env.PAQUETERIA_PRIVACY_NOTICE_URL");
+    }
+  });
+
+  it("is wired from the owner parameter to the web container and stops the pilot deploy until it is set", () => {
+    const parameters = JSON.parse(read("../../deploy/azure/pilot/web.parameters.json")) as {
+      parameters: Record<string, { value: string }>;
+    };
+    expect(parameters.parameters.webPrivacyNoticeUrl.value).toBe("OWNER_DECISION_REQUIRED");
+    const bicep = read("../../deploy/azure/pilot/apps.bicep");
+    expect(bicep).toContain("@maxLength(512)\nparam webPrivacyNoticeUrl string\n");
+    expect(bicep).toContain("name: 'PAQUETERIA_PRIVACY_NOTICE_URL'\n              value: webPrivacyNoticeUrl\n");
+  });
+
+  it("follows the AI-07 public tracking privacy notice contract", () => {
+    const aiSeven = read("../../docs/normative/v0.6/specs/AI-07_UI_CONTRACTS.yaml");
+    const contract = aiSeven.slice(aiSeven.indexOf("  public_tracking:"), aiSeven.indexOf("  csv_order_import:"));
+    expect(contract).toContain("- privacy notice link (see privacy_notice)");
+    expect(contract).toContain("decision: TRK-PRIVACY-NOTICE-LINK-2026-12-24");
+    expect(contract).toContain('whose text is exactly "Aviso de privacidad"');
+  });
+});

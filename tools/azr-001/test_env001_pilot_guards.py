@@ -648,50 +648,97 @@ class ObservabilityParametersTests(unittest.TestCase):
 
 
 class WebParametersTests(unittest.TestCase):
-    """UI-001: the accepted terms/privacy versions are owner values (with the approved notice, GATE-007);
-    the file carries exactly those two, in the AI-05 format, and the deploy fails closed without them."""
+    """UI-001: the accepted terms/privacy versions are owner values (with the approved notice, GATE-007), in the AI-05
+    format. TRK-PRIVACY-NOTICE-LINK-2026-12-24 (owner answers V2, W1, W2): so is the address of the published privacy
+    notice that public tracking links to. The file carries exactly those three and the deploy fails closed without them."""
+
+    NOTICE = "https://avisos.example.com/privacidad"
 
     @staticmethod
     def document(**parameters):
         return {"$schema": "x", "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in parameters.items()}}
 
+    def owner_values(self, **overrides):
+        values = {"webTermsVersion": "2026-10-01", "webPrivacyVersion": "2026-12-11", "webPrivacyNoticeUrl": self.NOTICE}
+        values.update(overrides)
+        return self.document(**{k: v for k, v in values.items() if v is not ...})
+
     def test_repository_parameters_are_well_formed_but_await_the_owner(self):
         document = json.loads((REPO_ROOT / guards.WEB_PARAMETERS_FILE).read_text(encoding="utf-8"))
-        self.assertEqual({"webTermsVersion", "webPrivacyVersion"}, set(document["parameters"]))
-        for name in ("webTermsVersion", "webPrivacyVersion"):
+        self.assertEqual({"webTermsVersion", "webPrivacyVersion", "webPrivacyNoticeUrl"}, set(document["parameters"]))
+        for name in ("webTermsVersion", "webPrivacyVersion", "webPrivacyNoticeUrl"):
             self.assertEqual(guards.OWNER_SENTINEL, document["parameters"][name]["value"])
         self.assertEqual([], guards.validate_web_parameters(document, allow_sentinel=True))
         failures = guards.validate_web_parameters(document, allow_sentinel=False)
-        self.assertEqual(2, len(failures), failures)
+        self.assertEqual(3, len(failures), failures)
         self.assertTrue(any("PAQUETERIA_TERMS_VERSION" in f and guards.OWNER_SENTINEL in f for f in failures), failures)
         self.assertTrue(any("PAQUETERIA_PRIVACY_VERSION" in f and guards.OWNER_SENTINEL in f for f in failures), failures)
+        self.assertTrue(any("PAQUETERIA_PRIVACY_NOTICE_URL" in f and guards.OWNER_SENTINEL in f for f in failures), failures)
 
     def test_versions_in_the_ai05_format_pass(self):
         for terms, privacy in (("2026-10-01", "2026-10-01"), ("terminos.v1", "aviso_privacidad-v1"), ("A" * 64, "z"), ("1", "a.B_c-9")):
             with self.subTest(terms=terms, privacy=privacy):
                 self.assertEqual([], guards.validate_web_parameters(
-                    self.document(webTermsVersion=terms, webPrivacyVersion=privacy), allow_sentinel=False))
+                    self.owner_values(webTermsVersion=terms, webPrivacyVersion=privacy), allow_sentinel=False))
+
+    def test_https_notice_addresses_pass(self):
+        longest = "https://example.com/" + "a" * (512 - len("https://example.com/"))
+        for url in (self.NOTICE, "https://example.com", "https://EXAMPLE.com/Aviso",
+                    "https://docs.example.org/d/abc_123-x/view?usp=sharing", "https://example.com/aviso#seccion-9",
+                    "https://xn--espaol-zwa.example.mx/aviso", "https://example.com/aviso%20v2", longest,
+                    # W2: the GATE-001 exception for this link only; the address may name the commercial name.
+                    "https://paquetenvia.com/aviso-de-privacidad"):
+            with self.subTest(url=url):
+                self.assertEqual([], guards.validate_web_parameters(self.owner_values(webPrivacyNoticeUrl=url),
+                                                                    allow_sentinel=False))
+
+    def test_unsafe_or_malformed_notice_addresses_fail(self):
+        longest = "https://example.com/" + "a" * (512 - len("https://example.com/"))
+        for url in ("", longest + "a", "http://example.com/aviso", "HTTPS://example.com/aviso", "javascript:alert(1)",
+                    "JavaScript://example.com/%0aalert(1)", "data:text/html,aviso", "mailto:privacidad@example.com",
+                    "ftp://example.com/aviso", "//example.com/aviso", "/aviso-de-privacidad", "example.com/aviso",
+                    "https:example.com/aviso", "https:/example.com/aviso", "https:///example.com/aviso",
+                    "https://user:secret@example.com/aviso", "https://user@example.com/aviso",
+                    "https://example.com@evil.example/aviso", "https://example.com:8443/aviso", "https://localhost/aviso",
+                    "https://[::1]/aviso", "https://-example.com/aviso", "https://example-.com/aviso",
+                    "https://example..com/aviso", "https://example.com./aviso", "https://exa_mple.com/aviso",
+                    "https://avíso.example.com/aviso", " https://example.com/aviso", "https://example.com/aviso ",
+                    "https://example.com/aviso\n", "https://example.com/av\tiso", "https://example.com/av iso",
+                    "https://example.com/av\x00iso", "https://example.com/av\x7fiso", "https://example.com/av\xa0iso",
+                    "https://example.com/año", 'https://example.com/"aviso"', "https://example.com/'aviso'",
+                    "https://example.com/<aviso>",
+                    "https://example.com\\aviso", "https://example.com/a\\viso", "https://example.com/`aviso`"):
+            with self.subTest(url=url):
+                failures = guards.validate_web_parameters(self.owner_values(webPrivacyNoticeUrl=url), allow_sentinel=True)
+                self.assertEqual(1, len(failures), failures)
+                self.assertIn("webPrivacyNoticeUrl (PAQUETERIA_PRIVACY_NOTICE_URL) must be an absolute https:// address",
+                              failures[0])
 
     def test_malformed_missing_or_unexpected_values_fail(self):
         good = "2026-10-01"
         cases = {
-            "empty terms": self.document(webTermsVersion="", webPrivacyVersion=good),
-            "empty privacy": self.document(webTermsVersion=good, webPrivacyVersion=""),
-            "65 characters": self.document(webTermsVersion="a" * 65, webPrivacyVersion=good),
-            "space": self.document(webTermsVersion="v 1", webPrivacyVersion=good),
-            "padded": self.document(webTermsVersion=good, webPrivacyVersion=" 2026-10-01"),
-            "trailing newline": self.document(webTermsVersion="2026-10-01\n", webPrivacyVersion=good),
-            "slash": self.document(webTermsVersion="2026/10/01", webPrivacyVersion=good),
-            "colon": self.document(webTermsVersion=good, webPrivacyVersion="v:1"),
-            "non-ascii": self.document(webTermsVersion="términos-1", webPrivacyVersion=good),
-            "plus": self.document(webTermsVersion="v1+2", webPrivacyVersion=good),
-            "missing privacy": self.document(webTermsVersion=good),
-            "missing terms": self.document(webPrivacyVersion=good),
-            "number": self.document(webTermsVersion=20261001, webPrivacyVersion=good),
-            "null": self.document(webTermsVersion=None, webPrivacyVersion=good),
-            "unknown parameter": self.document(webTermsVersion=good, webPrivacyVersion=good, webPricingVersion=good),
-            "extra key": {"parameters": {"webTermsVersion": {"value": good, "reference": "x"}, "webPrivacyVersion": {"value": good}}},
-            "not a parameters file": {"webTermsVersion": good, "webPrivacyVersion": good},
+            "empty terms": self.owner_values(webTermsVersion=""),
+            "empty privacy": self.owner_values(webPrivacyVersion=""),
+            "65 characters": self.owner_values(webTermsVersion="a" * 65),
+            "space": self.owner_values(webTermsVersion="v 1"),
+            "padded": self.owner_values(webPrivacyVersion=" 2026-10-01"),
+            "trailing newline": self.owner_values(webTermsVersion="2026-10-01\n"),
+            "slash": self.owner_values(webTermsVersion="2026/10/01"),
+            "colon": self.owner_values(webPrivacyVersion="v:1"),
+            "non-ascii": self.owner_values(webTermsVersion="términos-1"),
+            "plus": self.owner_values(webTermsVersion="v1+2"),
+            "missing privacy": self.owner_values(webPrivacyVersion=...),
+            "missing terms": self.owner_values(webTermsVersion=...),
+            "missing notice address": self.owner_values(webPrivacyNoticeUrl=...),
+            "number": self.owner_values(webTermsVersion=20261001),
+            "null": self.owner_values(webTermsVersion=None),
+            "null notice address": self.owner_values(webPrivacyNoticeUrl=None),
+            "unknown parameter": self.owner_values(webPricingVersion=good),
+            "extra key": {"parameters": {"webTermsVersion": {"value": good, "reference": "x"}, "webPrivacyVersion": {"value": good},
+                                         "webPrivacyNoticeUrl": {"value": self.NOTICE}}},
+            "extra key on the notice address": {"parameters": {"webTermsVersion": {"value": good}, "webPrivacyVersion": {"value": good},
+                                                               "webPrivacyNoticeUrl": {"value": self.NOTICE, "reference": "x"}}},
+            "not a parameters file": {"webTermsVersion": good, "webPrivacyVersion": good, "webPrivacyNoticeUrl": self.NOTICE},
         }
         for name, document in cases.items():
             with self.subTest(name=name):
@@ -700,10 +747,26 @@ class WebParametersTests(unittest.TestCase):
     def test_the_sentinel_never_passes_the_deploy_check(self):
         for value in (guards.OWNER_SENTINEL, "owner_decision_required", " OWNER_DECISION_REQUIRED "):
             with self.subTest(value=value):
-                failures = guards.validate_web_parameters(
-                    self.document(webTermsVersion=value, webPrivacyVersion="2026-10-01"), allow_sentinel=False)
+                failures = guards.validate_web_parameters(self.owner_values(webTermsVersion=value), allow_sentinel=False)
                 self.assertEqual(1, len(failures), failures)
                 self.assertIn("PAQUETERIA_TERMS_VERSION", failures[0])
+                failures = guards.validate_web_parameters(self.owner_values(webPrivacyNoticeUrl=value), allow_sentinel=False)
+                self.assertEqual(1, len(failures), failures)
+                self.assertIn("webPrivacyNoticeUrl (PAQUETERIA_PRIVACY_NOTICE_URL) still awaits an owner decision", failures[0])
+                self.assertEqual([], guards.validate_web_parameters(self.owner_values(webPrivacyNoticeUrl=value),
+                                                                    allow_sentinel=True))
+
+    def test_the_web_parameter_and_the_web_page_share_one_notice_address_pattern(self):
+        """apps/web resolvePublicTrackingPrivacyNoticeUrl and this guard must accept the same addresses."""
+        source = (REPO_ROOT / "apps/web/src/tracking/contracts/public-tracking-privacy-notice.ts").read_text(encoding="utf-8")
+        web_pattern = re.search(r"const privacyNoticeUrlPattern =\s*/(.+)/;", source)
+        self.assertIsNotNone(web_pattern, "web pattern not found")
+        # The JavaScript literal escapes `/` in the scheme and leaves the `[` inside the character class unescaped;
+        # Python escapes that `[` and ends with \Z instead of $.
+        self.assertEqual(guards.PRIVACY_NOTICE_URL.pattern.replace("\\[", "[").removesuffix("\\Z"),
+                         web_pattern.group(1).replace("\\/", "/").removesuffix("$"))
+        self.assertIn("publicTrackingPrivacyNoticeUrlMaxLength = 512;", source)
+        self.assertEqual(512, guards.PRIVACY_NOTICE_URL_MAX_LENGTH)
 
     def test_cli_stops_for_the_owner_decision(self):
         result = subprocess.run([sys.executable, guards.__file__, "web-check", "--file",
@@ -711,6 +774,7 @@ class WebParametersTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("STOP_FOR_OWNER_DECISION: webTermsVersion (PAQUETERIA_TERMS_VERSION)", result.stdout)
         self.assertIn("STOP_FOR_OWNER_DECISION: webPrivacyVersion (PAQUETERIA_PRIVACY_VERSION)", result.stdout)
+        self.assertIn("STOP_FOR_OWNER_DECISION: webPrivacyNoticeUrl (PAQUETERIA_PRIVACY_NOTICE_URL)", result.stdout)
         self.assertIn("ENV001_WEB_VERSIONS=FAIL", result.stdout)
         allowed = subprocess.run([sys.executable, guards.__file__, "web-check", "--allow-owner-sentinel", "--file",
                                   str(REPO_ROOT / guards.WEB_PARAMETERS_FILE)], capture_output=True, text=True)
@@ -719,7 +783,7 @@ class WebParametersTests(unittest.TestCase):
     def test_cli_passes_owner_values_and_fails_on_unreadable_files(self):
         with tempfile.TemporaryDirectory(prefix="env001-web-") as directory:
             path = Path(directory) / "web.parameters.json"
-            path.write_text(json.dumps(self.document(webTermsVersion="2026-10-01", webPrivacyVersion="2026-10-01")), encoding="utf-8")
+            path.write_text(json.dumps(self.owner_values()), encoding="utf-8")
             ok = subprocess.run([sys.executable, guards.__file__, "web-check", "--file", str(path)], capture_output=True, text=True)
             self.assertEqual(0, ok.returncode, ok.stdout)
             self.assertIn("ENV001_WEB_VERSIONS=PASS", ok.stdout)
@@ -2597,6 +2661,28 @@ class TemplateGuardTests(unittest.TestCase):
         def no_max_length(t):
             del t["apps"]["parameters"]["webPrivacyVersion"]["maxLength"]
         self.assert_fails(22, self.context(no_max_length), "webPrivacyVersion as a string parameter")
+
+        def notice_default(t):
+            t["apps"]["parameters"]["webPrivacyNoticeUrl"]["defaultValue"] = "https://avisos.example.com/privacidad"
+        self.assert_fails(22, self.context(notice_default), "webPrivacyNoticeUrl as a string parameter (minLength 1, maxLength 512)")
+
+        def notice_too_long(t):
+            t["apps"]["parameters"]["webPrivacyNoticeUrl"]["maxLength"] = 2048
+        self.assert_fails(22, self.context(notice_too_long), "webPrivacyNoticeUrl as a string parameter")
+
+        def notice_literal(t):
+            env = web(t)["properties"]["template"]["containers"][0]["env"]
+            next(e for e in env if e["name"] == "PAQUETERIA_PRIVACY_NOTICE_URL")["value"] = "https://avisos.example.com/privacidad"
+        self.assert_fails(22, self.context(notice_literal), "PAQUETERIA_PRIVACY_NOTICE_URL from parameters('webPrivacyNoticeUrl')")
+
+        def notice_dropped(t):
+            container = web(t)["properties"]["template"]["containers"][0]
+            container["env"] = [e for e in container["env"] if e["name"] != "PAQUETERIA_PRIVACY_NOTICE_URL"]
+        self.assert_fails(22, self.context(notice_dropped), "PAQUETERIA_PRIVACY_NOTICE_URL")
+
+        def notice_on_the_api(t):
+            t["apps"]["variables"]["productionEnv"].append({"name": "PAQUETERIA_PRIVACY_NOTICE_URL", "value": "x"})
+        self.assert_fails(22, self.context(notice_on_the_api), "must not receive PAQUETERIA_PRIVACY_NOTICE_URL")
 
         def literal_value(t):
             env = web(t)["properties"]["template"]["containers"][0]["env"]

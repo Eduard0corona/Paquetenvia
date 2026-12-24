@@ -1,5 +1,27 @@
 # Changelog
 
+## Enlace «Aviso de privacidad» en la página pública de seguimiento (TRK-PRIVACY-NOTICE-LINK-2026-12-24) — 2026-12-24
+
+- Respuestas literales del project owner (ronda V, pregunta V2, y sus preguntas de seguimiento W1, W2 y W3 de la ronda
+  W, hechas y contestadas el 2026-12-24), registradas en `decision-log.md` con el contexto de cada ronda que toca a V2,
+  las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: V2 "Construirlo ya
+  (Recommended)", W1 "Detener el despliegue (Recommended)", W2 "Permitirlo para el aviso (Recommended)" y W3 "Solo el
+  enlace (Recommended)". Tipo `Privacy decision`: no resuelve ni acota ninguna compuerta; GATE-007 sigue resuelta por
+  GATE-007-PRIVACY-NOTICE-2026-12-11 y GATE-001 sigue abierta.
+- En `specs/AI-07_UI_CONTRACTS.yaml`, `public_tracking` agrega a `show` el enlace al aviso de privacidad, a `branding`
+  la excepción de W2 y un bloque `privacy_notice`: todos los estados de la página terminan con un solo enlace cuyo texto
+  es «Aviso de privacidad», que abre en una pestaña nueva (`rel="noopener noreferrer"`) el aviso aprobado en la dirección
+  donde el owner lo publica. No se muestra la versión corta de la sección 9 del aviso (W3).
+- La dirección es el ajuste de servidor `PAQUETERIA_PRIVACY_NOTICE_URL`, que la página lee en cada solicitud; en el
+  piloto sale del nuevo valor del owner `webPrivacyNoticeUrl` de `deploy/azure/pilot/web.parameters.json` (parámetro de
+  `apps.bicep` sin valor por omisión, sólo para el contenedor web). Debe ser una dirección `https://` absoluta en un
+  nombre de host, sin usuario, contraseña ni puerto, de hasta 512 caracteres. Mientras valga OWNER_DECISION_REQUIRED o
+  sea inválida, el despliegue del piloto se detiene antes de tocar Azure, igual que `webPrivacyVersion` (W1). Sin valor
+  válido, la página no muestra el enlace.
+- La dirección y el aviso pueden nombrar la marca comercial; el texto del enlace no la nombra y el resto de la página
+  sigue neutro (W2). El enlace no lleva nada del envío, del token ni de la dirección de la página.
+- Sin cambios en la API (AI-05), AI-04, AI-24, SQL, roles, migraciones ni en el texto del aviso de privacidad.
+
 ## «Enviar por WhatsApp» en el enlace de seguimiento de la orden (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24) — 2026-12-24
 
 - Respuestas literales del project owner (ronda V, pregunta V3, y ronda W, preguntas W4 y W5, hechas y contestadas el

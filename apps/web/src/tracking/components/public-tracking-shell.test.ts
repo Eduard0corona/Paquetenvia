@@ -37,28 +37,30 @@ function state(
   };
 }
 
+const token = "A".repeat(43);
+
 /** Renders the shell as the browser does once the token was read from the URL. */
-function renderInBrowser(current: PublicTrackingState): string {
+function renderInBrowser(current: PublicTrackingState, privacyNoticeUrl: string | null): string {
   tracking.state = current;
-  vi.stubGlobal("window", { location: { pathname: `/track/${"A".repeat(43)}` } });
+  vi.stubGlobal("window", { location: { pathname: `/track/${token}` } });
   try {
-    return renderToStaticMarkup(createElement(PublicTrackingShell));
+    return renderToStaticMarkup(createElement(PublicTrackingShell, { privacyNoticeUrl }));
   } finally {
     vi.unstubAllGlobals();
   }
 }
 
 /** Every view a recipient can reach, the server-rendered loading view included. */
-function everyView(): Record<string, string> {
+function everyView(privacyNoticeUrl: string | null = null): Record<string, string> {
   tracking.state = state("loading");
   return {
-    "server loading": renderToStaticMarkup(createElement(PublicTrackingShell)),
-    loading: renderInBrowser(state("loading")),
-    "not found": renderInBrowser(state("not-found")),
-    unavailable: renderInBrowser(state("unavailable")),
-    "rate limited": renderInBrowser(state("rate-limited")),
-    tracking: renderInBrowser(state("tracking", true)),
-    "unavailable with snapshot": renderInBrowser(state("unavailable", true)),
+    "server loading": renderToStaticMarkup(createElement(PublicTrackingShell, { privacyNoticeUrl })),
+    loading: renderInBrowser(state("loading"), privacyNoticeUrl),
+    "not found": renderInBrowser(state("not-found"), privacyNoticeUrl),
+    unavailable: renderInBrowser(state("unavailable"), privacyNoticeUrl),
+    "rate limited": renderInBrowser(state("rate-limited"), privacyNoticeUrl),
+    tracking: renderInBrowser(state("tracking", true), privacyNoticeUrl),
+    "unavailable with snapshot": renderInBrowser(state("unavailable", true), privacyNoticeUrl),
   };
 }
 
@@ -103,6 +105,65 @@ describe("public tracking shell branding", () => {
       expect(markup, view).toContain(
         '<p class="trackingHeading">Marca validada</p><p class="trackingEyebrow">Seguimiento de envío</p>',
       );
+    }
+  });
+});
+
+// TRK-PRIVACY-NOTICE-LINK-2026-12-24 (owner answers V2, W1, W2 and W3): only the
+// «Aviso de privacidad» link, in every view, to the configured address.
+describe("public tracking privacy notice link", () => {
+  const noticeUrl = "https://avisos.example.com/privacidad";
+  const link =
+    '<footer class="trackingFooter"><a href="https://avisos.example.com/privacidad" target="_blank" rel="noopener noreferrer">Aviso de privacidad</a></footer>';
+
+  it("closes every view with the same link to the configured notice", () => {
+    for (const [view, markup] of Object.entries(everyView(noticeUrl))) {
+      expect(markup, view).toContain(link);
+      expect(occurrences(markup, "Aviso de privacidad"), view).toBe(1);
+      expect(occurrences(markup, "trackingFooter"), view).toBe(1);
+      expect(markup.endsWith(`${link}</section></main>`) || markup.endsWith(`${link}</article></main>`), view).toBe(true);
+    }
+  });
+
+  it("carries nothing from the shipment, the token or the page address", () => {
+    for (const [view, markup] of Object.entries(everyView(noticeUrl))) {
+      const footer = markup.slice(markup.indexOf('<footer class="trackingFooter">'));
+      expect(footer.startsWith(link), view).toBe(true);
+      expect(footer.slice(link.length), view).toMatch(/^(?:<\/(?:section|article|main)>)+$/);
+      expect(footer, view).not.toContain(token);
+      expect(footer, view).not.toContain(projection.public_id);
+      expect(footer, view).not.toContain("/track");
+    }
+  });
+
+  it("shows no link and no other text when no address is configured", () => {
+    for (const [view, markup] of Object.entries(everyView(null))) {
+      expect(markup, view).not.toContain("trackingFooter");
+      expect(markup, view).not.toContain("Aviso de privacidad");
+      expect(markup, view).not.toContain('target="_blank"');
+    }
+  });
+
+  it("never puts an unsafe address in the href", () => {
+    for (const value of [
+      "OWNER_DECISION_REQUIRED",
+      "javascript:alert(1)",
+      "http://avisos.example.com/privacidad",
+      "https://user:secret@avisos.example.com/privacidad",
+      "/aviso-de-privacidad",
+    ]) {
+      for (const [view, markup] of Object.entries(everyView(value))) {
+        expect(markup, `${view} ${value}`).not.toContain("trackingFooter");
+        expect(markup, `${view} ${value}`).not.toContain(value);
+      }
+    }
+  });
+
+  it("keeps the page itself neutral when the notice address names the commercial name (W2)", () => {
+    const branded = "https://paquetenvia.com/aviso-de-privacidad";
+    for (const [view, markup] of Object.entries(everyView(branded))) {
+      expect(markup, view).toContain(`<a href="${branded}" target="_blank" rel="noopener noreferrer">Aviso de privacidad</a>`);
+      expect(markup.replace(branded, ""), view).not.toMatch(/paquetenv/i);
     }
   });
 });

@@ -14,10 +14,24 @@ import {
   formatPublicTrackingEstimatedWindow,
   formatPublicTrackingTimestamp,
 } from "../contracts/public-tracking-formatters";
+import {
+  publicTrackingPrivacyNoticeLabel,
+  resolvePublicTrackingPrivacyNoticeUrl,
+} from "../contracts/public-tracking-privacy-notice";
 import { parsePublicTrackingPathname } from "../routing/public-tracking-route";
 import { usePublicTracking } from "../state/use-public-tracking";
 
-export function PublicTrackingShell() {
+export interface PublicTrackingShellProps {
+  /**
+   * The privacy notice address the /track page read and validated on the
+   * server (resolvePublicTrackingPrivacyNoticeUrl), or `null` for no link.
+   */
+  readonly privacyNoticeUrl: string | null;
+}
+
+export function PublicTrackingShell({
+  privacyNoticeUrl,
+}: Readonly<PublicTrackingShellProps>) {
   const [token] = useState<string | null | undefined>(() => {
     if (typeof window === "undefined") return undefined;
     const route = parsePublicTrackingPathname(window.location.pathname);
@@ -41,6 +55,7 @@ export function PublicTrackingShell() {
         <section className="trackingCard">
           <TrackingHeading brand={brand} />
           <h1>Consultando tu envío…</h1>
+          <PrivacyNotice url={privacyNoticeUrl} />
         </section>
       </main>
     );
@@ -63,6 +78,7 @@ export function PublicTrackingShell() {
             Reintentar
           </button>
           <Support url={supportUrl} />
+          <PrivacyNotice url={privacyNoticeUrl} />
         </section>
       </main>
     );
@@ -76,6 +92,7 @@ export function PublicTrackingShell() {
           <h1>No pudimos encontrar este seguimiento.</h1>
           <p>Revisa el enlace o solicita uno nuevo.</p>
           <Support url={supportUrl} />
+          <PrivacyNotice url={privacyNoticeUrl} />
         </section>
       </main>
     );
@@ -148,6 +165,7 @@ export function PublicTrackingShell() {
         </section>
 
         <Support url={supportUrl} />
+        <PrivacyNotice url={privacyNoticeUrl} />
       </article>
     </main>
   );
@@ -182,6 +200,24 @@ function Support({ url }: Readonly<{ url: string | null }>) {
         </a>
       )}
     </section>
+  );
+}
+
+/**
+ * TRK-PRIVACY-NOTICE-LINK-2026-12-24: the same static link closes every view,
+ * so the not-found experience stays identical whatever the cause. It opens the
+ * full notice in a new tab and never passes the tracking address on. The
+ * address is checked again here, so nothing else ever reaches the href.
+ */
+function PrivacyNotice({ url }: Readonly<{ url: string | null }>) {
+  const href = resolvePublicTrackingPrivacyNoticeUrl(url);
+  if (href === null) return null;
+  return (
+    <footer className="trackingFooter">
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {publicTrackingPrivacyNoticeLabel}
+      </a>
+    </footer>
   );
 }
 
