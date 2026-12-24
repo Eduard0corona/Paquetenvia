@@ -53,14 +53,24 @@ con ID que empiece por `GATE-007-` / `GATE-012-` y columna Type exactamente `Gat
 `Gate scoping` (README §1; `env001_pilot_guards.py`, `validate_gate_decision`).
 
 - GATE-012: ya existe `GATE-012-PILOT-SCOPE` (Type `Gate scoping`, 2026-09-28). Úsala tal cual.
-- GATE-007: **hoy no existe ninguna fila válida**. La única es `GATE-007-PRIVACY-DRAFT`
-  (Type `Legal process decision`), que el validador rechaza explícitamente.
+- GATE-007: ya existe `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11): aprobaste el aviso
+  de privacidad `docs/legal/aviso-de-privacidad.md`, versión 2026-12-11. Úsala tal cual:
+  `env001_pilot_guards.py gate-decision --gate 007 --decision-id GATE-007-PRIVACY-NOTICE-2026-12-11` imprime
+  `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. `GATE-007-PRIVACY-DRAFT` (Type `Legal process decision`)
+  queda en el decision log como historia y el validador la rechaza; también rechaza
+  `GATE-007-DRIVER-PROFILES-2026-12-24`, que no es una resolución.
+- Perfiles de repartidor: por tu respuesta U2 (`GATE-007-DRIVER-PROFILES-2026-12-24`), el aviso aprobado cuenta como
+  GATE-007 cerrado para que el personal de la plataforma cargue el perfil del repartidor (negocio, ciudad, tipo de
+  vehículo y estado). Al cargarlos usas `master-data-gate ... --gate-007-closed` y `--allow-real-driver-profiles`; cada
+  repartidor va con su `sub` de AuthCenter y ya debe ser un usuario ACTIVE con membresía DRIVER ACTIVE de la
+  organización (README §6.8, en inglés).
 
-> **Pregunta abierta (bloqueante):** ¿cuál será la fila GATE-007 (aviso de privacidad aprobado por tu
-> abogado, o un scoping explícito para el piloto) y con qué ID? Sin ella, el job `deploy` se detiene
-> antes de iniciar sesión en Azure. Agregarla toca `docs/normative/**`: requiere PR con la decisión
-> registrada y mantener `CHECKSUMS_SHA256.txt` y `MANIFEST.json` sincronizados
-> (`python3 docs/normative/v0.6/tools/validate_contracts.py` → `VALIDATION_OK`), según `CLAUDE.md`.
+> **Antes de datos reales:** llena en el aviso tus datos de responsable (nombre o razón social, domicilio y correo de
+> privacidad) y su URL, publícalo en esa URL y pon `2026-12-11` como versión del aviso (`PAQUETERIA_PRIVACY_VERSION`,
+> paso 6.1). El enlace de la página de seguimiento al aviso todavía está por construirse. El aviso deja apagados la
+> ubicación del repartidor (DRV-003), sus documentos (DRV-DOC-001), las llamadas enmascaradas (VOICE-001), los avisos
+> al destinatario (NTF) y la geocodificación con un proveedor: encender cualquiera exige una versión nueva del aviso y
+> su propia fila en el decision log.
 
 ### 0.2 Valores de negocio en `deploy/azure/pilot/apps.settings.json`
 
@@ -84,8 +94,11 @@ propónmelos (Recommended)", H2 "Aprobar la tabla (Recommended)" y H3 "Aprobar l
 | `WALKER` (a pie) | 2 | 5 kg | 5 kg | 45 × 40 × 30 cm | no | INE |
 
 - **La API arranca, pero todavía no se puede asignar a ningún repartidor real.** La tarea DRV-DOC-001 (tu decisión
-  DRV-DOC-001-IN-PERSON-2026-11-02: despacho registra en persona, sin fotos ni copias) queda apagada en el piloto hasta
-  que registres GATE-007; mientras tanto cada repartidor recibe `REQUIRED_DOCUMENT_MISSING`.
+  DRV-DOC-001-IN-PERSON-2026-11-02: despacho registra en persona, sin fotos ni copias) queda apagada en el piloto: el
+  aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) no recaba documentos del repartidor, y encenderla exige una
+  versión nueva del aviso y su propia fila. Decidiste (respuesta U1, 2026-12-24) que en el piloto con repartidores
+  propios de cada negocio la plataforma no exige ni registra documentos y el negocio responde por su repartidor; hasta
+  que llegue el cambio de código que aplica U1, cada repartidor sigue rechazado con `REQUIRED_DOCUMENT_MISSING`.
 - **Pickup cuenta como `VAN` y bici de carga como `BICYCLE`** (H2); no hay otros tipos de vehículo.
 - **Para operación: los límites se aplican a cada pedido.** Cada pedido se compara solo, con todos sus paquetes;
   nadie suma los pedidos que ya lleva un repartidor ni los de una ruta. Despacho decide cuántos pedidos lleva cada
@@ -93,7 +106,8 @@ propónmelos (Recommended)", H2 "Aprobar la tabla (Recommended)" y H3 "Aprobar l
   tomar.
 - Todos los documentos llevan fecha de vencimiento (no hay `NonExpiringDocumentTypes`); a una licencia permanente de
   Sinaloa se le pone como fecha de revisión el día de revisión + 12 meses (tu respuesta Y5, "Cada año"). Sin
-  antecedentes penales (`BACKGROUND_CHECK`) por ahora (se decide con GATE-007 y GATE-008).
+  antecedentes penales (`BACKGROUND_CHECK`) por ahora: H3 lo dejó para GATE-007 y GATE-008, y el aviso aprobado no
+  recaba documentos del repartidor, así que pedirlos exige una versión nueva del aviso y su propia fila.
 - Los números de paquetes de moto, auto, bici y a pie, y el peso y tamaño a pie, son supuestos sin fuente; se ajustan
   después con la operación real. El seguro es política tuya (GATE-009 sigue abierto); si contratas una póliza de
   flotilla se quita.
@@ -300,9 +314,9 @@ En la misma pantalla del environment → *Environment variables → Add variable
 | `PILOT_BUDGET_EMAILS` | No | Correos extra separados por coma, sin espacios (`<CORREO1>,<CORREO2>`). Los Owners del grupo siempre reciben el aviso. | `^[A-Za-z0-9._%+@,-]+$` |
 | `PILOT_TRACKING_SUPPORT_URL` | No | URL `https://` de soporte en el tracking público. **Déjala vacía mientras siga abierto GATE-001** (por defecto no hay enlace y la compilación rechaza un enlace con la marca) | `^https://[A-Za-z0-9./_-]+$` |
 | `PILOT_GATE_012_DECISION` | Sí | `GATE-012-PILOT-SCOPE` | fila válida en `decision-log.md` |
-| `PILOT_GATE_007_DECISION` | Sí | `<ID_FILA_GATE-007>` (ver 0.1; hoy no existe) | fila válida en `decision-log.md`; `GATE-007-PRIVACY-DRAFT` se rechaza |
+| `PILOT_GATE_007_DECISION` | Sí | `GATE-007-PRIVACY-NOTICE-2026-12-11` (ver 0.1) | fila válida en `decision-log.md`; `GATE-007-PRIVACY-DRAFT` se rechaza |
 | `PILOT_POSTGRES_SERVER_NAME` | No | **No la crees ahora.** Vacía (o sin crear) significa el primer servidor de la base. Solo se llena después de una restauración real, con el nombre que imprime el comando (paso 7.7) | vacía, o el nombre del primer servidor seguido de partes `-` en minúsculas y números (máximo 63 caracteres), y el servidor debe existir |
-| `PILOT_MASTER_DATA_LOADS` | No | **No la crees ahora.** Vacía (o sin crear) equivale a `disabled`. Ponla en `enabled` solo mientras vayas a cargar datos maestros (zonas, tarifas y, tras GATE-007, perfiles de repartidor) y regrésala a `disabled` al terminar (README §6.8, en inglés) | vacía, `enabled` o `disabled`; cualquier otro valor detiene el deploy |
+| `PILOT_MASTER_DATA_LOADS` | No | **No la crees ahora.** Vacía (o sin crear) equivale a `disabled`. Ponla en `enabled` solo mientras vayas a cargar datos maestros (zonas, tarifas y perfiles de repartidor, paso 0.1) y regrésala a `disabled` al terminar (README §6.8, en inglés) | vacía, `enabled` o `disabled`; cualquier otro valor detiene el deploy |
 
 Nota: `PILOT_TRACKING_SUPPORT_URL` se compila dentro de la imagen web como
 `NEXT_PUBLIC_TRACKING_SUPPORT_URL` (build-arg del workflow). Cambiarla requiere un commit nuevo: un run de un commit
@@ -323,11 +337,10 @@ gh api --method POST "repos/${GITHUB_REPO}/environments/${GITHUB_ENVIRONMENT}/de
   -f name=main -f type=branch
 for pair in "AZURE_CLIENT_ID=<APP_ID>" "AZURE_TENANT_ID=<TENANT_ID>" "AZURE_SUBSCRIPTION_ID=<SUBSCRIPTION_ID>" \
             "PILOT_RESOURCE_GROUP=rg-pv-pilot" "PILOT_BUDGET_START_DATE=2026-10-01" \
-            "PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE"; do
+            "PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE" \
+            "PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11"; do
   gh variable set "${pair%%=*}" --env "$GITHUB_ENVIRONMENT" --repo "$GITHUB_REPO" --body "${pair#*=}"
 done
-# Cuando exista la fila GATE-007:
-# gh variable set PILOT_GATE_007_DECISION --env azure-pilot --repo "$GITHUB_REPO" --body "<ID_FILA_GATE-007>"
 ```
 
 Nota: `bootstrap.md` §6 hace dos `PUT` separados (política de ramas y, aparte, revisores). Un `PUT`
@@ -447,8 +460,10 @@ gcloud services api-keys create --display-name="paquetenvia-pilot-geocoding" \
 > salida fija (la IP estática del paso 4 es de **entrada**). Una restricción por IP podría romper el
 > geocoding. Decide si dejas solo la restricción por API más la cuota.
 
-> **Pregunta abierta (GATE-007):** enviar direcciones de clientes a Google es una transferencia de PII a
-> un encargado, y depende del aviso de privacidad (gate-003 doc).
+> **Ya no es pregunta abierta (GATE-007):** enviar direcciones de clientes a Google sería una transferencia de PII a un
+> encargado, y el aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) deja apagada la geocodificación con un
+> proveedor. El piloto sigue en `Manual`; encenderla exige una versión nueva del aviso que nombre a Google y su propia
+> fila (gate-003 doc). GATE-003, el tope de gasto de arriba, sigue abierto.
 
 ### 5.3 Acceso temporal del owner a la bóveda
 
@@ -577,9 +592,10 @@ La pantalla "Nuevo pedido" (`/ops/orders/new`) registra, en cada orden, qué ver
 aviso de privacidad aceptó el cliente. Lee dos variables del contenedor web: `PAQUETERIA_TERMS_VERSION` y
 `PAQUETERIA_PRIVACY_VERSION`. Si alguna falta o es inválida, el botón de confirmar queda deshabilitado.
 
-> **Importante:** estos valores **salen del aviso de privacidad aprobado** (GATE-007, paso 0.1) y de los
-> términos vigentes. No los inventes ni pongas una fecha provisional: cada orden guarda la versión como
-> evidencia de lo que el cliente aceptó. Defínelos cuando tengas el aviso aprobado por tu abogado.
+> **Importante:** la versión del aviso es `2026-12-11`, la del aviso que aprobaste
+> (`GATE-007-PRIVACY-NOTICE-2026-12-11`, paso 0.1); ponla cuando el aviso ya tenga tus datos de responsable y su URL y
+> esté publicado ahí. La de los términos sale de los términos vigentes. No las inventes ni pongas una fecha
+> provisional: cada orden guarda la versión como evidencia de lo que el cliente aceptó.
 
 Hoy el archivo tiene `OWNER_DECISION_REQUIRED` en ambos parámetros. Cámbialos por las versiones reales:
 
@@ -592,7 +608,7 @@ Hoy el archivo tiene `OWNER_DECISION_REQUIRED` en ambos parámetros. Cámbialos 
       "value": "<VERSION_TERMINOS>"
     },
     "webPrivacyVersion": {
-      "value": "<VERSION_AVISO_PRIVACIDAD>"
+      "value": "2026-12-11"
     }
   }
 }
@@ -947,9 +963,10 @@ Qué se crea y qué no:
   despliegue corre en modo incremental, así que no borra estos recursos.
 
 **Ubicación de datos (Data location):** ACS no ofrece México, y la guía de correo de Microsoft indica
-`United States`. Es donde ACS procesa el contenido de los correos y guarda el remitente, así que entra en el análisis
-de transferencia internacional de GATE-007. Si tu abogado pide otra, dímelo antes de crear los recursos. Usa la misma
-en los dos.
+`United States`. Es donde ACS procesa el contenido de los correos y guarda el remitente: una transferencia
+internacional. El aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) dice que no hay transferencias internacionales
+y deja apagados los avisos al destinatario, así que antes de enviar un correo hace falta una versión nueva del aviso y
+su propia fila. Si prefieres otra ubicación, dímelo antes de crear los recursos. Usa la misma en los dos.
 
 ```bash
 # Cloud Shell (bash), como Owner de la suscripción, con las variables de la sección 1 (RG).
@@ -980,20 +997,24 @@ Después mándame los dos nombres (no son secretos) para el cambio que conecte e
 
 ## Preguntas abiertas (consolidado)
 
-1. **GATE-007 (bloqueante):** no hay ninguna fila `GATE-007-*` con Type `Gate resolution`/`Gate scoping`
-   en `decision-log.md`. Sin ella el deploy no inicia sesión en Azure. ¿Qué se registra y con qué ID?
-   Implica tocar `docs/normative/**` con checksums y manifest sincronizados.
+1. ~~GATE-007~~: resuelto por `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11);
+   `PILOT_GATE_007_DECISION` ya puede apuntar a esa fila. Por tu respuesta U2 (`GATE-007-DRIVER-PROFILES-2026-12-24`)
+   también basta para cargar perfiles de repartidor (paso 0.1). Antes de datos reales: llenar y publicar el aviso
+   (paso 0.1 y 6.1).
 2. ~~apps.settings.json~~: resuelto. Las versiones de política quedaron resueltas por el PR #174 (versión por
    empresa, `piloto-2026-10-v1`) y las reglas de elegibilidad de repartidores que aprobaste (G4, H2 y H3,
    `GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20`) ya están en el archivo (paso 0.2). Queda: ningún repartidor
-   real se puede asignar hasta DRV-DOC-001 y GATE-007 (punto 1).
+   real se puede asignar hasta que llegue el cambio de código de tu respuesta U1 (paso 0.2).
 3. **Términos y privacidad web** (`PAQUETERIA_TERMS_VERSION`/`PAQUETERIA_PRIVACY_VERSION`): ya están
-   cableados (`web.parameters.json`, paso 6.1). **Bloquean el deploy** hasta que definas ambas versiones,
-   que dependen del aviso de privacidad aprobado (GATE-007).
+   cableados (`web.parameters.json`, paso 6.1). **Bloquean el deploy** hasta que definas ambas versiones: la del
+   aviso es `2026-12-11` (el aviso aprobado, una vez publicado con tus datos) y la de los términos sale de los
+   términos vigentes.
 4. **GATE-003 Google:** cuota diaria, tope mensual y umbrales del presupuesto; registrar la decisión.
 5. **Restricción de aplicación de la Google key:** sin IP de salida fija documentada, ¿solo restricción
    por API más cuota?
-6. **Transferencia de direcciones a Google** depende de GATE-007.
+6. ~~Transferencia de direcciones a Google~~: ya no es pregunta abierta. El aviso aprobado deja apagada la
+   geocodificación con un proveedor; encenderla exige una versión nueva del aviso que nombre a Google y su propia fila
+   (paso 5.2). GATE-003 (punto 4) sigue abierto.
 7. ~~Orden de AuthCenter~~: corregido; README §6.1 ahora registra las URIs de `paquetenvia-web-prod`
    (paso 9) antes de la prueba de login (paso 11).
 8. ~~README §6.1 paso 6~~: corregido; ahora nombra los cuatro secretos del owner
@@ -1005,5 +1026,5 @@ Después mándame los dos nombres (no son secretos) para el cambio que conecte e
     en 5.3.
 12. ~~README §9 desactualizado~~: corregido; los adaptadores ADP-001 constan como fusionados y pendientes
     solo de verificación contra Azure real.
-13. **Ubicación de datos de ACS** (sección 8): ACS no ofrece México. ¿`United States` u otra que pida tu abogado
-    por GATE-007? Crea los recursos antes del 23 de octubre de 2026.
+13. **Ubicación de datos de ACS** (sección 8): ACS no ofrece México. ¿`United States` u otra? Enviar correos exige
+    antes una versión nueva del aviso (sección 8). Crea los recursos antes del 23 de octubre de 2026.

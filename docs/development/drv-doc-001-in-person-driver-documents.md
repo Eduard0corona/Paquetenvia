@@ -2,8 +2,9 @@
 
 Decisión: `DRV-DOC-001-IN-PERSON-2026-11-02` (ronda Y, Y1 a Y12, y Y13 para las subdecisiones del ADR). ADR:
 [`docs/adr/ADR-DRV-DOC-001-IN-PERSON-DRIVER-DOCUMENTS.md`](../adr/ADR-DRV-DOC-001-IN-PERSON-DRIVER-DOCUMENTS.md). Ítem
-de backlog: DRV-DOC-001 (AI-08), puerta GATE-007. **Apagado por defecto y apagado en el piloto** hasta que el owner
-registre GATE-007.
+de backlog: DRV-DOC-001 (AI-08), puerta GATE-007. **Apagado por defecto y apagado en el piloto.** GATE-007 quedó
+resuelta con el aviso `GATE-007-PRIVACY-NOTICE-2026-12-11`, que no incluye este registro: encenderlo exige una versión
+nueva del aviso y su propia fila.
 
 ## Qué hace
 
@@ -70,8 +71,10 @@ Con `Enabled`, el API tampoco arranca si `Drivers:Provider` no es `PostgreSql`, 
 
 ## Pasos del owner antes de encenderlo
 
-1. Resolver GATE-007 con el aviso de privacidad que describa este registro (los borradores de `docs/legal/` ya lo
-   anotan como pendiente) y el plazo de retención (propuesto: vigencia + 1 año); registrar la fila `GATE-007-…`.
+1. Publicar una versión nueva del aviso de privacidad que describa este registro y su plazo de retención (propuesto:
+   vigencia + 1 año) y registrar su propia fila `GATE-007-…`: el aviso aprobado
+   (`GATE-007-PRIVACY-NOTICE-2026-12-11`) dice que no se recaban documentos del repartidor, así que su fila no sirve
+   para encenderlo.
 2. Avisar a despacho que no tome fotos ni copias: solo anota tipo y fecha.
 3. Encender con un PR que agregue a `apps.bicep` `Drivers__Documents__Enabled=true` y
    `Drivers__Documents__Gate007DecisionId`.
@@ -90,8 +93,10 @@ Con `Enabled`, el API tampoco arranca si `Drivers:Provider` no es `PostgreSql`, 
 ## Pendientes (fuera de DRV-DOC-001)
 
 - La purga de documentos con la baja del repartidor (Y9: tarea aparte).
-- Una carga desde la app (requiere decisión del owner, sesión de carga ADR-020 y GATE-007).
-- Perfiles reales: esperan GATE-007 y el job del cargador MDM-001 en el piloto.
+- Una carga desde la app (requiere decisión del owner, sesión de carga ADR-020 y una versión nueva del aviso con su
+  propia fila `GATE-007-…`).
+- Perfiles reales: por `GATE-007-DRIVER-PROFILES-2026-12-24` se cargan con el job del cargador MDM-001
+  (`docs/operations/env-001-pilot/README.md` §6.8).
 
 ## Reversión
 

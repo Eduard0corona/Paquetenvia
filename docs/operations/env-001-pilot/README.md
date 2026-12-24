@@ -49,8 +49,20 @@ That row's ID must start with `GATE-007-` / `GATE-012-` and its Type must be exa
 `Gate resolution` or `Gate scoping`. `env001_pilot_guards.py gate-decision` parses the table,
 splitting only on unescaped `|`.
 
+GATE-007 is resolved by `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11: the owner approved
+the privacy notice `docs/legal/aviso-de-privacidad.md`, version 2026-12-11), so the owner sets
+`PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11`;
+`env001_pilot_guards.py gate-decision --gate 007 --decision-id GATE-007-PRIVACY-NOTICE-2026-12-11` prints
+`ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11`. The notice describes the pilot as it runs: driver location (DRV-003), driver documents
+(DRV-DOC-001), the masked call bridge (VOICE-001), recipient notices (NTF) and provider geocoding stay off, and enabling
+any of them needs a new notice version and its own decision-log row. Before real PII the owner fills the controller
+data and the URL in the notice, publishes it at that URL and sets `PAQUETERIA_PRIVACY_VERSION` to `2026-12-11` (§4
+"Accepted terms and privacy versions"); a link from the public tracking page to the notice is still to be built.
+
 Rows that mention a gate without resolving it are rejected, for example:
-- `GATE-007-PRIVACY-DRAFT` (a legal process decision);
+- `GATE-007-PRIVACY-DRAFT` (a legal process decision, kept in the log as history);
+- `GATE-007-DRIVER-PROFILES-2026-12-24` (an owner confirmation that the approved notice covers loading driver
+  profiles, §6.8);
 - `PILOT-REAL-PEOPLE`;
 - `NTF-001-OWNER-001`.
 
@@ -373,7 +385,9 @@ There is no default: they are business rules the owner chooses. The file carries
 
 - There is no `NonExpiringDocumentTypes` entry: every required document needs an expiry date that has not passed, and
   a permanent Sinaloa driver license gets a review date of the review day plus 12 months (DRV-DOC-001-IN-PERSON-2026-11-02,
-  Y5). There is no `BACKGROUND_CHECK` for now; it is decided with GATE-007 and GATE-008 (H3).
+  Y5). There is no `BACKGROUND_CHECK` for now: H3 left it to GATE-007 and GATE-008, and the approved privacy notice
+  (GATE-007-PRIVACY-NOTICE-2026-12-11) collects no driver documents, so asking for one needs a new notice version and
+  its own row.
 - The package counts of `MOTORCYCLE`, `CAR`, `BICYCLE` and `WALKER`, and the weights and size of `WALKER`, are
   assumptions without a source, to be adjusted with the real operation (H2). `INSURANCE` is the owner's policy while
   GATE-009 is open; it is removed if the company contracts a fleet policy (H3).
@@ -384,11 +398,13 @@ There is no default: they are business rules the owner chooses. The file carries
   so an order larger than the `VAN` row can be created but no driver can take it.
 - **The API starts, but no real driver can be assigned yet.** AI-08 DRV-DOC-001 (DRV-DOC-001-IN-PERSON-2026-11-02)
   lets dispatch record in person the documents a driver shows (`recordDriverDocument`, no photo or copy), but
-  `Drivers:Documents:Enabled` stays false in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`)
-  until the owner registers GATE-007, so every driver is refused with `REQUIRED_DOCUMENT_MISSING` until then. Turning
-  it on is an `apps.bicep` change that sets `Drivers__Documents__Enabled=true` and
-  `Drivers__Documents__Gate007DecisionId` to the `GATE-007-…` row; the API refuses to start under `PILOT_REAL_PEOPLE`
-  without it.
+  `Drivers:Documents:Enabled` stays false in the pilot (`Drivers__Documents__` is platform-managed by `apps.bicep`):
+  the approved privacy notice (GATE-007-PRIVACY-NOTICE-2026-12-11) collects no driver documents. The owner decided
+  (answer U1, 2026-12-24) that in the own-driver pilot the platform neither requires nor records documents and the
+  business answers for its own driver; until the code change that implements U1 lands, every driver is still refused
+  with `REQUIRED_DOCUMENT_MISSING`. Turning documents on later needs a new notice version and its own `GATE-007-…`
+  row, then an `apps.bicep` change that sets `Drivers__Documents__Enabled=true` and
+  `Drivers__Documents__Gate007DecisionId` to that row; the API refuses to start under `PILOT_REAL_PEOPLE` without it.
 - GATE-010 stays open (zones, hours, prohibited items, SLA): this decision covers only these vehicle rules. Changing a
   value is a new owner decision and a PR to this file; an organization's `driver_eligibility_policy_version` (above) is
   not raised automatically, so evaluations under different rules would share one version label until it is.
@@ -425,9 +441,10 @@ screen (`/ops/orders/new`) reads two server-only runtime settings on the web con
 characters, for example `2026-10-01`). If either is missing, malformed or `OWNER_DECISION_REQUIRED`, the web
 disables order confirmation. There is no default.
 
-The values are owner decisions. They come with the approved privacy notice (GATE-007) and the terms in force,
-and the owner has not supplied them yet. They live in `deploy/azure/pilot/web.parameters.json`, an ARM
-parameters file like `observability.parameters.json`:
+The values are owner decisions, not supplied yet. The privacy version is `2026-12-11`, the notice the owner approved
+in GATE-007-PRIVACY-NOTICE-2026-12-11; the owner sets it once the notice carries the controller data and its URL and is
+published there. The terms version comes with the terms in force. They live in
+`deploy/azure/pilot/web.parameters.json`, an ARM parameters file like `observability.parameters.json`:
 
 - `webTermsVersion` → `PAQUETERIA_TERMS_VERSION` and `webPrivacyVersion` → `PAQUETERIA_PRIVACY_VERSION`, both
   set on `ca-pv-pilot-web` only. In `apps.bicep` both are string parameters with no default,
@@ -518,17 +535,18 @@ Two further caveats:
 1. The owner runs [`bootstrap.md`](bootstrap.md) once. It creates the resource group in
    `mexicocentral`, the OIDC app registration and federated credential, the roles and the custom role,
    and the `azure-pilot` GitHub Environment with its variables.
-2. The owner records the GATE-007 and GATE-012 decisions (or explicit scopes) in `decision-log.md`,
-   then sets `PILOT_GATE_007_DECISION` / `PILOT_GATE_012_DECISION` to those row ids.
-   `PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE` is already approved (owner, 2026-09-28).
+2. Both gate decisions are recorded in `decision-log.md` (§1). The owner sets
+   `PILOT_GATE_007_DECISION=GATE-007-PRIVACY-NOTICE-2026-12-11` (Gate resolution, 2026-12-11) and
+   `PILOT_GATE_012_DECISION=GATE-012-PILOT-SCOPE` (Gate scoping, owner, 2026-09-28).
 3. The owner replaces every `OWNER_DECISION_REQUIRED` and supplies the missing owner values (PR → `development` →
    `main`):
    - `deploy/azure/pilot/apps.settings.json`: nothing left to supply. No placeholder remains since
      POLICY-VERSIONS-PER-ORG-2026-10-02, and the driver eligibility rules (documents and capacity per vehicle type)
      are in the file since GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20 (§4 "Driver eligibility rules");
    - the alert e-mail in `deploy/azure/pilot/observability.parameters.json`;
-   - `webTermsVersion` and `webPrivacyVersion` in `deploy/azure/pilot/web.parameters.json`, the accepted
-     terms and privacy notice versions that come with the approved notice (§4).
+   - `webTermsVersion` and `webPrivacyVersion` in `deploy/azure/pilot/web.parameters.json`: the version of the
+     terms in force, and `2026-12-11` for the approved privacy notice once it carries the controller data and its URL
+     and is published there (§4).
 
    Each file blocks the workflow while a placeholder remains or, in `apps.settings.json`, a driver eligibility rule
    is missing.
@@ -662,8 +680,8 @@ WALKER): `Drivers__Eligibility__RequiredDocumentTypesByVehicleType__<TYPE>__<n>`
 (optionally `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` and
 `Drivers__Eligibility__VehicleCapacity__<TYPE>__RequireDimensions`; §4 "Driver eligibility rules"). The file carries
 the rules the owner approved (GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20), so the API starts and `settings-check`
-passes; it stops the deploy before touching Azure if any goes missing. After the deploy no real driver can be assigned
-until DRV-DOC-001 and GATE-007 land: every driver gets `REQUIRED_DOCUMENT_MISSING` (§4).
+passes; it stops the deploy before touching Azure if any goes missing. After the deploy every driver is still refused
+with `REQUIRED_DOCUMENT_MISSING` (§4 "The API starts, but no real driver can be assigned yet").
 
 ### 6.2 Redeploy
 
@@ -1075,7 +1093,7 @@ without waiting for NTF-008 by owner answer T3, MDM-001-PILOT-INFRA-2026-12-23):
   workflow, lives only in Key Vault (`pg-master-data-connection`) and nobody sees or types it; PostgreSQL receives only
   its SCRAM verifier (§2 "Database roles", §4). The workflow deploys the job on every run but never starts it.
 
-**What may be loaded (decision log at this change's base, 2026-12-23):**
+**What may be loaded (decision log as of 2026-12-24):**
 
 - **Cities:** only `America/Mazatlan` (MDM-001-TZ-MAZATLAN-ONLY-2026-10-02), in a load for the PLATFORM organization;
   each organization's own load can only reference existing ACTIVE cities. Cities come first.
@@ -1084,12 +1102,14 @@ without waiting for NTF-008 by owner answer T3, MDM-001-PILOT-INFRA-2026-12-23):
   covers only the vehicle eligibility rules, and GATE-010 stays open for zones, hours, prohibited items and SLA.
 - **Tariffs:** GATE-011 is resolved (GATE-011-VAT-INCLUDED-2026-09-29): every new tariff rule must be `VAT_INCLUDED`
   (`MDM001_TARIFF_TAX_MODE_NOT_ALLOWED` otherwise, also in a dry run).
-- **Driver profiles:** GATE-007 is still open. The only GATE-007 row is GATE-007-PRIVACY-DRAFT, a legal process
-  decision that resolves nothing. Until a row resolves GATE-007 for drivers' data (notice, legal basis, retention,
-  ARCO), the database refuses every `driver_profiles` entry (`MDM001_DRIVER_PROFILES_REQUIRE_GATE_007`). Once it is
-  closed, driver profiles need both `master-data-gate ... --gate-007-closed` (step 2) and `--allow-real-driver-profiles`
-  on the load (step 5); each driver is named by their AuthCenter `sub` (`identity_subject`, S7) and must already be an
-  ACTIVE user with an ACTIVE DRIVER membership of the loaded organization.
+- **Driver profiles:** GATE-007 is resolved by GATE-007-PRIVACY-NOTICE-2026-12-11 (GATE-007-PRIVACY-DRAFT stays in
+  the log as history), and the owner confirmed that the approved notice closes GATE-007 for this load
+  (GATE-007-DRIVER-PROFILES-2026-12-24, answer U2). The notice covers only the profile that platform staff load:
+  business, city, vehicle type and status; driver location and documents stay off. Driver profiles need both
+  `master-data-gate ... --gate-007-closed` (step 2) and `--allow-real-driver-profiles` on the load (step 5); without
+  the first, the database refuses every `driver_profiles` entry (`MDM001_DRIVER_PROFILES_REQUIRE_GATE_007`). Each
+  driver is named by their AuthCenter `sub` (`identity_subject`, S7) and must already be an ACTIVE user with an ACTIVE
+  DRIVER membership of the loaded organization.
 - The pilot database is `REAL`: it refuses every `SYNTHETIC` file, so the examples in `tests/fixtures/mdm-001/` cannot
   be loaded into it.
 - The loader role is a platform-operator capability, not a tenant boundary: whoever runs the job can load any
@@ -1149,9 +1169,10 @@ GitHub CLI as shown or on the environment's page in GitHub (*Settings → Enviro
 
    Then `ContainerAppConsoleLogs_CL | where ContainerJobName_s == "job-pv-pilot-migrate" | where Log_s has "MDM001_GATE" | order by TimeGenerated desc`
    shows `MDM001_GATE_SET deployment_class=REAL gate_007_closed=false (audited)`. Every change is audited
-   (`MASTER_DATA_GATE_CHANGED`, PLATFORM organization) and a REAL database is never made SYNTHETIC again. Only once
-   GATE-007 is closed, and only to load driver profiles, run it again with `"--gate-007-closed"` appended to the
-   arguments. The operator login can neither read nor change this marker.
+   (`MASTER_DATA_GATE_CHANGED`, PLATFORM organization) and a REAL database is never made SYNTHETIC again. GATE-007 is
+   closed for driver profiles (GATE-007-DRIVER-PROFILES-2026-12-24): only to load driver profiles, run it again with
+   `"--gate-007-closed"` appended to the arguments; the line then says `gate_007_closed=true`. The operator login can
+   neither read nor change this marker.
 3. **Upload the reviewed file with a temporary role.** Give yourself *Storage Blob Data Contributor* on the
    `master-data` container only (you are a subscription Owner, so you can; Owner alone has no access to blob data),
    then upload with your Entra sign-in (shared keys are disabled, so `--auth-mode login` is required):
@@ -1224,8 +1245,9 @@ GitHub CLI as shown or on the environment's page in GitHub (*Settings → Enviro
    Then repeat the upload of step 3 (you already have the role), step 4 and step 5 for each organization's file, in the
    same Cloud Shell session (they reuse `RG`, `ACCOUNT` and `ME`), with that file's `ORG`, `FILE`, `BLOB` and `SHA`. A
    re-run of the same file changes no master data.
-   - Driver profiles, only once GATE-007 is closed: step 2 with `--gate-007-closed`, then
-     `mdm_run --dry-run --allow-real-driver-profiles` and `mdm_run --delete-after-load --allow-real-driver-profiles`.
+   - Driver profiles (GATE-007 closed for them by GATE-007-DRIVER-PROFILES-2026-12-24): step 2 with
+     `--gate-007-closed`, then `mdm_run --dry-run --allow-real-driver-profiles` and
+     `mdm_run --delete-after-load --allow-real-driver-profiles`.
    - Exit codes (the execution shows `Failed` for any but 0): 2 the arguments (nothing was read); 5 a failure outside
      the loader's own checks, such as reading the Key Vault connection (never opted in, or RBAC not applied yet) or
      connecting with a login that no longer exists (opted out); 8 the file (unreadable blob, size, SHA-256
@@ -1271,10 +1293,11 @@ Keep the reviewed file, its SHA-256, the execution name and the `load_id` with t
 recoverable for 30 days under the storage account's blob soft delete, the same 30 days the proof photos have
 (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guard P12); deleting the whole container would not shorten it (container soft
 delete, also 30 days), and a blob uploaded over an existing name keeps the earlier bytes as a soft-deleted snapshot for
-30 days. Only then is it gone. The retention rules draft (`docs/legal/reglas-de-retencion-borrador.md` §2.3, which
-GATE-007 reviews) lists that 30-day Blob soft delete only for the proof photos; it does not list the master-data files
-yet. Zones and tariffs are business data, but once a file carries driver profiles (after GATE-007) it holds personal
-data, so its 30 days after deletion belong in that review.
+30 days. Only then is it gone. The retention rules draft (`docs/legal/reglas-de-retencion-borrador.md` §2.3), from
+which the approved privacy notice (GATE-007-PRIVACY-NOTICE-2026-12-11, section 7) took its retention periods, lists that
+30-day Blob soft delete only for the proof photos; neither the draft nor the notice lists the master-data files. Zones
+and tariffs are business data, but a file that carries driver profiles holds personal data, so its 30 days after
+deletion are still to be added to the retention rules.
 
 Details, format and error codes: `docs/development/mdm-001-master-data-loader.md`.
 
