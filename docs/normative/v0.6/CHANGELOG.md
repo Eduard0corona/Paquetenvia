@@ -1,5 +1,28 @@
 # Changelog
 
+## GATE-007: el aviso aprobado basta para cargar perfiles de repartidor, y los manuales del piloto dejan de decir que GATE-007 está abierta (GATE-007-DRIVER-PROFILES-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (pregunta U2, hecha el 2026-12-23 y contestada el 2026-12-24), registrada en
+  `decision-log.md` con el contexto de la ronda U, la pregunta, la respuesta, el texto de la opción y la opción no
+  elegida con su texto: "Sí, cuenta como cerrado (Recommended)". Tipo `Owner confirmation`: no resuelve ni acota
+  ninguna compuerta.
+- El aviso aprobado en `GATE-007-PRIVACY-NOTICE-2026-12-11` cuenta como GATE-007 cerrada para que el personal de la
+  plataforma cargue perfiles de repartidor (MDM-001: negocio, ciudad, tipo de vehículo y estado):
+  `master-data-gate ... --gate-007-closed` y `--allow-real-driver-profiles`, con el `sub` de AuthCenter de un usuario
+  ACTIVE con membresía DRIVER ACTIVE. `PILOT_GATE_007_DECISION` puede valer `GATE-007-PRIVACY-NOTICE-2026-12-11`
+  (`ENV001_GATE_007=PASS`).
+- Nada más cambia: `GATE-007-PRIVACY-NOTICE-2026-12-11` sigue siendo la única resolución de GATE-007 (REL-001 la lee
+  RESOLVED por esa fila), `GATE-007-PRIVACY-DRAFT` queda como historia, y la ubicación (DRV-003) y los documentos
+  (DRV-DOC-001) del repartidor, las llamadas enmascaradas (VOICE-001), los avisos al destinatario (NTF) y la
+  geocodificación con un proveedor siguen apagados hasta una versión nueva del aviso con su propia fila.
+- Responde al hallazgo MAJOR de la revisión automática del PR de promoción #384: el README de ENV-001 (§1, §4, §6.1 y
+  §6.8), `bootstrap.md` y `guia-owner-seccion-a.md`, además de `docs/legal/README.md` y las notas de MDM-001,
+  DRV-DOC-001, VOICE-001 y GATE-003, ya dicen que GATE-007 está resuelta. Los manuales registran una sola vez la
+  respuesta U1 (sin documentos en el piloto con repartidores propios); hasta que llegue su cambio de código, cada
+  repartidor sigue rechazado con `REQUIRED_DOCUMENT_MISSING`.
+- Sin cambios en código, configuración, migraciones, el aviso de privacidad, AI-04, AI-05, AI-06, AI-12, AI-18, roles
+  ni permisos.
+
 ## Remediación de seguridad: los dos avisos de minimatch corregidos con typescript-eslint 8.77.0 (SEC-2026-18-MINIMATCH-FIXED-2026-12-23) — 2026-12-23
 
 - Respuestas literales del project owner (2026-12-23, ronda T, preguntas T7 y T8), registradas en `decision-log.md` con

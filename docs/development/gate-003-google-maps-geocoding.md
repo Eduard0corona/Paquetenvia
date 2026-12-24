@@ -101,8 +101,9 @@ Las pruebas usan un `HttpMessageHandler` falso; ninguna llama a la API real de G
   - alertas de facturación;
   - escribir la key restringida en Key Vault como `google-maps-api-key`
     (`docs/operations/env-001-pilot/README.md` §6.6).
-- Abierta aparte: GATE-007, aviso de privacidad y transferencia de direcciones de clientes a Google
-  como encargado.
+- Aparte, GATE-007: el aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) deja apagada la geocodificación con un
+  proveedor. Encenderla exige una versión nueva del aviso que nombre a Google como encargado y la transferencia de
+  direcciones de clientes, y su propia fila (GATE-003-GOOGLE-PILOT-2026-12-11).
 - Resueltas por `GATE-003-MAPS-PILOT-RULES-2026-10-02`: APIs de la key (solo Geocoding), ruteo/ETA
   (no en el piloto), precisión mínima para reemplazar el pin (solo `ROOFTOP`) y restricción
   geográfica (`country:MX`, fija).
