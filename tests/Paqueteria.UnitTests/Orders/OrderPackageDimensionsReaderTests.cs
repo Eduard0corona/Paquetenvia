@@ -115,7 +115,8 @@ public sealed class OrderPackageDimensionsReaderTests : PackageDimensionsReaderC
             {
                 ["IDENTITY"] = new("IDENTITY", "VALID", "FILE", "synthetic/identity", new byte[32], Now.AddDays(30)),
             },
-            "dimensions-null-unit-v1");
+            "dimensions-null-unit-v1",
+            "BUSINESS");
 
         return OrderTransitionEligibility.Evaluate(
             "OWN",

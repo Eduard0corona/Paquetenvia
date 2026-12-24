@@ -113,6 +113,9 @@ public sealed partial class PilotApiStartupConfigurationTests
             .ToHashSet(StringComparer.Ordinal);
         Assert.Contains(EligibilitySection + ":RequiredDocumentTypesByVehicleType:WALKER:0=IDENTITY", reviewed);
         Assert.DoesNotContain(reviewed, entry => entry.Contains(":NonExpiringDocumentTypes:", StringComparison.Ordinal));
+        // DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: the pilot waives the document checks for OWN drivers of business
+        // organizations in every module, with the H3 lists kept.
+        Assert.Contains(EligibilitySection + ":WaiveDocumentsForBusinessOwnDrivers=true", reviewed);
 
         await using var api = new PilotApiFactory(settings.Resolved());
         var bound = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
@@ -150,6 +153,56 @@ public sealed partial class PilotApiStartupConfigurationTests
         Assert.Equal(
             MissingEligibilityStartFailures.Order(StringComparer.Ordinal),
             failures.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: the pilot starts with the document waiver on and documents off; turning
+    /// documents on, or running the same settings outside PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE, refuses to start.
+    /// </summary>
+    [Fact]
+    public async Task The_pilot_api_refuses_the_document_waiver_with_documents_on_or_outside_the_pilot()
+    {
+        const string Waiver = "Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers";
+        var pilot = PilotApiSettings.Load().Resolved();
+        Assert.Equal("true", pilot[Waiver]);
+        Assert.Equal("PILOT_REAL_PEOPLE", pilot["PAQUETERIA_DEPLOYMENT_CLASS"]);
+        Assert.False(pilot.ContainsKey("Drivers:Documents:Enabled"));
+
+        var documentsOn = new Dictionary<string, string?>(pilot, StringComparer.OrdinalIgnoreCase)
+        {
+            ["Drivers:Documents:Enabled"] = "true",
+            ["Drivers:Documents:Gate007DecisionId"] = "GATE-007-PRIVACY-NOTICE-2026-12-11",
+        };
+        await using (var api = new PilotApiFactory(documentsOn))
+        {
+            Assert.Contains(
+                Waiver + " requires Drivers:Documents:Enabled=false: in the own-driver pilot the platform neither " +
+                "requires nor records driver documents (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24).",
+                StartFailures(Record.Exception(() => api.Services)));
+        }
+
+        var outsideThePilot = new Dictionary<string, string?>(pilot, StringComparer.OrdinalIgnoreCase)
+        {
+            ["PAQUETERIA_DEPLOYMENT_CLASS"] = "PRODUCTION",
+        };
+        await using (var api = new PilotApiFactory(outsideThePilot))
+        {
+            Assert.Equal(
+                [
+                    Waiver + " is accepted only under PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE (the own-driver " +
+                    "pilot) or on a synthetic host (DEV_SYNTHETIC, or the Development, Testing or DevSynthetic " +
+                    "environment) (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24).",
+                ],
+                StartFailures(Record.Exception(() => api.Services)));
+        }
+
+        // The same settings without the waiver start outside the pilot: the refusal is the waiver's own.
+        outsideThePilot[Waiver] = "false";
+        await using (var api = new PilotApiFactory(outsideThePilot))
+        {
+            Assert.False(api.Services.GetRequiredService<IOptions<DriversOptions>>().Value.Eligibility
+                .WaiveDocumentsForBusinessOwnDrivers);
+        }
     }
 
     [Fact]

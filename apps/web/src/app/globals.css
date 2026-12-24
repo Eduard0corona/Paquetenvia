@@ -476,6 +476,28 @@ button {
   color: var(--accent-ink);
 }
 
+/* TRK-PRIVACY-NOTICE-LINK-2026-12-24: the privacy notice link closes every view as a text link. */
+.trackingFooter {
+  margin-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.trackingCard .trackingFooter a {
+  border-color: transparent;
+  background: none;
+  color: var(--accent);
+  padding-inline: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.trackingCard .trackingFooter a:hover {
+  background: none;
+  color: var(--accent-strong);
+}
+
 /* ---------- Application shell (/ops, /finance) ---------- */
 
 .appShell {

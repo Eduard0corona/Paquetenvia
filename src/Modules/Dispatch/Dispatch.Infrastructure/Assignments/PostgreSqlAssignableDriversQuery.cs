@@ -230,7 +230,8 @@ public sealed class PostgreSqlAssignableDriversQuery(
                    (SELECT count(*)::integer
                     FROM dispatch.assignments a
                     WHERE a.driver_id=p.id AND a.status IN ('ACCEPTED','ACTIVE')),
-                   COALESCE(docs.evidence_kinds,ARRAY[]::text[])
+                   COALESCE(docs.evidence_kinds,ARRAY[]::text[]),
+                   o.organization_type
             FROM drivers.driver_profiles p
             JOIN organizations.organizations o ON o.id=p.org_id
             LEFT JOIN identity.users u ON u.id=p.user_id
@@ -306,7 +307,8 @@ public sealed class PostgreSqlAssignableDriversQuery(
                     reader.GetBoolean(8),
                     reader.IsDBNull(9) ? null : reader.GetBoolean(9),
                     documents,
-                    reader.GetString(15)),
+                    reader.GetString(15),
+                    reader.GetString(18)),
                 reader.GetInt32(16)));
         }
 

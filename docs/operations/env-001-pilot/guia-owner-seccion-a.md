@@ -28,7 +28,7 @@ Convenciones:
 |---|---|---|---|
 | `apps.settings.json` con `OWNER_DECISION_REQUIRED` o sin las reglas de elegibilidad de repartidores (documentos y capacidad por tipo de vehículo) | `env001_pilot_guards.py settings-check` (job `provenance`) | Antes de tocar Azure | 0.2 |
 | `observability.parameters.json` con `OWNER_DECISION_REQUIRED` o correo inválido | `observability-check` (job `provenance` y Stage 5) | Antes de tocar Azure | 6 |
-| `web.parameters.json` con `OWNER_DECISION_REQUIRED` o versión inválida (términos / aviso de privacidad) | `web-check` (job `provenance` y Stage 4) | Antes de tocar Azure | 6.1 |
+| `web.parameters.json` con `OWNER_DECISION_REQUIRED`, versión inválida (términos / aviso de privacidad) o URL del aviso inválida | `web-check` (job `provenance` y Stage 4) | Antes de tocar Azure | 6.1 |
 | SHA no certificado 13/13 por Foundation CI en `main`, o workflow no lanzado desde `main` | `azr001_static_guards.py deploy-gate` | Antes de tocar Azure | 7 |
 | Variables del environment faltantes o con formato inválido | Paso "Validate inputs and environment variables" (job `deploy`) | Antes del login en Azure | 3 |
 | `PILOT_GATE_007_DECISION` / `PILOT_GATE_012_DECISION` sin una fila válida en `decision-log.md` | `env001_pilot_guards.py gate-decision` | Antes del login en Azure | 0.1 y 3 |
@@ -66,8 +66,9 @@ con ID que empiece por `GATE-007-` / `GATE-012-` y columna Type exactamente `Gat
   organización (README §6.8, en inglés).
 
 > **Antes de datos reales:** llena en el aviso tus datos de responsable (nombre o razón social, domicilio y correo de
-> privacidad) y su URL, publícalo en esa URL y pon `2026-12-11` como versión del aviso (`PAQUETERIA_PRIVACY_VERSION`,
-> paso 6.1). El enlace de la página de seguimiento al aviso todavía está por construirse. El aviso deja apagados la
+> privacidad) y su URL, publícalo en esa URL, pon `2026-12-11` como versión del aviso (`PAQUETERIA_PRIVACY_VERSION`) y
+> esa URL en `webPrivacyNoticeUrl` (`PAQUETERIA_PRIVACY_NOTICE_URL`), los dos en el paso 6.1. La página de seguimiento
+> ya enlaza al aviso con «Aviso de privacidad» (TRK-PRIVACY-NOTICE-LINK-2026-12-24). El aviso deja apagados la
 > ubicación del repartidor (DRV-003), sus documentos (DRV-DOC-001), las llamadas enmascaradas (VOICE-001), los avisos
 > al destinatario (NTF) y la geocodificación con un proveedor: encender cualquiera exige una versión nueva del aviso y
 > su propia fila en el decision log.
@@ -93,12 +94,20 @@ propónmelos (Recommended)", H2 "Aprobar la tabla (Recommended)" y H3 "Aprobar l
 | `BICYCLE` (bici) | 3 | 10 kg | 10 kg | 45 × 40 × 30 cm | no | INE |
 | `WALKER` (a pie) | 2 | 5 kg | 5 kg | 45 × 40 × 30 cm | no | INE |
 
-- **La API arranca, pero todavía no se puede asignar a ningún repartidor real.** La tarea DRV-DOC-001 (tu decisión
-  DRV-DOC-001-IN-PERSON-2026-11-02: despacho registra en persona, sin fotos ni copias) queda apagada en el piloto: el
-  aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) no recaba documentos del repartidor, y encenderla exige una
-  versión nueva del aviso y su propia fila. Decidiste (respuesta U1, 2026-12-24) que en el piloto con repartidores
-  propios de cada negocio la plataforma no exige ni registra documentos y el negocio responde por su repartidor; hasta
-  que llegue el cambio de código que aplica U1, cada repartidor sigue rechazado con `REQUIRED_DOCUMENT_MISSING`.
+- **En el piloto los repartidores no necesitan documentos (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24).** Decidiste
+  (respuesta U1, 2026-12-24, "Sin documentos en piloto") que en el piloto con repartidores propios de cada negocio la
+  plataforma no exige ni registra documentos y el negocio responde por su repartidor. El archivo trae
+  `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers=true`: despacho deja de revisar los documentos (faltante,
+  estado, evidencia, vigencia) solo para un repartidor OWN de una organización `BUSINESS`, así que
+  `REQUIRED_DOCUMENT_MISSING` ya no frena a los repartidores del piloto; estado, usuario, membresía DRIVER, ciudad, zona
+  y capacidad se siguen revisando. Un repartidor de la organización de la plataforma (PLATFORM) o de un aliado (ALLY),
+  un repartidor EXTERNAL y las ofertas externas (EXT-001) siguen necesitando todos los documentos de la tabla, que se
+  queda como la aprobaste. La API no arranca con esa opción si `Drivers:Documents:Enabled` está encendido o fuera de
+  `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE`. El aviso de privacidad no cambia.
+- **El registro de documentos sigue apagado.** La tarea DRV-DOC-001 (tu decisión DRV-DOC-001-IN-PERSON-2026-11-02:
+  despacho registra en persona, sin fotos ni copias) queda apagada en el piloto: el aviso aprobado
+  (`GATE-007-PRIVACY-NOTICE-2026-12-11`) no recaba documentos del repartidor, y encenderla exige una versión nueva del
+  aviso, su propia fila y apagar la opción de arriba.
 - **Pickup cuenta como `VAN` y bici de carga como `BICYCLE`** (H2); no hay otros tipos de vehículo.
 - **Para operación: los límites se aplican a cada pedido.** Cada pedido se compara solo, con todos sus paquetes;
   nadie suma los pedidos que ya lleva un repartidor ni los de una ruta. Despacho decide cuántos pedidos lleva cada
@@ -127,18 +136,21 @@ y el nombre de cada valor que falta. El formato, para cada tipo de vehículo (`M
   mayor a menor los tres límites y las tres medidas de cada paquete, así que despacho puede capturarlas en
   cualquier orden.
 - **Opcionales:** `Drivers__Eligibility__VehicleCapacity__<TIPO>__RequireDimensions` (`true` rechaza paquetes
-  sin medidas; `false` si no lo pones) y `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` (documentos que
-  no vencen; los demás necesitan una fecha de vencimiento vigente).
+  sin medidas; `false` si no lo pones), `Drivers__Eligibility__NonExpiringDocumentTypes__<n>` (documentos que
+  no vencen; los demás necesitan una fecha de vencimiento vigente) y
+  `Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers` (`true` o `false`, una sola vez, no por tipo de
+  vehículo; `false` si no lo pones): la opción del piloto sin documentos de arriba.
 
 No hay valores por defecto: son reglas de negocio tuyas y el repo no las inventa. Van por PR → `development`
 → `main` como cualquier cambio del archivo (README §4, "Driver eligibility rules"). Sin este alto, un deploy
 fallaría solo después de Stage 4, en la comprobación de revisiones (la revisión nueva de la API nunca queda lista,
 README §6.1 paso 5), con la revisión anterior, si la hay, todavía sirviendo.
 
-> **Versiones de términos y aviso de privacidad (bloquea el deploy):** `PAQUETERIA_TERMS_VERSION` y
-> `PAQUETERIA_PRIVACY_VERSION` del contenedor web ya están cableados en `apps.bicep`. Sus valores van en
-> `deploy/azure/pilot/web.parameters.json`, que hoy tiene `OWNER_DECISION_REQUIRED` en ambos. El deploy se
-> detiene hasta que los llenes (paso 6.1; README §4, "Accepted terms and privacy versions").
+> **Versiones de términos y aviso de privacidad y URL del aviso (bloquea el deploy):** `PAQUETERIA_TERMS_VERSION`,
+> `PAQUETERIA_PRIVACY_VERSION` y `PAQUETERIA_PRIVACY_NOTICE_URL` del contenedor web ya están cableados en `apps.bicep`.
+> Sus valores van en `deploy/azure/pilot/web.parameters.json`, que hoy tiene `OWNER_DECISION_REQUIRED` en los tres. El
+> deploy se detiene hasta que los llenes (paso 6.1; README §4, "Accepted terms and privacy versions" y "Privacy notice
+> link on public tracking").
 
 ---
 
@@ -583,10 +595,10 @@ python3 tools/azr-001/env001_pilot_guards.py observability-check --file deploy/a
 > Nota: el correo queda en un archivo versionado del repo. Usa un buzón operativo, no uno personal,
 > si eso te preocupa.
 
-### 6.1 Versiones de términos y aviso de privacidad en `deploy/azure/pilot/web.parameters.json`
+### 6.1 Versiones de términos y aviso de privacidad, y URL del aviso, en `deploy/azure/pilot/web.parameters.json`
 
-Fuente: README §4 ("Accepted terms and privacy versions") y §6.1 paso 3; `env001_pilot_guards.py`
-(`validate_web_parameters`, guard P22).
+Fuente: README §4 ("Accepted terms and privacy versions" y "Privacy notice link on public tracking") y §6.1 paso 3;
+`env001_pilot_guards.py` (`validate_web_parameters`, guard P22); decisión `TRK-PRIVACY-NOTICE-LINK-2026-12-24`.
 
 La pantalla "Nuevo pedido" (`/ops/orders/new`) registra, en cada orden, qué versión de los términos y del
 aviso de privacidad aceptó el cliente. Lee dos variables del contenedor web: `PAQUETERIA_TERMS_VERSION` y
@@ -597,7 +609,17 @@ aviso de privacidad aceptó el cliente. Lee dos variables del contenedor web: `P
 > esté publicado ahí. La de los términos sale de los términos vigentes. No las inventes ni pongas una fecha
 > provisional: cada orden guarda la versión como evidencia de lo que el cliente aceptó.
 
-Hoy el archivo tiene `OWNER_DECISION_REQUIRED` en ambos parámetros. Cámbialos por las versiones reales:
+La página pública de seguimiento termina, en todos sus estados, con un enlace «Aviso de privacidad» que abre el
+aviso completo en una pestaña nueva (tus respuestas V2, W1, W2 y W3). Lee la URL de la variable
+`PAQUETERIA_PRIVACY_NOTICE_URL` del contenedor web en cada visita, así que cambiarla no exige reconstruir la imagen.
+La página muestra solo el enlace: la versión corta de la sección 9 del aviso queda pendiente (W3).
+
+> **Dónde publicar el aviso:** hoy ninguna página de `paquetenvia.com` sirve el aviso (todo lo que no es `/api`,
+> `/hubs`, `/auth` o `/signin-authcenter` va a la app, que no tiene esa página). Publícalo en otro sitio antes del
+> primer despliegue y pon esa URL. La URL y el aviso pueden decir Paquetenvia (W2: excepción solo para este enlace;
+> GATE-001 sigue abierto y el resto de la página sigue sin marca).
+
+Hoy el archivo tiene `OWNER_DECISION_REQUIRED` en los tres parámetros. Cámbialos por los valores reales:
 
 ```json
 {
@@ -609,18 +631,26 @@ Hoy el archivo tiene `OWNER_DECISION_REQUIRED` en ambos parámetros. Cámbialos 
     },
     "webPrivacyVersion": {
       "value": "2026-12-11"
+    },
+    "webPrivacyNoticeUrl": {
+      "value": "<URL_DEL_AVISO_PUBLICADO>"
     }
   }
 }
 ```
 
 Reglas del validador:
-- Formato AI-05 `^[A-Za-z0-9._-]{1,64}$`: solo letras sin acento, dígitos, `.`, `_` y `-`; de 1 a 64
+- Versiones: formato AI-05 `^[A-Za-z0-9._-]{1,64}$`: solo letras sin acento, dígitos, `.`, `_` y `-`; de 1 a 64
   caracteres. Ejemplo: `2026-10-01`. Sin espacios, `/`, `:` ni acentos.
+- URL del aviso: dirección `https://` completa en un nombre de dominio con al menos un punto (por ejemplo
+  `https://avisos.example.com/privacidad`), sin usuario, contraseña ni puerto, sin espacios, comillas, `<`, `>`, `\`
+  ni letras con acento o `ñ` (si la dirección las tiene, pégala como la copia el navegador, que las escribe como
+  `%XX`), de hasta 512 caracteres. Puede llevar ruta, `?` y `#`.
 - Nunca vacío. No hay valor por defecto.
-- Solo se permiten esos dos parámetros; cualquier otra clave falla.
-- Mientras alguno siga en `OWNER_DECISION_REQUIRED`, el job `provenance` se detiene antes de tocar Azure con
-  `STOP_FOR_OWNER_DECISION: webTermsVersion (PAQUETERIA_TERMS_VERSION) ...` (o `webPrivacyVersion`).
+- Solo se permiten esos tres parámetros; cualquier otra clave falla.
+- Mientras alguno siga en `OWNER_DECISION_REQUIRED` o sea inválido, el job `provenance` se detiene antes de tocar Azure
+  con `STOP_FOR_OWNER_DECISION: webTermsVersion (PAQUETERIA_TERMS_VERSION) ...` (o `webPrivacyVersion`, o
+  `webPrivacyNoticeUrl (PAQUETERIA_PRIVACY_NOTICE_URL)`).
 
 Cómo: igual que el paso 6 (rama de tarea → PR en borrador a `development` → promoción a `main`).
 Compruébalo localmente:
@@ -629,8 +659,8 @@ Compruébalo localmente:
 python3 tools/azr-001/env001_pilot_guards.py web-check --file deploy/azure/pilot/web.parameters.json
 ```
 
-Para cambiar una versión más adelante (nuevo aviso o nuevos términos): otro PR a este archivo y un redeploy.
-Las órdenes nuevas guardan la versión nueva; las anteriores conservan la que aceptaron.
+Para cambiar una versión o la URL más adelante (nuevo aviso, nuevos términos o el aviso en otra dirección): otro PR a
+este archivo y un redeploy. Las órdenes nuevas guardan la versión nueva; las anteriores conservan la que aceptaron.
 
 ### 6.2 Alertas de la base de datos que llegan a ese correo (SCL-007)
 
@@ -833,6 +863,8 @@ az consumption budget list --resource-group rg-pv-pilot -o table      # budget-p
 Pruebas manuales en el navegador sobre `https://paquetenvia.com` (README §6.1 pasos 9 y 11):
 - Login por AuthCenter con la cuenta del paso 7.5 (requiere las URIs del paso 5.1 registradas).
 - `/ops/orders/new` permite confirmar una orden (versiones de términos y aviso del paso 6.1 cargadas).
+- En el detalle de esa orden, «Ver enlace» y abrir la liga de seguimiento: la página termina con «Aviso de privacidad»
+  y ese enlace abre, en otra pestaña, el aviso publicado en la URL del paso 6.1.
 - DevTools → Network → WS: `/hubs/...` responde `101 Switching Protocols`.
 - Subir una foto de prueba y comprobar que el blob tiene el index tag del escaneo de Defender.
 - `http://paquetenvia.com` redirige a HTTPS o se rechaza (no verificado aún, README §9).
@@ -999,16 +1031,16 @@ Después mándame los dos nombres (no son secretos) para el cambio que conecte e
 
 1. ~~GATE-007~~: resuelto por `GATE-007-PRIVACY-NOTICE-2026-12-11` (Type `Gate resolution`, 2026-12-11);
    `PILOT_GATE_007_DECISION` ya puede apuntar a esa fila. Por tu respuesta U2 (`GATE-007-DRIVER-PROFILES-2026-12-24`)
-   también basta para cargar perfiles de repartidor (paso 0.1). Antes de datos reales: llenar y publicar el aviso
-   (paso 0.1 y 6.1).
+   también basta para cargar perfiles de repartidor (paso 0.1). Antes de datos reales: llenar y publicar el aviso y
+   poner su URL (paso 0.1 y 6.1).
 2. ~~apps.settings.json~~: resuelto. Las versiones de política quedaron resueltas por el PR #174 (versión por
    empresa, `piloto-2026-10-v1`) y las reglas de elegibilidad de repartidores que aprobaste (G4, H2 y H3,
-   `GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20`) ya están en el archivo (paso 0.2). Queda: ningún repartidor
-   real se puede asignar hasta que llegue el cambio de código de tu respuesta U1 (paso 0.2).
-3. **Términos y privacidad web** (`PAQUETERIA_TERMS_VERSION`/`PAQUETERIA_PRIVACY_VERSION`): ya están
-   cableados (`web.parameters.json`, paso 6.1). **Bloquean el deploy** hasta que definas ambas versiones: la del
-   aviso es `2026-12-11` (el aviso aprobado, una vez publicado con tus datos) y la de los términos sale de los
-   términos vigentes.
+   `GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20`) ya están en el archivo (paso 0.2). Los repartidores propios de
+   cada negocio se asignan sin documentos (tu respuesta U1, DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, paso 0.2).
+3. **Términos y privacidad web** (`PAQUETERIA_TERMS_VERSION`/`PAQUETERIA_PRIVACY_VERSION`/
+   `PAQUETERIA_PRIVACY_NOTICE_URL`): ya están cableados (`web.parameters.json`, paso 6.1). **Bloquean el deploy**
+   hasta que definas los tres valores: la versión del aviso es `2026-12-11` (el aviso aprobado, una vez publicado con
+   tus datos), la URL es donde lo publiques y la versión de los términos sale de los términos vigentes.
 4. **GATE-003 Google:** cuota diaria, tope mensual y umbrales del presupuesto; registrar la decisión.
 5. **Restricción de aplicación de la Google key:** sin IP de salida fija documentada, ¿solo restricción
    por API más cuota?

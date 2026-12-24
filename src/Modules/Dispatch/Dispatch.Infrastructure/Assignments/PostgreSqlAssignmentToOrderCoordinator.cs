@@ -71,6 +71,7 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
         var stopwatch = Stopwatch.StartNew();
         string? assignmentPolicyVersion = null;
         string? eligibilityPolicyVersion = null;
+        bool? documentsWaived = null;
 
         try
         {
@@ -124,7 +125,7 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
                             }
 
                             ReplayCounter.Add(1);
-                            LogResult(command, completed.Id, "replay", null, null, stopwatch.Elapsed);
+                            LogResult(command, completed.Id, "replay", null, null, null, stopwatch.Elapsed);
                             return completed;
                         }
 
@@ -207,6 +208,7 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
                     // its own driver (the driver's organization, the active tenant): the order owner when it
                     // assigns, the operator when the operator does.
                     eligibilityPolicyVersion = eligibility.PolicyVersion;
+                    documentsWaived = eligibility.DocumentsWaived;
                     assignmentPolicyVersion = await ReadAssignmentPolicyVersionAsync(
                         connection,
                         transaction,
@@ -400,6 +402,7 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
                 "created",
                 assignmentPolicyVersion,
                 eligibilityPolicyVersion,
+                documentsWaived,
                 stopwatch.Elapsed);
             return result;
         }
@@ -1028,9 +1031,10 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
     }
 
     /// <summary>
-    /// DSP-002 result line: the technical order and assignment ids, policy versions, result and duration. The
-    /// organization and the actor reach it only as the pseudonym and the role kind the logger factory adds, never as
-    /// their ids (OBS-003-TENANT-PSEUDONYM-2026-10-12).
+    /// DSP-002 result line: the technical order and assignment ids, policy versions, whether the driver documents were
+    /// waived (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24; empty on a replay), result and duration. The organization and the
+    /// actor reach it only as the pseudonym and the role kind the logger factory adds, never as their ids
+    /// (OBS-003-TENANT-PSEUDONYM-2026-10-12).
     /// </summary>
     private void LogResult(
         CreateOwnDriverAssignmentCommand command,
@@ -1038,14 +1042,16 @@ public sealed class PostgreSqlAssignmentToOrderCoordinator(
         string result,
         string? assignmentPolicyVersion,
         string? eligibilityPolicyVersion,
+        bool? documentsWaived,
         TimeSpan duration) =>
         logger.LogInformation(
-            "Dispatch assignment result {Result}; order {OrderId}; assignment {AssignmentId}; assignment policy {AssignmentPolicyVersion}; eligibility policy {EligibilityPolicyVersion}; duration_ms {DurationMs}",
+            "Dispatch assignment result {Result}; order {OrderId}; assignment {AssignmentId}; assignment policy {AssignmentPolicyVersion}; eligibility policy {EligibilityPolicyVersion}; documents waived {DocumentsWaived}; duration_ms {DurationMs}",
             result,
             command.OrderId,
             assignmentId,
             assignmentPolicyVersion,
             eligibilityPolicyVersion,
+            documentsWaived,
             duration.TotalMilliseconds);
 
     /// <summary>

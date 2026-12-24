@@ -54,12 +54,18 @@ public sealed record EvaluateExternalDriverEligibilityCommand(
 
 public sealed record DriverEligibilityRejection(string Code);
 
+/// <summary>
+/// The verdict. <see cref="DocumentsWaived"/> is true exactly when DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 skipped the
+/// document checks for this driver (the waiver is on and the driver is an OWN driver of a <c>BUSINESS</c>
+/// organization). It travels with the policy version to the logs that report it; the API never answers it.
+/// </summary>
 public sealed record DriverEligibilityResult(
     bool IsEligible,
     Guid? DriverId,
     string? VehicleType,
     string? PolicyVersion,
-    IReadOnlyList<DriverEligibilityRejection> Rejections)
+    IReadOnlyList<DriverEligibilityRejection> Rejections,
+    bool DocumentsWaived = false)
 {
     public IReadOnlyList<DriverEligibilityRejection> Rejections { get; } =
         Rejections.ToImmutableArray();

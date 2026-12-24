@@ -58,7 +58,8 @@ public sealed class OrderTransitionEligibilityTests
             {
                 ["IDENTITY"] = new("IDENTITY", "VALID", "FILE", "synthetic/identity", new byte[32], Now.AddDays(30)),
             },
-            "ord-002-unit-v1");
+            "ord-002-unit-v1",
+            "BUSINESS");
 
         return OrderTransitionEligibility.Evaluate(
             "OWN",

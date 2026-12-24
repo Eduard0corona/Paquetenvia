@@ -157,7 +157,8 @@ fecha y hora de cada evento; nunca nombres, direcciones, teléfonos ni datos del
 está en curso y hasta 24 horas después de que se entrega, se devuelve o se cancela.
 
 **[PENDIENTE: qué comprobante recibe el Cliente de su envío. Hoy el sistema no le envía nada: el personal ve el número
-de guía y puede copiar el enlace de seguimiento para dárselo.]**
+de guía y puede copiar el enlace de seguimiento para dárselo, o mandarlo con «Enviar por WhatsApp», que abre el
+WhatsApp del propio personal con el mensaje ya escrito.]**
 
 > **Nota para revisión.** Cobertura: AI-02 (`mission` y `business_decisions.coverage`: "Culiacán y zonas explícitamente
 > autorizadas") y `QuoteGeographyPolicy` (misma ciudad); AI-07 `create_order` ("createQuote checks the Culiacán
@@ -392,7 +393,10 @@ después del fin del envío y hoy no se borran.]**
 ## 10. Avisos al destinatario
 
 **Hoy el sistema no envía ningún aviso al destinatario.** Los conectores de WhatsApp y correo existen, pero están
-apagados y nada los usa. El personal puede ver y copiar el enlace de seguimiento de cada orden.
+apagados y nada los usa. El personal puede ver y copiar el enlace de seguimiento de cada orden, o tocar «Enviar por
+WhatsApp», que abre su propio WhatsApp con un mensaje sin marca ya escrito (el número de guía y el enlace) para que
+elija el contacto y lo mande (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24). Ese mensaje lo manda el Cliente desde su cuenta;
+la Plataforma no lo envía.
 
 El owner ya decidió cómo funcionarán cuando se construyan y se habiliten **[PENDIENTE: GATE-004 y GATE-007; de estas
 decisiones solo está construido el campo opcional del correo del destinatario (AI-08 NTF-002), y todas, incluido el
@@ -443,8 +447,9 @@ que el Cliente no pueda resolver.]**
 estado. Hoy, por el enlace de seguimiento que le pase el personal.]**
 
 > **Nota para revisión.** Conectores apagados: `docs/development/gate-004-messaging-adapters.md` y el aviso integral,
-> sección 3.1. Texto de la pantalla del personal: "El envío al cliente por WhatsApp o correo todavía no está
-> disponible." (`apps/web/src/operations/components/operations-tracking-link.tsx`). Decisiones del owner del
+> sección 3.1. Texto de la pantalla del personal: "La plataforma todavía no se lo envía al cliente: cópialo o usa
+> «Enviar por WhatsApp», que abre tu WhatsApp con el mensaje ya escrito; tú eliges el contacto y lo mandas."
+> (`apps/web/src/operations/components/operations-tracking-link.tsx`). Decisiones del owner del
 > 2026-10-19 y 2026-10-20, respuestas literales registradas en la sesión de trabajo: E4 ("Los 4 del plan
 > (Recommended)"), E4-P1 ("Casilla en la orden (Recommended)"), E4-P3 ("Al iniciar traslado (Recommended)"), E4-P4
 > ("Al quedar confirmada (Recommended)"), E4-P5 ("Sin motivo, con enlace (Recommended)"), E4-P6 ("De \"tú\", sin

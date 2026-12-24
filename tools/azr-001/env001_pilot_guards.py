@@ -11,7 +11,8 @@ Commands:
   check            evaluate every pilot guard (P00..P28)
   settings-check   validate deploy/azure/pilot/apps.settings.json (fails while an owner value is missing)
   observability-check  validate deploy/azure/pilot/observability.parameters.json (OBS-002 alert e-mail)
-  web-check        validate deploy/azure/pilot/web.parameters.json (UI-001 accepted terms/privacy versions)
+  web-check        validate deploy/azure/pilot/web.parameters.json (UI-001 accepted terms/privacy versions and the
+                   TRK-PRIVACY-NOTICE-LINK-2026-12-24 privacy notice address)
   scram-verifier   read a password on stdin, print its PostgreSQL SCRAM-SHA-256 verifier
   gate-decision    require a decision-log row that resolves or scopes GATE-007 / GATE-012
   postgres-server-name     validate PILOT_POSTGRES_SERVER_NAME (OPS-002-RESTORE-FOLLOWS-SERVER-2026-10-20)
@@ -939,10 +940,27 @@ def guard_17_business_settings(ctx: Context) -> GuardResult:
         if not ctx.workload(name).env_includes_business_settings:
             failures.append(f"{name} does not receive the reviewed business settings")
     try:
-        failures.extend(validate_settings(load_settings(ctx.repo_root / SETTINGS_FILE), allow_sentinel=True))
+        settings = load_settings(ctx.repo_root / SETTINGS_FILE)
+        failures.extend(validate_settings(settings, allow_sentinel=True))
+        failures.extend(validate_document_waiver_workloads(ctx, settings))
     except GuardError as error:
         failures.append(str(error))
     return _result(17, "business settings cannot override the platform", failures, "settings file well-formed")
+
+
+def validate_document_waiver_workloads(ctx: Context, settings: list[Any]) -> list[str]:
+    """DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24: the API refuses the driver document waiver while Drivers:Documents:Enabled
+    is on (the pilot neither requires nor records driver documents), so with the waiver on no workload that receives
+    the business settings may turn documents on in apps.bicep. PILOT_REAL_PEOPLE, the other start condition, is guard 7."""
+    if not driver_document_waiver_on(settings):
+        return []
+    failures = []
+    for name in (API_APP, WORKER_APP):
+        for key, (kind, value) in ctx.workload(name).env.items():
+            if key.casefold() == DRIVER_DOCUMENTS_ENABLED.casefold() and (kind != "value" or value.strip().casefold() != "false"):
+                failures.append(f"{name} sets {DRIVER_DOCUMENTS_ENABLED} while {ELIGIBILITY_DOCUMENT_WAIVER_SETTING} is "
+                                "true; the API refuses both (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24)")
+    return failures
 
 
 def guard_18_bff_web_image(ctx: Context) -> GuardResult:
@@ -1417,27 +1435,47 @@ def guard_21_observability(ctx: Context) -> GuardResult:
 
 
 # ---------------------------------------------------------------------------------------------- UI-001 web
-# Accepted terms/privacy notice versions on the web container: apps.bicep parameter -> web env variable.
-# The values are owner decisions (they come with the approved privacy notice, GATE-007) kept in
-# web.parameters.json; the format is AI-05 CreateOrderRequest.acceptance terms_version/privacy_version.
+# Owner values for the web container, each an apps.bicep parameter -> web env variable, kept in web.parameters.json:
+# - the accepted terms/privacy notice versions (UI-001; they come with the approved privacy notice, GATE-007), in the
+#   AI-05 CreateOrderRequest.acceptance terms_version/privacy_version format;
+# - the address of the published privacy notice that public tracking links to (TRK-PRIVACY-NOTICE-LINK-2026-12-24,
+#   owner answers V2 and W1: the deploy stops until it is set, like the versions; W2: it may name the commercial name).
 WEB_VERSION_PARAMETERS = {
     "webTermsVersion": "PAQUETERIA_TERMS_VERSION",
     "webPrivacyVersion": "PAQUETERIA_PRIVACY_VERSION",
 }
+WEB_PRIVACY_NOTICE_URL_PARAMETER = "webPrivacyNoticeUrl"
+WEB_PRIVACY_NOTICE_URL_VARIABLE = "PAQUETERIA_PRIVACY_NOTICE_URL"
+WEB_PARAMETERS = {**WEB_VERSION_PARAMETERS, WEB_PRIVACY_NOTICE_URL_PARAMETER: WEB_PRIVACY_NOTICE_URL_VARIABLE}
+WEB_PARAMETER_MAX_LENGTH = {"webTermsVersion": 64, "webPrivacyVersion": 64, WEB_PRIVACY_NOTICE_URL_PARAMETER: 512}
 ACCEPTANCE_VERSION = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+# The same pattern as apps/web/src/tracking/contracts/public-tracking-privacy-notice.ts: an absolute https:// address
+# on a DNS host name of two or more labels (no user, password or port), then optionally a path, query or fragment of
+# printable ASCII without spaces, quotes, angle brackets, backslashes or backticks; at most 512 characters.
+PRIVACY_NOTICE_URL_MAX_LENGTH = 512
+PRIVACY_NOTICE_URL = re.compile(
+    r"^https://[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
+    r"(?:[/?#][!#-&(-;=?-\[\]-_a-~]*)?\Z")
+
+
+def is_privacy_notice_url(value: str) -> bool:
+    return 0 < len(value) <= PRIVACY_NOTICE_URL_MAX_LENGTH and PRIVACY_NOTICE_URL.match(value) is not None
 
 
 def guard_22_web_acceptance_versions(ctx: Context) -> GuardResult:
-    """UI-001: the web container receives both versions from apps.bicep parameters without a default
-    (1-64 chars), only the web receives them, and the workflow checks and deploys web.parameters.json."""
+    """UI-001 and TRK-PRIVACY-NOTICE-LINK-2026-12-24: the web container receives both versions and the privacy notice
+    address from apps.bicep parameters without a default (1-64 and 1-512 chars), only the web receives them, and the
+    workflow checks and deploys web.parameters.json."""
     failures: list[str] = []
     parameters = ctx.templates.get("apps", {}).get("parameters", {}) or {}
     web = ctx.workload(WEB_APP)
-    for parameter, variable in WEB_VERSION_PARAMETERS.items():
+    for parameter, variable in WEB_PARAMETERS.items():
         definition = parameters.get(parameter)
+        maximum = WEB_PARAMETER_MAX_LENGTH[parameter]
         if (not isinstance(definition, dict) or definition.get("type") != "string" or "defaultValue" in definition
-                or definition.get("minLength") != 1 or definition.get("maxLength") != 64):
-            failures.append(f"apps.bicep must take {parameter} as a string parameter (minLength 1, maxLength 64) without a default")
+                or definition.get("minLength") != 1 or definition.get("maxLength") != maximum):
+            failures.append(f"apps.bicep must take {parameter} as a string parameter (minLength 1, maxLength {maximum}) "
+                            "without a default")
         if web.env.get(variable) != ("value", f"[parameters('{parameter}')]"):
             failures.append(f"web must set {variable} from parameters('{parameter}'), found {web.env.get(variable)}")
         for workload in ctx.workloads:
@@ -1453,8 +1491,8 @@ def guard_22_web_acceptance_versions(ctx: Context) -> GuardResult:
                    '"@deploy/azure/pilot/web.parameters.json"'):
         if needle not in ctx.workflow_text:
             failures.append(f"workflow must check and deploy web.parameters.json ({needle})")
-    return _result(22, "UI-001 accepted terms/privacy versions on the web", failures,
-                   "web versions bound to owner parameters without defaults")
+    return _result(22, "UI-001 accepted terms/privacy versions and the privacy notice address on the web", failures,
+                   "web versions and privacy notice address bound to owner parameters without defaults")
 
 
 GUARD_TOOLS = ("env001_pilot_guards.py", "azr001_static_guards.py")
@@ -2297,6 +2335,13 @@ ELIGIBILITY_CAPACITY_FIELDS = {
 ELIGIBILITY_REQUIRE_DIMENSIONS = "RequireDimensions"
 ELIGIBILITY_LIST_INDEX = re.compile(r"^(0|[1-9][0-9]{0,2})\Z")
 ELIGIBILITY_POSITIVE_INTEGER = re.compile(r"^[1-9][0-9]*\Z")
+# DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (owner answer U1 "Sin documentos en piloto"): optional bool (false when absent).
+# While true, the API evaluates an OWN driver of a BUSINESS organization without the document checks; the required
+# document lists above stay and still apply to every other driver. The API refuses it with Drivers:Documents:Enabled
+# and outside PILOT_REAL_PEOPLE; guard 17 checks the first against the compiled workloads, guard 7 the second.
+ELIGIBILITY_DOCUMENT_WAIVER = "WaiveDocumentsForBusinessOwnDrivers"
+ELIGIBILITY_DOCUMENT_WAIVER_SETTING = f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_DOCUMENT_WAIVER}"
+DRIVER_DOCUMENTS_ENABLED = "Drivers__Documents__Enabled"
 
 
 def is_eligibility_name(name: str) -> bool:
@@ -2310,12 +2355,26 @@ def _member(segment: str, members: Any) -> str | None:
     return next((member for member in members if member.casefold() == segment.casefold()), None)
 
 
+def driver_document_waiver_on(entries: list[Any]) -> bool:
+    """Whether the settings turn DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 on: a name .NET binds to
+    Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers whose value .NET reads as true (bool parsing ignores case
+    and surrounding spaces)."""
+    return any(
+        isinstance(entry, dict)
+        and isinstance(entry.get("name"), str)
+        and entry["name"].casefold() == ELIGIBILITY_DOCUMENT_WAIVER_SETTING.casefold()
+        and isinstance(entry.get("value"), str)
+        and entry["value"].strip().casefold() == "true"
+        for entry in entries)
+
+
 def validate_driver_eligibility(entries: list[Any], *, allow_missing: bool) -> list[str]:
     """Drivers__Eligibility__RequiredDocumentTypesByVehicleType__<TYPE>__<n> and the optional
-    Drivers__Eligibility__NonExpiringDocumentTypes__<n> (each a document type), and
-    Drivers__Eligibility__VehicleCapacity__<TYPE>__<field>, spelled exactly so, for the five vehicle types only.
-    Unless allow_missing, every vehicle type needs at least one document type and the six capacity numbers. Numbers
-    are plain decimal digits. No failure echoes a value."""
+    Drivers__Eligibility__NonExpiringDocumentTypes__<n> (each a document type),
+    Drivers__Eligibility__VehicleCapacity__<TYPE>__<field>, spelled exactly so, for the five vehicle types only, and the
+    optional Drivers__Eligibility__WaiveDocumentsForBusinessOwnDrivers (true or false,
+    DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24). Unless allow_missing, every vehicle type needs at least one document type and
+    the six capacity numbers, waiver or not. Numbers are plain decimal digits. No failure echoes a value."""
     failures: list[str] = []
     removed = {name.casefold() for name in REMOVED_SETTINGS}
     documents: dict[str, int] = {}
@@ -2331,12 +2390,20 @@ def validate_driver_eligibility(entries: list[Any], *, allow_missing: bool) -> l
             continue
         label = setting_label(position, entry)
         segments = name.split("__")
+        if len(segments) == 3 and segments[2].casefold() == ELIGIBILITY_DOCUMENT_WAIVER.casefold():
+            if name != ELIGIBILITY_DOCUMENT_WAIVER_SETTING:
+                failures.append(f"{label} must be spelled exactly {ELIGIBILITY_DOCUMENT_WAIVER_SETTING} "
+                                "(configuration names ignore case, so another casing still reaches the API)")
+            value = entry.get("value")
+            if isinstance(value, str) and not is_owner_sentinel(value) and value not in ("true", "false"):
+                failures.append(f"{label} must be true or false")
+            continue
         section = _member(segments[2], segment_counts) if len(segments) > 2 else None
         if len(segments) != segment_counts.get(section):
             failures.append(
                 f"{label} is not a driver eligibility setting the API reads ({ELIGIBILITY_PREFIX}__{ELIGIBILITY_DOCUMENTS}"
-                f"__<TYPE>__<n>, {ELIGIBILITY_PREFIX}__{ELIGIBILITY_NON_EXPIRING}__<n> or "
-                f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_CAPACITY}__<TYPE>__<field>)")
+                f"__<TYPE>__<n>, {ELIGIBILITY_PREFIX}__{ELIGIBILITY_NON_EXPIRING}__<n>, "
+                f"{ELIGIBILITY_PREFIX}__{ELIGIBILITY_CAPACITY}__<TYPE>__<field> or {ELIGIBILITY_DOCUMENT_WAIVER_SETTING})")
             continue
         vehicle = None if section == ELIGIBILITY_NON_EXPIRING else segments[3]
         if vehicle is not None and vehicle not in ELIGIBILITY_VEHICLE_TYPES:
@@ -2429,16 +2496,17 @@ def validate_observability_parameters(document: Any, *, allow_sentinel: bool) ->
 
 def validate_web_parameters(document: Any, *, allow_sentinel: bool) -> list[str]:
     """web.parameters.json: an ARM parameters file with exactly the two accepted versions, each matching
-    ^[A-Za-z0-9._-]{1,64}$. There is no default and no empty value; OWNER_DECISION_REQUIRED passes only with
-    allow_sentinel (the static guard), never for the deploy."""
+    ^[A-Za-z0-9._-]{1,64}$, and the privacy notice address (an absolute https:// address on a host name, no user,
+    password or port, at most 512 characters; TRK-PRIVACY-NOTICE-LINK-2026-12-24). There is no default and no empty
+    value; OWNER_DECISION_REQUIRED passes only with allow_sentinel (the static guard), never for the deploy."""
     if not isinstance(document, dict) or not isinstance(document.get("parameters"), dict):
         return ["web parameters must be an ARM parameters file with a `parameters` object"]
     failures = []
     parameters = document["parameters"]
     for name in parameters:
-        if name not in WEB_VERSION_PARAMETERS:
-            failures.append(f"parameter {name} is not a UI-001 web parameter (allowed: {sorted(WEB_VERSION_PARAMETERS)})")
-    for name, variable in WEB_VERSION_PARAMETERS.items():
+        if name not in WEB_PARAMETERS:
+            failures.append(f"parameter {name} is not a web owner parameter (allowed: {sorted(WEB_PARAMETERS)})")
+    for name, variable in WEB_PARAMETERS.items():
         entry = parameters.get(name)
         label = f"{name} ({variable})"
         if not isinstance(entry, dict) or set(entry) != {"value"} or not isinstance(entry["value"], str):
@@ -2447,8 +2515,17 @@ def validate_web_parameters(document: Any, *, allow_sentinel: bool) -> list[str]
         value = entry["value"]
         if is_owner_sentinel(value):
             if not allow_sentinel:
-                failures.append(f"{label} still awaits an owner decision ({OWNER_SENTINEL}); it comes with the approved "
-                                "privacy notice (GATE-007)")
+                if name == WEB_PRIVACY_NOTICE_URL_PARAMETER:
+                    failures.append(f"{label} still awaits an owner decision ({OWNER_SENTINEL}); publish the approved "
+                                    "privacy notice (GATE-007) and set its https address")
+                else:
+                    failures.append(f"{label} still awaits an owner decision ({OWNER_SENTINEL}); it comes with the "
+                                    "approved privacy notice (GATE-007)")
+        elif name == WEB_PRIVACY_NOTICE_URL_PARAMETER:
+            if not is_privacy_notice_url(value):
+                failures.append(f"{label} must be an absolute https:// address on a host name, without user, password, "
+                                f"port, spaces or control characters, at most {PRIVACY_NOTICE_URL_MAX_LENGTH} characters "
+                                "(TRK-PRIVACY-NOTICE-LINK-2026-12-24)")
         elif not ACCEPTANCE_VERSION.match(value):
             failures.append(f"{label} must match ^[A-Za-z0-9._-]{{1,64}}$ (AI-05 terms_version/privacy_version), found {value!r}")
     return failures
@@ -2671,7 +2748,8 @@ def build_parser() -> argparse.ArgumentParser:
     observability.add_argument("--file", default=str(OBSERVABILITY_PARAMETERS_FILE))
     observability.add_argument("--allow-owner-sentinel", action="store_true")
     observability.set_defaults(func=command_observability_check)
-    web = sub.add_parser("web-check", help="validate the UI-001 accepted terms/privacy versions (owner values)")
+    web = sub.add_parser("web-check", help="validate the UI-001 accepted terms/privacy versions and the privacy notice "
+                                           "address (owner values)")
     web.add_argument("--file", default=str(WEB_PARAMETERS_FILE))
     web.add_argument("--allow-owner-sentinel", action="store_true")
     web.set_defaults(func=command_web_check)

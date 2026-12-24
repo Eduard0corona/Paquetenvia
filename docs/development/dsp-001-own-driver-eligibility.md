@@ -95,6 +95,36 @@ externas, las transiciones de orden y las rutas) leen `evidence_kind`. DSP-001
 no carga, descarga, escanea ni conserva documentos; los registros en persona
 los escribe DRV-DOC-001 (`docs/development/drv-doc-001-in-person-driver-documents.md`).
 
+### Piloto sin documentos (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24)
+
+Respuesta U1 del owner ("Sin documentos en piloto"): en el piloto con
+repartidores propios de cada negocio la plataforma no exige ni registra
+documentos y el negocio responde por su repartidor. La opción
+`Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers` (apagada por omisión;
+encendida sólo en `deploy/azure/pilot/apps.settings.json`) la aplica así:
+
+- Se omiten las revisiones de documentos (faltante, estado, evidencia y hash,
+  vigencia) sólo si el `driver_type` guardado es `OWN` y el `organization_type`
+  guardado de la organización del repartidor es `BUSINESS`, y sólo en
+  `Evaluate` (camino OWN: este servicio, `assignDriver`, el selector, las rutas
+  y las guardas de ORD-002). Los seis lectores leen `o.organization_type` de la
+  misma fila que la versión de política (`DriverEligibilitySnapshot.OrganizationType`).
+- `EvaluateExternal` (EXT-001) nunca omite documentos; tampoco un repartidor de
+  la organización `PLATFORM` o de un `ALLY`, ni un tipo de organización
+  desconocido (falla cerrado).
+- Las demás revisiones siguen: tipo, estado, usuario, membresía, ciudad, área,
+  capacidad y versión de política. Un tipo de vehículo sin lista configurada, o
+  un `EvaluatedAt` vacío, sigue dando `DOCUMENT_POLICY_UNAVAILABLE`: las listas
+  H3 siguen siendo obligatorias en la configuración.
+- `DriverEligibilityResult.DocumentsWaived` dice si se omitieron; la línea de
+  resultado de DSP-002 lo registra (`documents waived {DocumentsWaived}`). No
+  hay campo nuevo en la API, ni cambio de auditoría o de datos.
+- `DriverDocumentWaiverOptionsValidation` (Drivers.Infrastructure) impide el
+  arranque con la opción encendida si `Drivers:Documents:Enabled` es `true` o si
+  el host no es `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE` ni sintético
+  (`DEV_SYNTHETIC`, Development, Testing o DevSynthetic). La clase se lee de la
+  configuración del host, que incluye las variables de entorno.
+
 ### Capacidad
 
 `DriverCapacityRequirement` exige al menos un paquete, pesos positivos,
@@ -146,7 +176,8 @@ La configuración base es segura y no habilita producto:
     "Eligibility": {
       "RequiredDocumentTypesByVehicleType": {},
       "NonExpiringDocumentTypes": [],
-      "VehicleCapacity": {}
+      "VehicleCapacity": {},
+      "WaiveDocumentsForBusinessOwnDrivers": false
     }
   }
 }

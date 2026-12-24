@@ -107,7 +107,8 @@ public sealed class AssignmentVisibilityResolverTests
                     true,
                     null,
                     new Dictionary<string, DriverDocumentSnapshot>(),
-                    "piloto-2026-10-v1")
+                    "piloto-2026-10-v1",
+                    "BUSINESS")
                 : null;
             return Task.FromResult(driver);
         }

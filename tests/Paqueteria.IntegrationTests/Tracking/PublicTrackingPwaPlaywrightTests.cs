@@ -14,6 +14,12 @@ public sealed class PublicTrackingPwaPlaywrightTests(
     private const string PreviousDayTimestamp = "2026-01-01T06:30:00.000Z";
     private const string WindowEndTimestamp = "2026-01-01T07:15:00.000Z";
 
+    /// <summary>
+    /// TRK-PRIVACY-NOTICE-LINK-2026-12-24: the owner-set privacy notice address, given to <c>next start</c> as the
+    /// pilot's web container gets it. The <c>.test</c> TLD never resolves and the test never follows the link.
+    /// </summary>
+    private const string PrivacyNoticeUrl = "https://avisos.synthetic.test/aviso-de-privacidad";
+
     [Fact]
     [Trait("Category", "PublicTrackingPwa")]
     public async Task Real_api_signalr_next_and_chromium_render_without_persisting_or_logging_token()
@@ -35,7 +41,11 @@ public sealed class PublicTrackingPwaPlaywrightTests(
         var apiAddress = api.Start();
         await using var web = await DriverStopsNextServer.StartProductionAsync(
             apiAddress.GetLeftPart(UriPartial.Authority),
-            nextPort);
+            nextPort,
+            runtimeEnvironment: new Dictionary<string, string>
+            {
+                ["PAQUETERIA_PRIVACY_NOTICE_URL"] = PrivacyNoticeUrl,
+            });
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(
             new BrowserTypeLaunchOptions { Headless = true });
@@ -132,6 +142,7 @@ public sealed class PublicTrackingPwaPlaywrightTests(
                 (await response.AllHeadersAsync())["x-robots-tag"]);
             Assert.False(await page.EvaluateAsync<bool>(
                 "() => document.documentElement.scrollWidth > document.documentElement.clientWidth"));
+            await AssertPrivacyNoticeLinkAsync(page);
             if (scenario.TimezoneId is not null)
             {
                 await AssertMazatlanRenderingAsync(page);
@@ -185,6 +196,10 @@ public sealed class PublicTrackingPwaPlaywrightTests(
                     "No pudimos encontrar este seguimiento.",
                     new() { Exact = true })
                 .WaitForAsync();
+            await AssertPrivacyNoticeLinkAsync(page);
+            Assert.DoesNotContain(
+                observedRequests,
+                request => request.Url.StartsWith("https://avisos.synthetic.test", StringComparison.Ordinal));
             Assert.Equal(
                 apiCount,
                 observedRequests.Count(request =>
@@ -193,6 +208,24 @@ public sealed class PublicTrackingPwaPlaywrightTests(
 
         Assert.False(web.OutputContains(
             PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken));
+    }
+
+    /// <summary>
+    /// TRK-PRIVACY-NOTICE-LINK-2026-12-24 (owner answers V2, W1, W2 and W3): the view ends with exactly one
+    /// «Aviso de privacidad» link to the configured notice, opened in a new tab without opener or referrer.
+    /// </summary>
+    private static async Task AssertPrivacyNoticeLinkAsync(IPage page)
+    {
+        var link = page.Locator("footer.trackingFooter a");
+        await link.WaitForAsync();
+        Assert.Equal(1, await link.CountAsync());
+        Assert.Equal("Aviso de privacidad", (await link.InnerTextAsync()).Trim());
+        Assert.Equal(PrivacyNoticeUrl, await link.GetAttributeAsync("href"));
+        Assert.Equal("_blank", await link.GetAttributeAsync("target"));
+        Assert.Equal("noopener noreferrer", await link.GetAttributeAsync("rel"));
+        Assert.Equal(1, await page.GetByRole(AriaRole.Link, new() { Name = "Aviso de privacidad", Exact = true }).CountAsync());
+        Assert.True(await link.EvaluateAsync<bool>(
+            "element => element.getBoundingClientRect().height >= 44 && element.closest('.trackingCard') !== null"));
     }
 
     private static Task RouteTimeZoneProjectionAsync(IPage page) =>

@@ -1,5 +1,80 @@
 # Changelog
 
+## Enlace «Aviso de privacidad» en la página pública de seguimiento (TRK-PRIVACY-NOTICE-LINK-2026-12-24) — 2026-12-24
+
+- Respuestas literales del project owner (ronda V, pregunta V2, y sus preguntas de seguimiento W1, W2 y W3 de la ronda
+  W, hechas y contestadas el 2026-12-24), registradas en `decision-log.md` con el contexto de cada ronda que toca a V2,
+  las preguntas, las respuestas, los textos de las opciones y las opciones no elegidas con su texto: V2 "Construirlo ya
+  (Recommended)", W1 "Detener el despliegue (Recommended)", W2 "Permitirlo para el aviso (Recommended)" y W3 "Solo el
+  enlace (Recommended)". Tipo `Privacy decision`: no resuelve ni acota ninguna compuerta; GATE-007 sigue resuelta por
+  GATE-007-PRIVACY-NOTICE-2026-12-11 y GATE-001 sigue abierta.
+- En `specs/AI-07_UI_CONTRACTS.yaml`, `public_tracking` agrega a `show` el enlace al aviso de privacidad, a `branding`
+  la excepción de W2 y un bloque `privacy_notice`: todos los estados de la página terminan con un solo enlace cuyo texto
+  es «Aviso de privacidad», que abre en una pestaña nueva (`rel="noopener noreferrer"`) el aviso aprobado en la dirección
+  donde el owner lo publica. No se muestra la versión corta de la sección 9 del aviso (W3).
+- La dirección es el ajuste de servidor `PAQUETERIA_PRIVACY_NOTICE_URL`, que la página lee en cada solicitud; en el
+  piloto sale del nuevo valor del owner `webPrivacyNoticeUrl` de `deploy/azure/pilot/web.parameters.json` (parámetro de
+  `apps.bicep` sin valor por omisión, sólo para el contenedor web). Debe ser una dirección `https://` absoluta en un
+  nombre de host, sin usuario, contraseña ni puerto, de hasta 512 caracteres. Mientras valga OWNER_DECISION_REQUIRED o
+  sea inválida, el despliegue del piloto se detiene antes de tocar Azure, igual que `webPrivacyVersion` (W1). Sin valor
+  válido, la página no muestra el enlace.
+- La dirección y el aviso pueden nombrar la marca comercial; el texto del enlace no la nombra y el resto de la página
+  sigue neutro (W2). El enlace no lleva nada del envío, del token ni de la dirección de la página.
+- Sin cambios en la API (AI-05), AI-04, AI-24, SQL, roles, migraciones ni en el texto del aviso de privacidad.
+
+## «Enviar por WhatsApp» en el enlace de seguimiento de la orden (TRK-WHATSAPP-SHARE-BUTTON-2026-12-24) — 2026-12-24
+
+- Respuestas literales del project owner (ronda V, pregunta V3, y ronda W, preguntas W4 y W5, hechas y contestadas el
+  2026-12-24), registradas en `decision-log.md` con el contexto de las rondas que toca a V3, las preguntas, las
+  respuestas, el texto de las opciones y las opciones no elegidas con su texto: V3 "Construirlo ya (Recommended)", W4
+  "Texto aprobado + liga (Recommended)" y W5 "No incluirlo (Recommended)". Tipo `Product decision`: no resuelve ni acota
+  ninguna compuerta; GATE-004 sigue abierta para los avisos automáticos.
+- El panel "Enlace de seguimiento" del detalle de la orden ofrece, solo con el enlace a la vista, «Enviar por WhatsApp»
+  junto a «Copiar enlace»: un enlace con estilo de botón a `https://wa.me/?text=…` en una pestaña nueva
+  (`rel="noopener noreferrer"`) que abre el WhatsApp del usuario del negocio con el mensaje ya escrito. Es la acción
+  que GATE-004-PILOT-MANUAL-SHARE-2026-12-11 dejaba pendiente.
+- El mensaje es el cuerpo de correo de `recipient.tracking-link` de AI-24 con el número de guía y el enlace en la línea
+  de abajo: sin marca (GATE-001 sigue abierta), sin la versión corta del aviso de privacidad y sin teléfono del
+  destinatario. La plataforma no envía nada ni llama a ningún proveedor; no hay operación nueva de API, ni log ni
+  telemetría con el enlace, y lo ven los mismos roles que el panel.
+- Sin cambios en AI-04, AI-05, AI-06, AI-07, AI-08, AI-12, AI-18, AI-24, migraciones, roles, permisos ni el aviso de
+  privacidad. Los seis interruptores NTF de REL-001 siguen apagados.
+
+## AI-08 dice la excepción del piloto: los repartidores propios de cada negocio se asignan sin documentos (AI-08-PILOT-DOCUMENT-WAIVER-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda V, pregunta V1, hecha y contestada el 2026-12-24), registrada en
+  `decision-log.md` con el contexto de la ronda que toca a V1, la pregunta, la respuesta, el texto de la opción y la
+  opción no elegida con su texto: "Ajustar AI-08 (Recommended)". Tipo `Contract wording`: no resuelve ni acota ninguna
+  compuerta y GATE-010 sigue abierta.
+- En `specs/AI-08_BACKLOG.yaml`, el criterio de MDM-001 que terminaba en "no real driver is assignable before
+  DRV-DOC-001" y el de DRV-DOC-001 ("documents are registered and dispatch validates them") agregan la excepción de
+  DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24, con su mismo alcance: repartidores OWN de organizaciones BUSINESS en el piloto,
+  con `Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers` encendida sólo en `deploy/azure/pilot/apps.settings.json`,
+  en la ruta OWN. Para los demás repartidores (de la organización PLATFORM o de un ALLY, y los EXTERNAL) y en las ofertas
+  externas (EXT-001), los dos criterios no cambian.
+- Sin cambios de código, configuración, migraciones, otros ítems de AI-08 ni otros contratos.
+
+## Piloto: sin documentos de repartidor para los repartidores propios de cada negocio (DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda U, pregunta U1, preguntada el 2026-12-23 y contestada el 2026-12-24),
+  registrada en `decision-log.md` con el contexto de la ronda, la pregunta, la respuesta, el texto de la opción y las dos
+  opciones no elegidas con su texto: U1 "Sin documentos en piloto (Recommended)". La fila es `Scope decision`: no
+  resuelve ni acota ninguna puerta y GATE-010 sigue abierta.
+- Nueva opción `Drivers:Eligibility:WaiveDocumentsForBusinessOwnDrivers`, apagada por omisión y encendida sólo en
+  `deploy/azure/pilot/apps.settings.json`: la `DriverEligibilityPolicy` compartida deja de revisar los documentos
+  (faltante, estado, evidencia y hash, vigencia) sólo para un repartidor OWN cuya organización es de tipo BUSINESS, en
+  assignDriver, listAssignableDrivers, rutas y las guardas de ORD-002. Estado, usuario, membresía, ciudad, zona,
+  capacidad y versión de política se siguen revisando. Los repartidores de la organización PLATFORM o de un ALLY, los
+  EXTERNAL y las ofertas externas (EXT-001) siguen exigiendo documentos.
+- La API no arranca con la opción encendida si `Drivers:Documents:Enabled` está encendido o fuera de
+  `PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE` (salvo hosts sintéticos); la guarda de ENV-001 valida la opción y
+  rechaza encender documentos junto a ella. La línea de resultado de DSP-002 dice si se omitieron los documentos.
+- Las listas H3 de GATE-010-VEHICLE-ELIGIBILITY-PILOT-2026-10-20 se quedan como se aprobaron, para los repartidores de la
+  plataforma y para después. Los documentos (DRV-DOC-001) siguen apagados y el aviso de privacidad v2026-12-11 no cambia.
+  AI-08 no se edita; la fila anota que, con la opción encendida, los criterios de MDM-001 y DRV-DOC-001 sobre documentos
+  no aplican a esos repartidores del piloto.
+- Sin cambios en AI-04, AI-05, AI-06, AI-12, AI-13, AI-18, AI-24, migraciones, roles ni permisos.
+
 ## GATE-007: el aviso aprobado basta para cargar perfiles de repartidor, y los manuales del piloto dejan de decir que GATE-007 está abierta (GATE-007-DRIVER-PROFILES-2026-12-24) — 2026-12-24
 
 - Respuesta literal del project owner (pregunta U2, hecha el 2026-12-23 y contestada el 2026-12-24), registrada en

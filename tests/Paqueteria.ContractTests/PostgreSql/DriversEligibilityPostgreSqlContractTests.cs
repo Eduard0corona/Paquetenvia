@@ -174,6 +174,53 @@ public sealed class DriversEligibilityPostgreSqlContractTests(PostgreSqlContract
     }
 
     [PostgreSqlContractFact]
+    public async Task Document_waiver_covers_only_an_OWN_driver_of_a_business_organization()
+    {
+        // DRV-DOC-PILOT-OWN-DRIVERS-2026-12-24 (U1): the service reads the stored organization type of the driver's
+        // organization; with the waiver on, a BUSINESS OWN driver without documents is eligible and the result says
+        // waived, a PLATFORM or ALLY driver is not, and the waiver off keeps the documents required.
+        var scenario = await SeedAsync();
+        try
+        {
+            await ExecuteAdminAsync(
+                "DELETE FROM drivers.driver_documents WHERE driver_id=@driver",
+                Uuid("driver", scenario.DriverId));
+            await using var dataSource = fixture.CreateAppDataSource(
+                maxPoolSize: 1,
+                applicationName: "Paqueteria.DSP001.DocumentWaiver");
+            var command = Command(scenario);
+
+            var off = await CreateService(dataSource).EvaluateAsync(command, default);
+            Assert.False(off.DocumentsWaived);
+            Assert.Equal(
+                [DriverEligibilityRejectionCodes.RequiredDocumentMissing],
+                off.Rejections.Select(rejection => rejection.Code));
+
+            var waived = await CreateService(dataSource, waiveDocuments: true).EvaluateAsync(command, default);
+            Assert.True(waived.IsEligible);
+            Assert.True(waived.DocumentsWaived);
+            Assert.Empty(waived.Rejections);
+
+            foreach (var organizationType in new[] { DriverOrganizationTypes.Platform, DriverOrganizationTypes.Ally })
+            {
+                await ExecuteAdminAsync(
+                    "UPDATE organizations.organizations SET organization_type=@type WHERE id=@org",
+                    Text("type", organizationType),
+                    Uuid("org", scenario.OrganizationId));
+                var refused = await CreateService(dataSource, waiveDocuments: true).EvaluateAsync(command, default);
+                Assert.False(refused.DocumentsWaived);
+                Assert.Equal(
+                    [DriverEligibilityRejectionCodes.RequiredDocumentMissing],
+                    refused.Rejections.Select(rejection => rejection.Code));
+            }
+        }
+        finally
+        {
+            await CleanupAsync(scenario);
+        }
+    }
+
+    [PostgreSqlContractFact]
     public async Task Drivers_adoption_history_is_owned_applied_and_has_zero_pending_migrations()
     {
         await using (var connection = new NpgsqlConnection(fixture.DeploymentConnectionString))
@@ -214,7 +261,7 @@ public sealed class DriversEligibilityPostgreSqlContractTests(PostgreSqlContract
             migrations.Order(StringComparer.Ordinal));
     }
 
-    private PostgreSqlDriverEligibilityService CreateService(NpgsqlDataSource dataSource)
+    private PostgreSqlDriverEligibilityService CreateService(NpgsqlDataSource dataSource, bool waiveDocuments = false)
     {
         var state = new TenantDatabaseExecutionState();
         var dbOptions = new DbContextOptionsBuilder<DriversDbContext>()
@@ -230,10 +277,10 @@ public sealed class DriversEligibilityPostgreSqlContractTests(PostgreSqlContract
         var context = new DriversDbContext(dbOptions, state);
         return new PostgreSqlDriverEligibilityService(
             new TenantTransactionContext<DriversDbContext>(context, state),
-            Options.Create(OptionsValue()));
+            Options.Create(OptionsValue(waiveDocuments)));
     }
 
-    private static DriversOptions OptionsValue() => new()
+    private static DriversOptions OptionsValue(bool waiveDocuments = false) => new()
     {
         Provider = DriversProviderKind.PostgreSql,
         Eligibility = new DriverEligibilityOptions
@@ -255,6 +302,7 @@ public sealed class DriversEligibilityPostgreSqlContractTests(PostgreSqlContract
                     RequireDimensions = true,
                 },
             },
+            WaiveDocumentsForBusinessOwnDrivers = waiveDocuments,
         },
     };
 
