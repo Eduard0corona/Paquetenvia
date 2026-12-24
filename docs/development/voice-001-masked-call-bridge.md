@@ -4,7 +4,8 @@ Decisiones: `VOICE-001-MASKED-CALLS-2026-10-11` ("Sí, con número enmascarado")
 `VOICE-001-PROVIDER-TWILIO-2026-10-11` ("Twilio (Recommended)") y `VOICE-001-VOICEMAIL-KEYPRESS-2026-10-11`. ADR:
 [`docs/adr/ADR-VOICE-001-MASKED-CALL-BRIDGE.md`](../adr/ADR-VOICE-001-MASKED-CALL-BRIDGE.md). Ítem de backlog:
 VOICE-001 (AI-08), puerta GATE-007. **Apagado por defecto y apagado en el piloto** hasta que el owner complete los
-pasos de abajo y GATE-007 quede resuelta.
+pasos de abajo. GATE-007 quedó resuelta con el aviso `GATE-007-PRIVACY-NOTICE-2026-12-11`, que deja apagadas las
+llamadas enmascaradas: encenderlas exige una versión nueva del aviso y su propia fila (paso 5).
 
 ## Qué hace
 
@@ -139,8 +140,10 @@ Mapeos de Key Vault sugeridos (`KeyVaultSecrets:Mappings`):
    callback de estado y las URL de las teclas (`driver-confirm`, `recipient-screen`, `recipient-confirm`) los envía la
    API en cada llamada; el origen público debe ser alcanzable por Twilio.
 4. Guardar los secretos de la tabla en el Key Vault del piloto.
-5. Resolver GATE-007: aviso de privacidad que nombre a Twilio como encargado, la transferencia internacional de los
-   números y la retención de los registros de llamadas de Twilio; registrar la fila `GATE-007-…` en el decision log.
+5. Publicar una versión nueva del aviso de privacidad que nombre a Twilio como encargado, la transferencia
+   internacional de los números y la retención de los registros de llamadas de Twilio, y registrar su propia fila
+   `GATE-007-…` en el decision log. El aviso aprobado (`GATE-007-PRIVACY-NOTICE-2026-12-11`) no incluye nada de eso,
+   así que su fila no sirve para `Voice:Twilio:Gate007DecisionId`.
 6. Avisar a los repartidores: registran su celular en "Cuenta" aceptando el texto de consentimiento.
 7. Encender con un PR que agregue a `apps.bicep` los settings `Voice__*` y los mapeos de Key Vault.
 

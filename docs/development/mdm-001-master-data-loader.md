@@ -9,7 +9,9 @@ API pública nueva, ni estados, eventos, SignalR o UI nuevos.
 
 Se construye y prueba sólo con datos sintéticos. Las zonas y tarifas reales esperan GATE-010 (GATE-011 quedó
 resuelta: toda tarifa nueva es `VAT_INCLUDED`, ver abajo);
-los perfiles de repartidor reales, GATE-007. Los únicos archivos de ejemplo están en
+los perfiles de repartidor reales esperaban GATE-007, que quedó resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`): por
+`GATE-007-DRIVER-PROFILES-2026-12-24` el aviso aprobado basta para cargarlos con `--gate-007-closed` y
+`--allow-real-driver-profiles` (`docs/operations/env-001-pilot/README.md` §6.8). Los únicos archivos de ejemplo están en
 `tests/fixtures/mdm-001/` (`classification: SYNTHETIC`), nunca en `database/seeds`:
 `synthetic-platform-cities.json` (ciudades, carga de una organización `PLATFORM`) y
 `synthetic-master-data.json` (áreas, zonas y tarifas de una organización).

@@ -83,7 +83,7 @@ AI-10 (`docs/normative/v0.6/specs/AI-10_DECISIONS_AND_GATES.yaml`), severidad `B
 | ARCO | Aviso integral, sección 7; reglas de retención, sección 5 | Procedimiento redactado; no existen herramientas técnicas |
 | Evidencia legal de aceptación | Aviso integral, sección 3.2; reglas de retención, secciones 3.2 y 4 | Descrita como existe (registro asistido, sin IP) |
 | Evidencia de entrega (fotos) | Aviso integral, secciones 3.1 y 3.6; reglas de retención, secciones 3.2 y 4 | Plazo propuesto; sin política de borrado |
-| Documentos del repartidor | Aviso integral, sección 3.4; aviso simplificado; reglas de retención, sección 3.3 | Método decidido (DRV-DOC-001-IN-PERSON-2026-11-02): despacho los revisa en persona y solo anota tipo, vencimiento, estado y quién lo revisó, sin fotos, copias ni números. Construido y apagado en el piloto hasta GATE-007; plazo propuesto vigencia + 1 año, pendiente del abogado |
+| Documentos del repartidor | Aviso integral, sección 3.4; aviso simplificado; reglas de retención, sección 3.3 | Método decidido (DRV-DOC-001-IN-PERSON-2026-11-02): despacho los revisa en persona y solo anota tipo, vencimiento, estado y quién lo revisó, sin fotos, copias ni números. Construido y apagado en el piloto: el aviso aprobado no lo incluye, así que encenderlo exige una versión nueva del aviso y su propia fila; plazo propuesto vigencia + 1 año, pendiente del abogado |
 | Ubicación del repartidor | Aviso integral, sección 3.4; reglas de retención, sección 3.3 | La API existe y la app no la envía; pendiente decidir |
 | Borrado criptográfico y restricción de acceso | Reglas de retención, secciones 2 y 4 | Explica qué permite el sobre de cifrado actual y qué no |
 
@@ -135,24 +135,32 @@ Otros:
     reducida.
 21. Trato de "usted" o "tú".
 
-## Lo que viene después de la aprobación (no lo hace este cambio)
+## Lo que sigue después de la aprobación
 
-Cuando el abogado y el owner terminen:
+GATE-007 quedó resuelta el 2026-12-11 por `GATE-007-PRIVACY-NOTICE-2026-12-11` (tipo `Gate resolution`), que aprueba
+el [aviso de privacidad versión 2026-12-11](aviso-de-privacidad.md). La fila `GATE-007-PRIVACY-DRAFT` sigue en el
+decision log como historia y no resuelve la compuerta.
 
-1. El owner registra en el decision log una fila `GATE-007-…` con tipo `Gate resolution` o `Gate scoping`. El
-   despliegue del piloto exige esa fila: la variable `PILOT_GATE_007_DECISION` y la verificación `gate-decision` de
-   `tools/azr-001/env001_pilot_guards.py`. La fila `GATE-007-PRIVACY-DRAFT` no sirve porque no resuelve la compuerta
-   (`docs/operations/env-001-pilot/README.md`).
-2. Se publica el aviso integral aprobado en su URL y su versión se pone en `webPrivacyVersion`
-   (`deploy/azure/pilot/web.parameters.json`), que hoy vale `OWNER_DECISION_REQUIRED`.
-3. Cambios de interfaz para mostrar los avisos simplificados (ver las notas de implementación del aviso simplificado).
-4. Trabajo técnico de retención y ARCO (reglas de retención, sección 6).
-5. Solo entonces se pueden usar las banderas que dependen de GATE-007: `--gate-007-closed` del comando
-   `master-data-gate` del migrador, que permite cargar perfiles reales de repartidores (MDM-001), y
-   `Voice:Twilio:Gate007DecisionId` (VOICE-001).
+1. El despliegue del piloto exige esa fila: `PILOT_GATE_007_DECISION` ya puede valer
+   `GATE-007-PRIVACY-NOTICE-2026-12-11`, y la verificación `gate-decision` de `tools/azr-001/env001_pilot_guards.py`
+   imprime `ENV001_GATE_007=PASS GATE-007-PRIVACY-NOTICE-2026-12-11` (`docs/operations/env-001-pilot/README.md` §1).
+2. Antes de tratar datos reales el owner llena en el aviso sus datos de responsable y su URL, lo publica en esa URL y
+   pone `2026-12-11` en `webPrivacyVersion` (`deploy/azure/pilot/web.parameters.json`, que el despliegue entrega como
+   `PAQUETERIA_PRIVACY_VERSION`), que hoy vale `OWNER_DECISION_REQUIRED`.
+3. El enlace de la página de seguimiento al aviso todavía está por construirse: un cambio de interfaz que pone en el
+   pie de esa página la versión corta de la sección 9 del aviso.
+4. Trabajo técnico de retención y ARCO (reglas de retención, sección 6). Mientras no exista, las solicitudes ARCO y los
+   borrados se atienden a mano (`GATE-007-PRIVACY-NOTICE-2026-12-11`).
+5. Perfiles de repartidor (MDM-001): por la respuesta U2 del owner (`GATE-007-DRIVER-PROFILES-2026-12-24`), el aviso
+   aprobado cuenta como GATE-007 cerrado para que el personal de la plataforma cargue perfiles reales (negocio, ciudad,
+   tipo de vehículo y estado) con `--gate-007-closed` del comando `master-data-gate` del migrador y
+   `--allow-real-driver-profiles` de la carga (`docs/operations/env-001-pilot/README.md` §6.8).
+6. Lo que el aviso deja fuera sigue apagado: ubicación del repartidor (DRV-003), documentos del repartidor
+   (DRV-DOC-001), llamadas enmascaradas (VOICE-001, `Voice:Twilio:Gate007DecisionId`), avisos al destinatario (NTF) y
+   geocodificación con un proveedor. Encender cualquiera exige una versión nueva del aviso y su propia fila en el
+   decision log.
 
-Cada paso tiene su propio PR y sus propias decisiones. Este cambio no agrega filas al decision log ni toca
-`docs/normative/**` ni parámetros de despliegue.
+Cada paso tiene su propio PR y sus propias decisiones.
 
 ## Términos y condiciones (decisión D1)
 
