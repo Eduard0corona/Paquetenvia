@@ -10,7 +10,12 @@ aserción 40), AI-07 `create_order` y `csv_order_import` `recipient_notices`, AI
 **Estado: implementado; nada se envía.** Desde este cambio la transición ORD-002 escribe la solicitud de aviso y el
 Worker lee el permiso de WhatsApp de la tabla nueva, pero `Notifications:RecipientNotices:Enabled` sigue falso y los
 proveedores en `Disabled`: el Worker liquida cada solicitud al momento con `RECIPIENT_NOTICES_DISABLED`
-([`ntf-005-recipient-notice-delivery.md`](ntf-005-recipient-notice-delivery.md)). GATE-004 y GATE-007 siguen abiertas.
+([`ntf-005-recipient-notice-delivery.md`](ntf-005-recipient-notice-delivery.md)). GATE-007 está resuelta
+(`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al destinatario. GATE-004 quedó
+acotada al envío manual para el arranque del piloto (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga
+desde su propio WhatsApp y los seis interruptores NTF siguen apagados) y sigue abierta para los avisos automáticos.
+Encenderlos exige una versión nueva del aviso con su propia fila y la resolución de GATE-004; el paso a WhatsApp
+automático se revisa el 2027-02-15.
 
 ## Productor en ORD-002
 

@@ -17,8 +17,11 @@ Convenciones:
   suscripción** (bootstrap.md, introducción). Los comandos `gh` se corren en tu máquina con el GitHub CLI
   real (`gh auth login` primero).
 
-> **Con fecha límite, 23 de octubre de 2026:** crea los recursos de correo de Azure Communication Services
-> (sección 8). No depende del despliegue, y después de esa fecha Microsoft puede ya no dejar crearlos.
+> **Correo de Azure Communication Services (sección 8): no hace falta para arrancar el piloto.** La fecha que daba
+> esta guía para crear sus recursos, el 23 de octubre de 2026, ya pasó. Por `GATE-004-PILOT-MANUAL-SHARE-2026-12-11`
+> el piloto arranca sin avisos automáticos: el negocio manda la liga de seguimiento desde su propio WhatsApp. ACS solo
+> sirve para los avisos automáticos por correo, que siguen apagados; el paso a WhatsApp automático lo revisas el 15 de
+> febrero de 2027. No depende del despliegue.
 
 ---
 
@@ -643,8 +646,8 @@ Reglas del validador:
 - Versiones: formato AI-05 `^[A-Za-z0-9._-]{1,64}$`: solo letras sin acento, dígitos, `.`, `_` y `-`; de 1 a 64
   caracteres. Ejemplo: `2026-10-01`. Sin espacios, `/`, `:` ni acentos.
 - URL del aviso: dirección `https://` completa en un nombre de dominio con al menos un punto (por ejemplo
-  `https://avisos.example.com/privacidad`), sin usuario, contraseña ni puerto, sin espacios, comillas, `<`, `>`, `\`
-  ni letras con acento o `ñ` (si la dirección las tiene, pégala como la copia el navegador, que las escribe como
+  `https://avisos.example.com/privacidad`), sin usuario, contraseña ni puerto, sin espacios, comillas, `<`, `>`, `\`,
+  `` ` `` ni letras con acento o `ñ` (si la dirección las tiene, pégala como la copia el navegador, que las escribe como
   `%XX`), de hasta 512 caracteres. Puede llevar ruta, `?` y `#`.
 - Nunca vacío. No hay valor por defecto.
 - Solo se permiten esos tres parámetros; cualquier otra clave falla.
@@ -975,16 +978,24 @@ az postgres flexible-server delete -g "$RG" -n <nombre con -drill-> --yes
 
 ---
 
-## 8. Correo: crear los recursos de Azure Communication Services antes del 23 de octubre de 2026
+## 8. Correo: recursos de Azure Communication Services (no hacen falta para arrancar el piloto)
 
-Fuente: decisión `NTF-EMAIL-ACS-PILOT-2026-10-11` en `decision-log.md` y la guía de retiro de ACS de Microsoft
+Fuente: decisiones `NTF-EMAIL-ACS-PILOT-2026-10-11` y `GATE-004-PILOT-MANUAL-SHARE-2026-12-11` en `decision-log.md`
+y la guía de retiro de ACS de Microsoft
 (<https://learn.microsoft.com/en-us/azure/communication-services/acs-retirement-and-breaking-changes-guide>,
 actualizada el 2026-10-08).
 
-Microsoft retira Azure Communication Services (ACS) el 30 de septiembre de 2028. Desde el **23 de octubre de 2026**
-empieza a limitar las altas de clientes que no tengan un recurso de ACS creado antes de esa fecha, y avisa que las altas
-nuevas de correo pueden cambiar "en cualquier momento". Los recursos que ya existan siguen funcionando hasta el retiro.
-Por eso este paso **no espera al primer despliegue**: hazlo ya, aunque el resto de la guía siga pendiente.
+Según esa guía, Microsoft retira Azure Communication Services (ACS) el 30 de septiembre de 2028. Desde el **23 de
+octubre de 2026** empieza a limitar las altas de clientes que no tengan un recurso de ACS creado antes de esa fecha, y
+avisa que las altas nuevas de correo pueden cambiar "en cualquier momento". Los recursos que ya existan siguen
+funcionando hasta el retiro. Por eso esta guía pedía crear los recursos antes de esa fecha, que ya pasó.
+
+Hoy este paso **no hace falta para arrancar el piloto**: por `GATE-004-PILOT-MANUAL-SHARE-2026-12-11` el piloto arranca
+sin avisos automáticos y sin ningún proveedor de mensajes. Los seis interruptores de avisos al destinatario (NTF) siguen
+apagados y el negocio manda la liga de seguimiento desde su propio WhatsApp, con el botón «Enviar por WhatsApp» del
+detalle de la orden (`TRK-WHATSAPP-SHARE-BUTTON-2026-12-24`). ACS solo sirve para los avisos automáticos
+por correo (`GATE-004-CHANNELS`); GATE-004 sigue abierta para ellos y el paso a WhatsApp automático lo revisas el 15 de
+febrero de 2027. Tampoco bloquea el despliegue: el workflow y las plantillas Bicep no usan ACS.
 
 Qué se crea y qué no:
 
@@ -1059,4 +1070,5 @@ Después mándame los dos nombres (no son secretos) para el cambio que conecte e
 12. ~~README §9 desactualizado~~: corregido; los adaptadores ADP-001 constan como fusionados y pendientes
     solo de verificación contra Azure real.
 13. **Ubicación de datos de ACS** (sección 8): ACS no ofrece México. ¿`United States` u otra? Enviar correos exige
-    antes una versión nueva del aviso (sección 8). Crea los recursos antes del 23 de octubre de 2026.
+    antes una versión nueva del aviso (sección 8). Los recursos no hacen falta para arrancar el piloto
+    (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`, sección 8).

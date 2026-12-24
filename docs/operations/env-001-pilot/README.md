@@ -283,10 +283,16 @@ new PostgreSQL server (OPS-002-RESTORE-FOLLOWS-SERVER-2026-10-20), and starts ei
 
 Azure Communication Services email uses the Worker's managed identity, so it needs no secret.
 It is **not** in the Bicep yet. The resources themselves are free (about 0.00025 USD per email).
-ACS retires on 2028-09-30 and Microsoft starts limiting onboarding on 2026-10-23, so the owner creates
-the Communication Services and Email Communication Services resources by hand before that date
-(NTF-EMAIL-ACS-PILOT-2026-10-11, `guia-owner-seccion-a.md` §8); a later change references them from
-the templates and wires the Worker. Production needs another email provider (AI-10 `release_gates`).
+ACS retires on 2028-09-30 and Microsoft starts limiting onboarding on 2026-10-23, so
+NTF-EMAIL-ACS-PILOT-2026-10-11 had the owner create the Communication Services and Email Communication
+Services resources by hand before that date (`guia-owner-seccion-a.md` §8). That date has passed, and the
+pilot does not need ACS to start: under GATE-004-PILOT-MANUAL-SHARE-2026-12-11 the pilot starts with no
+automatic notices and no messaging provider, the six NTF switches stay off and the business sends the
+tracking link from its own WhatsApp (the order detail's «Enviar por WhatsApp» button,
+TRK-WHATSAPP-SHARE-BUTTON-2026-12-24). ACS only serves the automatic email notices (GATE-004-CHANNELS);
+GATE-004 stays open for them and the owner reviews the move to automatic WhatsApp on 2027-02-15. A later
+change references the resources from the templates and wires the Worker. Production needs another email
+provider (AI-10 `release_gates`).
 Binding `paquetenvia.com` as a sender needs its own DNS records (domain TXT, SPF, DKIM x2) and
 Meta/ACS sender setup. The adapters exist (`docs/development/gate-004-messaging-adapters.md`) but
 are **not wired into the pilot templates**: every `Messaging` channel stays `Disabled` until the owner

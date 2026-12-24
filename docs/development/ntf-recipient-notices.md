@@ -17,8 +17,12 @@ con AI-08 NTF-006 (PR-5), los webhooks de Meta y Event Grid, los acuses, las baj
 de baja del correo ([`ntf-006-receipts-optouts-autoreply.md`](ntf-006-receipts-optouts-autoreply.md),
 `NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25`); con AI-08 NTF-007 (PR-6), el panel "Avisos al destinatario" del detalle de la
 orden y "Detener avisos" ([`ntf-007-recipient-notice-panel.md`](ntf-007-recipient-notice-panel.md),
-`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`). Nada se envía ni está encendido.** GATE-004 y GATE-007 siguen abiertas; solo
-el cambio que registre sus filas de resolución enciende los avisos.
+`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`). Nada se envía ni está encendido.** GATE-007 está resuelta
+(`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al destinatario. GATE-004 quedó
+acotada al envío manual para el arranque del piloto (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga
+desde su propio WhatsApp y los seis interruptores NTF siguen apagados) y sigue abierta para los avisos automáticos. Solo
+el cambio que registre una versión nueva del aviso con su propia fila y la resolución de GATE-004 enciende los avisos;
+el paso a WhatsApp automático se revisa el 2027-02-15.
 
 ## Arquitectura
 
@@ -130,8 +134,11 @@ Orden: PR-0 → (PR-1 ∥ PR-2) → PR-4 → PR-3 → PR-5 → PR-6 → PR-7 →
 
 ## Acciones del owner
 
-1. **Antes del 2026-10-23**: crear los recursos Communication Services y Email Communication Services en la
-   suscripción del piloto (`NTF-EMAIL-ACS-PILOT-2026-10-11`; desde esa fecha Microsoft limita las altas nuevas). Luego
+Estas acciones solo aplican cuando se enciendan los avisos automáticos, después de la revisión del owner del 2027-02-15
+(`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`); el piloto arranca sin ellos.
+
+1. **Correo**: crear los recursos Communication Services y Email Communication Services en la suscripción del piloto
+   (`NTF-EMAIL-ACS-PILOT-2026-10-11`; desde el 2026-10-23 Microsoft limita las altas nuevas). Luego
    verificar `paquetenvia.com` (registros SPF, DKIM y DMARC) y crear el remitente `avisos@paquetenvia.com` con el
    nombre visible "Seguimiento de envío" y sin buzón de respuestas (E4-P12).
 2. **Meta**: portafolio de negocio y verificación del negocio, cuenta de WhatsApp Business, un número que no se use en
@@ -141,9 +148,11 @@ Orden: PR-0 → (PR-1 ∥ PR-2) → PR-4 → PR-3 → PR-5 → PR-6 → PR-7 →
 3. **Key Vault**: la llave RSA `recipient-notice-kek`, el secreto `paquetenvia-contact-lookup-key-1`, el token y el id
    del número de WhatsApp, el app secret y el token de verificación del webhook (los nombres exactos los fija PR-7).
    La llave del enlace `public-tracking-link-key` ya existe; PR-7 se la da también al Worker.
-4. **Abogado (GATE-007)**: revisar los puntos de abajo y registrar la resolución de GATE-007.
+4. **Aviso de privacidad (GATE-007)**: el aviso aprobado, versión 2026-12-11, se aprobó sin revisión de un abogado
+   (`GATE-007-PRIVACY-NOTICE-2026-12-11`). Encender los avisos al destinatario exige una versión nueva del aviso, con su
+   propia fila, que cubra los puntos de abajo.
 
-## Puntos legales para GATE-007 (`docs/legal/`)
+## Puntos legales que debe cubrir la versión nueva del aviso (GATE-007, `docs/legal/`)
 
 1. Aviso integral §3.1: agregar "Correo electrónico (opcional)" del destinatario y quitar "Hoy no recabamos del
    destinatario: correo electrónico"; describir qué se manda (guía, enlace y estado; nunca nombre ni dirección).
