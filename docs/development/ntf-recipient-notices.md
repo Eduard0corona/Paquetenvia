@@ -128,7 +128,7 @@ SEC-2026-13 (back-sync #286): hasta entonces fallan al restaurar con NU1903.
 | PR-5 | NTF-006 | Webhooks de Meta y Event Grid, acuses, bajas, respuesta automática, baja por correo y su página, rol `paqueteria_notification_receipt_executor` con su DDL en AI-18 | carril Notifications `20261029000100_AddRecipientNoticeReceipts` (funciones del ejecutor y almacén de respuestas automáticas; el `Down` se niega con solicitudes) | sí (cargas firmadas falsas) |
 | PR-6 | NTF-007 | `listOrderRecipientNotices`, `stopOrderRecipientNotices`, panel y tiempo real; abridor del teléfono con la llave de datos personales en Locations (`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`, T1 a T6) | ninguna | sí |
 | PR-7 | NTF-008 | `apps.bicep` (secretos y roles del Worker y la API sobre la llave de avisos, rol de ACS, Event Grid, URLs), guardas del piloto, guía del owner | ninguna | solo después de que el owner cree secretos y recursos |
-| PR-8 | puerta | Filas de resolución de GATE-004 y GATE-007, interruptores, ids de decisión, nombres de plantillas aprobadas por Meta, textos de correo, `docs/legal` final | ninguna | no: necesita las dos puertas |
+| PR-8 | puerta | Fila de resolución de GATE-004 y una versión nueva del aviso de privacidad con su propia fila (GATE-007 ya está resuelta por `GATE-007-PRIVACY-NOTICE-2026-12-11`, pero ese aviso deja apagados los avisos al destinatario), interruptores, ids de decisión, nombres de plantillas aprobadas por Meta, textos de correo, `docs/legal` final | ninguna | no: necesita la resolución de GATE-004 y la versión nueva del aviso |
 
 Orden: PR-0 → (PR-1 ∥ PR-2) → PR-4 → PR-3 → PR-5 → PR-6 → PR-7 → PR-8. PR-3 y PR-4 pueden ir en una misma promoción.
 
@@ -185,8 +185,8 @@ Estas acciones solo aplican cuando se enciendan los avisos automáticos, despué
   los cuatro mensajes (`NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25`, O9; AI-07 `/avisos/baja/:token`).
 - Los textos del panel "Avisos al destinatario" y el diálogo de "Detener avisos" se revisaron en PR-6: el owner registró
   I4 con T1 y aprobó las etiquetas de T5 (`NTF-RECIPIENT-NOTICE-PANEL-2026-10-30`; AI-07 `/ops/orders/:id`
-  `recipient_notices.texts`). El cambio que cierre GATE-004 y GATE-007 quita la línea "Los avisos al destinatario todavía
-  no están activos." (T4).
+  `recipient_notices.texts`). El cambio que encienda los avisos, con la resolución de GATE-004 y una versión nueva del
+  aviso de privacidad con su propia fila, quita la línea "Los avisos al destinatario todavía no están activos." (T4).
 
 ## Costos (estimación del plan, 2026-10-19)
 

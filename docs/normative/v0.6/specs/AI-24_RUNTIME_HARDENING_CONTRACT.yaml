@@ -488,8 +488,10 @@ recipient_notices:
     NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25, O2 to O11) and AI-08 NTF-007 (the dispatcher's list and "Detener avisos",
     the Locations phone opener under the PII key and the order detail panel; NTF-RECIPIENT-NOTICE-PANEL-2026-10-30, T1
     to T6), with every switch off and every provider Disabled; nothing is configured or enabled. AI-08 NTF-008 delivers
-    the rest with its own code and tests; only a later change that records the GATE-004 and GATE-007 resolution rows
-    turns it on. GATE-004 and GATE-007 stay open
+    the rest with its own code and tests; only a later change that records the GATE-004 resolution row and a new
+    privacy-notice version with its own decision-log row turns it on. GATE-007 is resolved
+    (GATE-007-PRIVACY-NOTICE-2026-12-11), but the approved notice keeps recipient notices off; GATE-004 is scoped to the
+    manual share (GATE-004-PILOT-MANUAL-SHARE-2026-12-11) and stays open for automatic notices
   adr: docs/adr/ADR-NTF-002-RECIPIENT-NOTICES.md
   audience: the delivery recipient of the order only, reached at the contact of its destination location; never the
     sender or its business (E4-P13, out of this work until BUS-001), a driver or a dispatcher

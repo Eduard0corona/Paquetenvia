@@ -1,5 +1,20 @@
 # Changelog
 
+## Estado de GATE-004 y GATE-007 en los avisos al destinatario (NTF-GATE-STATUS-WORDING-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda X, pregunta X1, hecha y contestada el 2026-12-24 en el chat), registrada
+  en `decision-log.md` con el contexto de la ronda, la pregunta, la respuesta "Si" y los botones ofrecidos, que no se
+  pulsaron ("Corregir las cinco" / "Dejarlas así"). Tipo `Contract wording`: solo redacción.
+- En `specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml`, `recipient_notices.status` ya no dice que GATE-004 y GATE-007 siguen
+  abiertas: los avisos se encienden solo con la fila de resolución de GATE-004 y una versión nueva del aviso de
+  privacidad con su propia fila; GATE-007 está resuelta por GATE-007-PRIVACY-NOTICE-2026-12-11, pero el aviso aprobado
+  deja apagados los avisos al destinatario, y GATE-004 está acotada al envío manual y sigue abierta para los avisos
+  automáticos. Ningún otro texto de AI-24 cambia.
+- Fuera de los contratos se corrige la misma frase en el ADR-NTF-002 y en las notas `ntf-recipient-notices.md`,
+  `drv-003-driver-location-ingestion.md` y `ntf-002-recipient-contact.md`.
+- Ninguna compuerta cambia de estado y los interruptores NTF siguen apagados. Sin cambios de código, configuración,
+  migraciones ni del aviso de privacidad.
+
 ## Enlace «Aviso de privacidad» en la página pública de seguimiento (TRK-PRIVACY-NOTICE-LINK-2026-12-24) — 2026-12-24
 
 - Respuestas literales del project owner (ronda V, pregunta V2, y sus preguntas de seguimiento W1, W2 y W3 de la ronda

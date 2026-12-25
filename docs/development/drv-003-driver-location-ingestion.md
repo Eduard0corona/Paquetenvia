@@ -218,11 +218,15 @@ are only `driver_location_batch_completed` and
 IDs, claims, tokens, SQL values, or payload.
 
 Driver location is labor-related personal data. Only synthetic coordinates are
-used in configuration and tests. While GATE-007 remains open, production use
-with real telemetry is blocked pending legal basis, privacy notice, retention,
-restricted access, ARCO handling, deletion/restriction policy, labor monitoring
-rules, and location security. This block adds no retention, deletion, export,
-device data, background tracking, geofencing, map, or public coordinate flow.
+used in configuration and tests. GATE-007 is resolved
+(`GATE-007-PRIVACY-NOTICE-2026-12-11`), but the approved privacy notice leaves
+driver location out, so production use with real telemetry stays blocked until
+a new privacy-notice version that covers it is recorded with its own
+decision-log row. Real telemetry also still waits for its legal basis,
+retention, restricted access, ARCO handling, deletion/restriction policy, labor
+monitoring rules, and location security. This block adds no retention,
+deletion, export, device data, background tracking, geofencing, map, or public
+coordinate flow.
 
 ## Verification and rollback
 
