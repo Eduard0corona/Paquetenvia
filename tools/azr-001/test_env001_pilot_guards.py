@@ -188,6 +188,20 @@ class SettingsTests(unittest.TestCase):
         # The eligibility and dispatch contact settings keep their own rules (not platform-managed).
         self.assertEqual([], guards.validate_settings(SYNTHETIC_ELIGIBILITY, allow_sentinel=False))
 
+    def test_driver_location_cannot_be_turned_on_from_the_settings_file(self):
+        # PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the location gate id is platform-managed, whatever its case, and the
+        # file has none; the publication settings of Drivers__LocationTelemetry__ stay owner settings.
+        for name in ("Drivers__LocationTelemetry__Gate007DecisionId", "drivers__locationtelemetry__gate007decisionid"):
+            with self.subTest(name=name):
+                failures = guards.validate_settings([{"name": name, "value": "GATE-007-PILOT"}] + SYNTHETIC_ELIGIBILITY,
+                                                    allow_sentinel=False)
+                self.assertIn(f"setting {name} is platform-managed by apps.bicep and cannot be overridden", failures)
+        entries = guards.load_settings(REPO_ROOT / guards.SETTINGS_FILE)
+        self.assertFalse(any(entry["name"].casefold() == "drivers__locationtelemetry__gate007decisionid" for entry in entries))
+        self.assertEqual([], guards.validate_settings(
+            [{"name": "Drivers__LocationTelemetry__MinimumPublishIntervalSeconds", "value": "10"}] + SYNTHETIC_ELIGIBILITY,
+            allow_sentinel=False))
+
     def test_dispatch_contacts_are_empty_by_default_and_checked_before_deploying(self):
         # DRV-DISPATCH-CONTACT-2026-10-12: the owner gives the number later; until then the file has no entry and
         # the driver app shows no "Llamar a despacho". The numbers below are synthetic.

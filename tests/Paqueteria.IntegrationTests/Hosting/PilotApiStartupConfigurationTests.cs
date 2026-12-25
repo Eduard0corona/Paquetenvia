@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Dispatch.Infrastructure;
+using Drivers.Application.Locations;
 using Drivers.Infrastructure;
+using Drivers.Infrastructure.Locations;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -101,6 +103,23 @@ public sealed partial class PilotApiStartupConfigurationTests
         Assert.Equal(1_000, dispatcher.Location.MaximumIdleWaitMilliseconds);
     }
 
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the privacy notice of 2026-12-11 keeps driver location off and the pilot
+    /// names no GATE-007 row that covers it, so the pilot API serves the location endpoint on its Disabled path (503).
+    /// </summary>
+    [Fact]
+    public async Task The_pilot_api_keeps_driver_location_on_its_disabled_path()
+    {
+        var settings = PilotApiSettings.Load().Resolved();
+        Assert.Equal("PostgreSql", settings["Drivers:Provider"]);
+        Assert.False(settings.ContainsKey(DriverLocationGate.SettingName));
+
+        await using var api = new PilotApiFactory(settings);
+        using var scope = api.Services.CreateScope();
+        Assert.IsType<DisabledDriverLocationIngestionService>(
+            scope.ServiceProvider.GetRequiredService<IDriverLocationIngestionService>());
+    }
+
     [Fact]
     public async Task Every_module_of_the_pilot_api_binds_exactly_the_reviewed_driver_eligibility_maps()
     {
@@ -171,7 +190,9 @@ public sealed partial class PilotApiStartupConfigurationTests
         var documentsOn = new Dictionary<string, string?>(pilot, StringComparer.OrdinalIgnoreCase)
         {
             ["Drivers:Documents:Enabled"] = "true",
-            ["Drivers:Documents:Gate007DecisionId"] = "GATE-007-PRIVACY-NOTICE-2026-12-11",
+            // A synthetic GATE-007 row of a new privacy-notice version: the 2026-12-11 row leaves documents out and has
+            // its own refusal (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25), so the only refusal here is the waiver's.
+            ["Drivers:Documents:Gate007DecisionId"] = "GATE-007-PRIVACY-NOTICE-2027-01-15",
         };
         await using (var api = new PilotApiFactory(documentsOn))
         {

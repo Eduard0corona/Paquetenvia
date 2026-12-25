@@ -102,8 +102,9 @@ GATE-007.
    tiempo constante antes de leer el cuerpo (O2). El despachador ve "Avisos al destinatario" en la orden (estado,
    canal, intentos, motivo), nunca el destinatario, con `NotificationStatusChanged` v2 en tiempo real.
 10. **Apagado por capas.** `Notifications:RecipientNotices:Enabled=false`, proveedores `Disabled`, webhooks inertes
-    (404) y proveedores reales rechazados sin las filas que resuelven GATE-004 y GATE-007. Solo el cambio que
-    registra esas filas los enciende.
+    (404) y proveedores reales rechazados sin la fila que resuelve GATE-004 y una fila GATE-007 de una versión nueva
+    del aviso de privacidad (la del 2026-12-11 no cuenta: deja fuera los avisos;
+    PRIVACY-NOTICE-VERSION-GUARD-2026-12-25). Solo el cambio que registra esas filas los enciende.
 11. **Remitente fuera (E4-P13).** No hay avisos a la empresa que envía hasta BUS-001.
 
 ## Cómo quedan los contratos en este cambio

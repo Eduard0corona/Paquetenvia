@@ -158,6 +158,18 @@ APPSETTINGS_HOSTS = ("src/Paqueteria.Api", "src/Paqueteria.Worker")
 NON_PILOT_APPSETTINGS = ("appsettings.Development.json", "appsettings.Testing.json")
 PILOT_TEMPLATE_DIR = Path("deploy/azure/pilot")
 NOTICE_GATES = ("GATE-004", "GATE-007")
+# PRIVACY-NOTICE-VERSION-GUARD-2026-12-25 (AI-24 privacy_notice_coverage): the privacy notice of 2026-12-11 keeps recipient
+# notices (and driver location, driver documents, the masked call bridge and provider geocoding) off, so the GATE-007 rows
+# below never count for the recipient notices line; turning notices on needs the row of a new privacy-notice version.
+# Every GATE-007 row of the decision log is on exactly one list: the same lists as PrivacyNoticeCoverage
+# (Paqueteria.Infrastructure) and AI-24, pinned by tests. release_gates still reads GATE-007 as RESOLVED.
+GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT = (
+    "GATE-007-PRIVACY-DRAFT",
+    "GATE-007-PRIVACY-NOTICE-2026-12-11",
+    "GATE-007-DRIVER-PROFILES-2026-12-24",
+)
+GATE_007_ROWS_THAT_COVER_THE_FEATURES: tuple[str, ...] = ()
+NEW_NOTICE_VERSION_REQUIRED = "NEW_NOTICE_VERSION_REQUIRED"
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 RUN_ID = re.compile(r"^[1-9][0-9]{0,19}$")
@@ -497,13 +509,30 @@ def recipient_notice_switches(tested_root: Path) -> list[dict[str, Any]]:
     return results
 
 
+def notice_gate_states(states: dict[str, dict[str, Any]]) -> tuple[dict[str, str], list[str]]:
+    """The gate states the recipient notices line reads: GATE-007 rows that leave the notices out do not count. With
+    only such rows GATE-007 reads NEW_NOTICE_VERSION_REQUIRED here, while release_gates keeps its own state."""
+    gates = {gate: states.get(gate, {}).get("status", "OPEN") for gate in NOTICE_GATES}
+    state = states.get("GATE-007", {})
+    resolved, scoped = state.get("resolution_rows", []), state.get("scoping_rows", [])
+    ignored = sorted(row for row in [*resolved, *scoped] if row in GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT)
+    if any(row not in GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT for row in resolved):
+        gates["GATE-007"] = "RESOLVED"
+    elif any(row not in GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT for row in scoped):
+        gates["GATE-007"] = "SCOPED"
+    elif ignored:
+        gates["GATE-007"] = NEW_NOTICE_VERSION_REQUIRED
+    return gates, ignored
+
+
 def recipient_notice_criterion(states: dict[str, dict[str, Any]], switches: list[dict[str, Any]]) -> dict[str, Any]:
-    gates_resolved = all(states.get(gate, {}).get("status") == "RESOLVED" for gate in NOTICE_GATES)
+    gates, ignored = notice_gate_states(states)
+    gates_resolved = all(gates[gate] == "RESOLVED" for gate in NOTICE_GATES)
     on = [s["switch"] for s in switches if not s["off"]]
     status = PASSED if gates_resolved or not on else FAILED
     return criterion(status, [f"SWITCH_ON_WHILE_GATES_OPEN:{name}" for name in on] if status == FAILED else [],
-                     source="AI-08 REL-001 NTF line; AI-24 recipient_notices.switches",
-                     gates={gate: states.get(gate, {}).get("status", "OPEN") for gate in NOTICE_GATES},
+                     source="AI-08 REL-001 NTF line; AI-24 recipient_notices.switches and privacy_notice_coverage",
+                     gates=gates, ignored_gate_007_rows=ignored,
                      gates_resolved=gates_resolved, all_switches_off=not on, switches=switches)
 
 
@@ -1069,7 +1098,8 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
         "entry_status": entry_status,
         "blocking_criteria": blocking,
         "open_gates": gates["open_gates"],
-        "recipient_notices": {"all_switches_off": notices["all_switches_off"], "gates": notices["gates"]},
+        "recipient_notices": {"all_switches_off": notices["all_switches_off"], "gates": notices["gates"],
+                              "ignored_gate_007_rows": notices["ignored_gate_007_rows"]},
         "closing_phase": {"status": "NOT_STARTED", "pending": CLOSING_PHASE_PENDING},
         "scope": {"pilot_start_authorized": entry_status == "APPROVED_FOR_PILOT_START", "production_authorized": False,
                   "closing_phase_approved": False, "real_pilot_data_read": False},
@@ -1096,7 +1126,7 @@ CRITERIA_ES = {
     "data_completeness": "Datos completos ≥98% (ensayo sintético)",
     "latency": "Latencias de producto (pantallas críticas p95 < 2 s, alta de orden p95 < 3 s)",
     "restore_vigente": "Restore vigente (simulacro de 7 días o menos, con conteos)",
-    "recipient_notices_line": "Avisos al destinatario apagados hasta GATE-004 y GATE-007",
+    "recipient_notices_line": "Avisos al destinatario apagados hasta GATE-004 y una versión nueva del aviso (GATE-007)",
     "release_gates": "Compuertas de AI-10 para MVP-1_PILOT",
     "delivery_plan": "Plan de 50 a 100 entregas reales (conteos en la decisión)",
     "owner_approval": "Aprobación de operaciones, finanzas y legal",
@@ -1151,6 +1181,9 @@ def render_markdown(files: dict[str, Any]) -> str:
     lines += ["", "## Avisos al destinatario", "",
               f"- Interruptores apagados: {'sí' if notices['all_switches_off'] else 'no'}.",
               f"- GATE-004: {notices['gates']['GATE-004']}; GATE-007: {notices['gates']['GATE-007']}.",
+              *([f"- No cuentan para los avisos: {', '.join(notices['ignored_gate_007_rows'])}. El aviso de privacidad "
+                 "del 2026-12-11 deja fuera los avisos al destinatario; encenderlos exige la fila de una versión nueva "
+                 "del aviso (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25)."] if notices["ignored_gate_007_rows"] else []),
               "", "## Regresión completa", "",
               f"- Pantallas de AI-07 (MVP-0 y MVP-1): {counts_es(regression['browser_suites']['manifest_counts'])}.",
               f"- Escenarios de AI-09: {counts_es(regression['ai09_scenarios']['manifest_counts'])}.",

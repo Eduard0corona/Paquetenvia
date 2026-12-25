@@ -605,7 +605,8 @@ paths:
         and the recording and revocation times are answered; never a photo, a file, a document number, an object key, a
         hash or who reviewed it. Nothing is stored as EXPIRED: the panel derives «Vence en N días» and «Vencido» from
         valid_through and expires_at (Y6), and DSP-001 blocks an expired document by itself. While
-        Drivers:Documents:Enabled is false (the pilot until GATE-007 is registered, Y2) the answer is
+        Drivers:Documents:Enabled is false (the pilot until a GATE-007 row of a privacy-notice version that covers
+        driver documents is registered - the 2026-12-11 notice leaves them out - Y2) the answer is
         documents_enabled false with no item and nothing is read. DISPATCHER members and PLATFORM_ADMIN members with a
         satisfied MFA challenge only (x-capability-matrix driver_document_operations; 403 MFA_REQUIRED when only the
         second factor is missing); VIEWER, FINANCE, DRIVER and every other role receive the uniform 403 before anything
@@ -677,8 +678,9 @@ paths:
         and only the type, evidence kind, status, expiry basis and rejection code) and the stored answer, all in that
         transaction. The answer is the recorded DriverDocument (201), also on a replay. The latest row of a type
         is the one DSP-001 evaluates, so a REJECTED record pauses a driver whose earlier document of that type was VALID.
-        503 while Drivers:Documents:Enabled is false (the pilot until GATE-007, Y2), with nothing read or written. Not
-        limited under SEC-004. Cache-Control no-store.
+        503 while Drivers:Documents:Enabled is false (the pilot until a GATE-007 row of a privacy-notice version that
+        covers driver documents is registered - the 2026-12-11 notice leaves them out - Y2), with nothing read or
+        written. Not limited under SEC-004. Cache-Control no-store.
       x-authorization-precedence: shape-validation-then-capability-before-persisted-state
       x-shape-validation: invalid-request-without-productive-transaction
       x-capability-protected-state:
@@ -7799,7 +7801,9 @@ components:
       properties:
         documents_enabled:
           type: boolean
-          description: Drivers:Documents:Enabled; false in the pilot until GATE-007 (Y2), and then items is empty.
+          description: Drivers:Documents:Enabled; false in the pilot until a GATE-007 row of a privacy-notice version
+            that covers driver documents is registered (Y2; the 2026-12-11 notice leaves them out), and then items is
+            empty.
         items:
           type: array
           maxItems: 100
@@ -9271,7 +9275,8 @@ x-pilot-contract-deltas:
       own DELIVERING stop; Twilio calls the driver from the company number and bridges the recipient; no phone number
       is ever accepted by or returned from requestRecipientCall, logged, audited or published
     gate: Voice:Provider stays Disabled in the pilot until the owner provides the Twilio account, number and documents
-      and GATE-007 is resolved (Voice:Twilio:Gate007DecisionId); Twilio is refused in Development, Testing and
+      and GATE-007 is resolved (Voice:Twilio:Gate007DecisionId, never a row in
+      AI-24 privacy_notice_coverage.rows_that_leave_the_features_out); Twilio is refused in Development, Testing and
       DEV_SYNTHETIC
   - id: VOICE-001-VOICEMAIL-KEYPRESS
     status: DECIDED
@@ -9672,6 +9677,8 @@ x-pilot-contract-deltas:
       number, object key or hash is accepted, stored for an in-person document, answered, logged, audited or published,
       and a document file never travels through the API
     gate: Drivers:Documents:Enabled is false by default and in the pilot (Drivers__Documents__ is platform-managed by
-      apps.bicep) until the owner registers GATE-007; enabling it outside Development, Testing and DEV_SYNTHETIC, and
-      always under PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE, requires Drivers:Documents:Gate007DecisionId naming
-      the decision-log row that resolves GATE-007 (the Voice:Twilio:Gate007DecisionId precedent)
+      apps.bicep) until the owner registers a GATE-007 row of a privacy-notice version that covers driver documents;
+      enabling it outside Development, Testing and DEV_SYNTHETIC, and always under
+      PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE, requires Drivers:Documents:Gate007DecisionId naming the decision-log
+      row that resolves GATE-007 (the Voice:Twilio:Gate007DecisionId precedent), never a row in
+      AI-24 privacy_notice_coverage.rows_that_leave_the_features_out

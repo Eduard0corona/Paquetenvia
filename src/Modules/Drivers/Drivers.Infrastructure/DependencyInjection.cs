@@ -13,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Npgsql;
 using Paqueteria.Application.Auditing;
@@ -68,6 +69,10 @@ public static class DependencyInjection
         // refused with Drivers:Documents:Enabled and outside the pilot and synthetic hosts.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<DriversOptions>, DriverDocumentWaiverOptionsValidation>());
+        // PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: Drivers:LocationTelemetry:Gate007DecisionId is empty or names a GATE-007
+        // row that does not leave driver location out.
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<DriversOptions>, DriverLocationGateOptionsValidation>());
 
         // SCL-007: the API's one paqueteria_app pool, shared with every other API module; PostGIS types on it.
         services.AddRuntimeDataSource(configuration, RuntimeDatabaseRole.Application);
@@ -101,13 +106,14 @@ public static class DependencyInjection
         services.TryAddSingleton<IDriverLocationFailureInjector, NoOpDriverLocationFailureInjector>();
         services.AddSingleton<DisabledDriverLocationIngestionService>();
         services.AddScoped<PostgreSqlDriverLocationIngestionService>();
+        // PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: where people are real the lane stays on its Disabled path (503) until a
+        // GATE-007 row of a privacy-notice version that covers driver location is named.
         services.AddScoped<IDriverLocationIngestionService>(serviceProvider =>
-            serviceProvider.GetRequiredService<IOptions<DriversOptions>>().Value.Provider switch
-            {
-                DriversProviderKind.PostgreSql =>
-                    serviceProvider.GetRequiredService<PostgreSqlDriverLocationIngestionService>(),
-                _ => serviceProvider.GetRequiredService<DisabledDriverLocationIngestionService>(),
-            });
+            DriverLocationGate.IsOpen(
+                serviceProvider.GetRequiredService<IOptions<DriversOptions>>().Value,
+                serviceProvider.GetService<IHostEnvironment>())
+                ? serviceProvider.GetRequiredService<PostgreSqlDriverLocationIngestionService>()
+                : serviceProvider.GetRequiredService<DisabledDriverLocationIngestionService>());
         // VOICE-001-MASKED-CALLS-2026-10-11: the mode comes from IVoiceBridgeStatus (AddPaqueteriaVoiceBridge, API
         // only); everything below is resolved lazily, so a host without the bridge never builds it.
         services.TryAddSingleton<IAuditPayloadRedactor, AuditPayloadRedactor>();

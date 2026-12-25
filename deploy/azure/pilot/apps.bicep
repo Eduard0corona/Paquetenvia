@@ -367,7 +367,9 @@ var apiEnv = concat(productionEnv, proofStorageEnv, dataProtectionEnv, apiKeyVau
   }
   // GATE-003-PROVIDER-GOOGLE: the GoogleMaps adapter exists and its key is mapped above, but GATE-003
   // stays open until the owner records the Google spending cap; until then the pilot keeps the manual
-  // pin. Switching this value to 'GoogleMaps' is the only change needed once that row exists.
+  // pin. Switching this value to 'GoogleMaps' also needs Locations__GoogleMaps__Gate007DecisionId naming the
+  // GATE-007 row of a privacy-notice version that covers provider geocoding, or the API refuses to start
+  // (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the 2026-12-11 notice leaves provider geocoding out).
   {
     name: 'Locations__GeocodingProvider'
     value: 'Manual'

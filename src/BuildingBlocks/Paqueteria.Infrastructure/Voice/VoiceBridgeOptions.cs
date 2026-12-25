@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Paqueteria.Application.Voice;
+using Paqueteria.Infrastructure.Security;
 
 namespace Paqueteria.Infrastructure.Voice;
 
@@ -15,7 +16,8 @@ public enum VoiceBridgeProviderKind
 /// <summary>
 /// <c>Voice</c>: VOICE-001 masked call bridge. <c>Disabled</c> unless the deployment names a provider. Twilio
 /// credentials and the company number arrive only through the allowlisted <c>KeyVaultSecrets:Mappings</c> source; the
-/// pilot does not configure the bridge before the owner provides them and GATE-007 is resolved.
+/// pilot does not configure the bridge before the owner provides them and a GATE-007 row of a privacy-notice version
+/// that covers the bridge is registered (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25).
 /// </summary>
 public sealed class VoiceBridgeOptions
 {
@@ -51,7 +53,10 @@ public sealed class TwilioVoiceOptions
     /// <summary>Public origin Twilio calls back (<c>https://host</c>, no path); never taken from request headers.</summary>
     public string WebhookBaseUri { get; set; } = string.Empty;
 
-    /// <summary>The decision-log row that resolves GATE-007 for real phone numbers (for example <c>GATE-007-...</c>).</summary>
+    /// <summary>
+    /// The GATE-007 decision-log row of a privacy-notice version that covers the bridge, for real phone numbers (for
+    /// example <c>GATE-007-...</c>); never a row of <see cref="PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut"/>.
+    /// </summary>
     public string Gate007DecisionId { get; set; } = string.Empty;
 
     /// <summary>Optional dispatch line a call to the company number is forwarded to; without it a message is played.</summary>
@@ -172,6 +177,10 @@ internal static partial class VoiceBridgeOptionsValidator
         {
             failures.Add(
                 "Voice:Twilio:Gate007DecisionId must name the decision-log row that resolves GATE-007 (GATE-007-...).");
+        }
+        else if (PrivacyNoticeCoverage.LeavesTheFeaturesOut(twilio.Gate007DecisionId))
+        {
+            failures.Add(PrivacyNoticeCoverage.LeftOutFailure("Voice:Twilio:Gate007DecisionId", "the masked call bridge"));
         }
 
         if (!SayVoicePattern().IsMatch(twilio.SayVoice ?? string.Empty))
