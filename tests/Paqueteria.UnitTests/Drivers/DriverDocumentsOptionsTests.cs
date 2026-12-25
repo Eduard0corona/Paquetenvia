@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Paqueteria.Infrastructure.Security;
 using Paqueteria.UnitTests.Security;
 
 namespace Paqueteria.UnitTests.Drivers;
@@ -71,6 +72,34 @@ public sealed class DriverDocumentsOptionsTests
         var failure = Assert.Throws<OptionsValidationException>(
             () => provider.GetRequiredService<IOptions<DriversOptions>>().Value);
         Assert.Contains("Drivers:Documents:Gate007DecisionId", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the 2026-12-11 notice leaves driver documents out, so none of the GATE-007
+    /// rows on the shared list turns them on, on any host and whether documents are on or off.
+    /// </summary>
+    [Theory]
+    [InlineData("Production", "PILOT_REAL_PEOPLE")]
+    [InlineData("Production", null)]
+    [InlineData("Testing", null)]
+    public void A_row_that_leaves_documents_out_is_refused_on_every_host(string environment, string? deployment)
+    {
+        using var deploymentClass = new ProcessEnvironmentVariable("PAQUETERIA_DEPLOYMENT_CLASS", deployment);
+        foreach (var row in PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut)
+        {
+            foreach (var settings in new[] { Enabled(row), new Dictionary<string, string?> { ["Drivers:Documents:Gate007DecisionId"] = row } })
+            {
+                using var provider = Build(environment, settings);
+                var failure = Assert.Throws<OptionsValidationException>(
+                    () => provider.GetRequiredService<IOptions<DriversOptions>>().Value);
+                var only = Assert.Single(failure.Failures);
+                Assert.StartsWith(
+                    "Drivers:Documents:Gate007DecisionId names a GATE-007 row that leaves driver documents out",
+                    only,
+                    StringComparison.Ordinal);
+                Assert.DoesNotContain(row, only, StringComparison.Ordinal);
+            }
+        }
     }
 
     [Fact]

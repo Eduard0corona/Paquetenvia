@@ -456,6 +456,9 @@ public sealed class GoogleMapsGeocodingProviderTests
     private static ServiceProvider BuildModule(Dictionary<string, string?> settings, Action<IServiceCollection>? configure = null)
     {
         settings["ConnectionStrings:Paqueteria"] = "Host=localhost;Database=not-used;Username=not-used;Password=not-used";
+        // PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: a Production host needs the GATE-007 row of a privacy-notice version that
+        // covers provider geocoding (a synthetic id; GeocodingPrivacyNoticeGateTests covers the gate itself).
+        settings.TryAdd("Locations:GoogleMaps:Gate007DecisionId", "GATE-007-SYNTHETIC-COVERING-NOTICE");
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging();

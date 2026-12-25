@@ -34,13 +34,13 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 315872,
-      "sha256": "3238a4483a172bcfcd6fa122a722acdb4dcf3f0ebb384c0affcf1f403485bdfd"
+      "bytes": 320609,
+      "sha256": "85e71c5852461bf758177c6aa0f6381bcfcc8b3f76443fbabc5b57dc91a1f431"
     },
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "8cb620a000e86c88afceaa5094313b9a6f5c4860b9e8d07232ec0e71bee57694"
+      "sha256": "7661a2fcd15fe445cbcfd4eab1d96962aedb47fbd683f036bbea901656cb752b"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
@@ -54,8 +54,8 @@
     },
     {
       "path": "contracts/AI-05_OPENAPI.yaml",
-      "bytes": 393786,
-      "sha256": "b1c87b66d1ac02f919174f391faa3f9004a440838c171afd3398af2bcbee773b"
+      "bytes": 394403,
+      "sha256": "30e8af2ae58fb76615c968897555ab332d3165602c5a90c38a9e4ce7e50afafd"
     },
     {
       "path": "contracts/AI-12_SIGNALR_CONTRACT.yaml",
@@ -74,8 +74,8 @@
     },
     {
       "path": "decision-log.md",
-      "bytes": 806484,
-      "sha256": "9d8fc86891dbb8ce7bca21b898299273e732d206e37c03976fda6c7ec5e2e5b6"
+      "bytes": 821716,
+      "sha256": "a7979d45699c21f7b12b43f8dcc36bc045780b75c2d319264152f55c5c2dc3bf"
     },
     {
       "path": "docs/AI-14_TECH_REFERENCES.md",
@@ -334,13 +334,13 @@
     },
     {
       "path": "specs/AI-07_UI_CONTRACTS.yaml",
-      "bytes": 149131,
-      "sha256": "d972b85ee321365d10b6ee04608c006d5ede02fcce522ea0bad95d2e3cb81359"
+      "bytes": 149243,
+      "sha256": "673726fa0670dbbef1d4628468d98ee6bb5ead40d703ec30797f17d1220091e0"
     },
     {
       "path": "specs/AI-08_BACKLOG.yaml",
-      "bytes": 128587,
-      "sha256": "41bbe7353339b9a9e592fb5e8ce6176ad995e1ab423eeb566ff8a826423b5025"
+      "bytes": 128666,
+      "sha256": "d9af03e61e70ad0f75fa58aa232e1b095e6a97008671d04ea676418aea71314b"
     },
     {
       "path": "specs/AI-10_DECISIONS_AND_GATES.yaml",
@@ -364,8 +364,8 @@
     },
     {
       "path": "specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml",
-      "bytes": 77546,
-      "sha256": "1c988f15e32aade471b484ee2b1043af0219322e9a2b5e005b13cc7a251fb1a0"
+      "bytes": 82295,
+      "sha256": "c9c8134e472f65c4f828e36e470d0e94a8ef6e13f2aaf5d66eed0551d8c50c46"
     },
     {
       "path": "tests/AI-09_ACCEPTANCE_TESTS.feature",

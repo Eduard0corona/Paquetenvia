@@ -2,7 +2,12 @@
 
 Owner decision **GATE-004-CHANNELS** (decision-log, 2026-09-27): customer notifications and tracking
 links use WhatsApp through the Meta Cloud API and email through Azure Communication Services (ACS).
-GATE-004 stays **open**: templates, Meta business verification and the sender domain are pending.
+For the pilot start GATE-004 is scoped to the manual share (GATE-004-PILOT-MANUAL-SHARE-2026-12-11): no
+messaging provider is used, the six NTF switches stay off and the business sends the tracking link from
+its own WhatsApp. GATE-004 stays **open** for automatic notices: templates, Meta business verification and
+the sender domain are pending, and the owner reviews the move to automatic WhatsApp on 2027-02-15.
+GATE-007 is resolved (GATE-007-PRIVACY-NOTICE-2026-12-11), but the approved privacy notice keeps
+recipient notices off: turning them on needs a new notice version and its own decision-log row.
 ACS retires on 2028-09-30: the pilot keeps it and production moves email to another provider
 (NTF-EMAIL-ACS-PILOT-2026-10-11, AI-10 `release_gates.PRODUCTION`).
 This change adds the adapters behind the AI-03 §15 `IMessagingProvider` port. It does not send any

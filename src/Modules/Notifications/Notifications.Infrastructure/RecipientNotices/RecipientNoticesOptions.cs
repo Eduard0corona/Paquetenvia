@@ -9,6 +9,7 @@ using Orders.Application.Tracking;
 using Paqueteria.Application.Messaging;
 using Paqueteria.Application.Security;
 using Paqueteria.Infrastructure.Messaging;
+using Paqueteria.Infrastructure.Security;
 
 namespace Notifications.Infrastructure.RecipientNotices;
 
@@ -16,7 +17,9 @@ namespace Notifications.Infrastructure.RecipientNotices;
 /// <c>Notifications:RecipientNotices</c> (AI-24 <c>recipient_notices.switches</c>, <c>quiet_hours</c>, <c>staleness</c>
 /// and <c>caps</c>; AI-08 NTF-005). Off by default: while <see cref="Enabled"/> is false every request row ends PROCESSED
 /// with <c>RECIPIENT_NOTICES_DISABLED</c> and every notice already created ends FAILED with
-/// <c>MESSAGING_CHANNEL_DISABLED</c>, with no read, decryption or provider call. Only the gate-closing change sets it.
+/// <c>MESSAGING_CHANNEL_DISABLED</c>, with no read, decryption or provider call. Only the gate-closing change sets it: the
+/// change that records the GATE-004 resolution row and the GATE-007 row of a new privacy-notice version that covers
+/// recipient notices (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25).
 /// </summary>
 public sealed class RecipientNoticesOptions
 {
@@ -38,7 +41,10 @@ public sealed class RecipientNoticesOptions
     /// <summary>The decision-log row that resolves GATE-004 (for example <c>GATE-004-...</c>); format only.</summary>
     public string Gate004DecisionId { get; set; } = string.Empty;
 
-    /// <summary>The decision-log row that resolves GATE-007 (for example <c>GATE-007-...</c>); format only.</summary>
+    /// <summary>
+    /// The GATE-007 decision-log row of a privacy-notice version that covers recipient notices (for example
+    /// <c>GATE-007-...</c>); checked by format and against <see cref="PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut"/>.
+    /// </summary>
     public string Gate007DecisionId { get; set; } = string.Empty;
 
     public TimeSpan MaximumNoticeDelay => TimeSpan.FromHours(MaximumNoticeDelayHours);
@@ -70,7 +76,8 @@ public sealed class RecipientNoticeQuietHoursOptions
 /// Start validation of recipient notices (AI-24 <c>recipient_notices.switches</c> and <c>tracking_token.fail_closed</c>;
 /// NTF-RECIPIENT-NOTICE-CAPS-2026-10-23 L4 choices 4 and 10). Real providers (Meta Cloud API, Azure Communication
 /// Services) are refused in Development, Testing, DevSynthetic and any DEV_SYNTHETIC deployment, and anywhere unless
-/// both gate decision ids name decision-log rows (checked by format, like <c>Voice:Twilio:Gate007DecisionId</c>).
+/// both gate decision ids name decision-log rows (checked by format, like <c>Voice:Twilio:Gate007DecisionId</c>) and the
+/// GATE-007 id is not a row that leaves recipient notices out (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25).
 /// Enabled requires the readers, the contact lookup key, a tracking link (configured, not synthetic, with a real
 /// provider) and, for each channel whose provider is not Disabled, the recipient templates exactly as AI-24 records them.
 /// No failure message carries a configured value.
@@ -113,6 +120,10 @@ internal sealed partial class RecipientNoticesOptionsValidation(
                 !Gate007Pattern().IsMatch(options.Gate007DecisionId ?? string.Empty))
             {
                 failures.Add("A real messaging provider for recipient notices requires Notifications:RecipientNotices:Gate004DecisionId and Gate007DecisionId naming the decision-log rows that resolve GATE-004 and GATE-007.");
+            }
+            else if (PrivacyNoticeCoverage.LeavesTheFeaturesOut(options.Gate007DecisionId))
+            {
+                failures.Add(PrivacyNoticeCoverage.LeftOutFailure("Notifications:RecipientNotices:Gate007DecisionId", "recipient notices"));
             }
         }
 

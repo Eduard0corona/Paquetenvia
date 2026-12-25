@@ -217,13 +217,18 @@ PLATFORM_MANAGED_PREFIXES = (
     "OutboxRetention__",
     "OperationalCleanup__",
     # VOICE-001-PROVIDER-TWILIO-2026-10-11: the masked call bridge stays Disabled in the pilot until the owner
-    # delivers the Twilio account, number and Key Vault secrets and GATE-007 is resolved; enabling it is an
-    # apps.bicep change under review, never a free-form setting.
+    # delivers the Twilio account, number and Key Vault secrets and a GATE-007 row of a privacy-notice version that
+    # covers the bridge is registered; enabling it is an apps.bicep change under review, never a free-form setting.
     "Voice__",
     # DRV-DOC-001-IN-PERSON-2026-11-02 (Y2 "Ya, apagado"): in-person driver documents stay off in the pilot until the
-    # owner registers GATE-007; enabling them (Drivers__Documents__Enabled with Drivers__Documents__Gate007DecisionId)
-    # is an apps.bicep change under review, never a free-form setting. The other Drivers__ settings stay owner settings.
+    # owner registers a GATE-007 row of a privacy-notice version that covers them; enabling them
+    # (Drivers__Documents__Enabled with Drivers__Documents__Gate007DecisionId) is an apps.bicep change under review,
+    # never a free-form setting. The other Drivers__ settings stay owner settings.
     "Drivers__Documents__",
+    # PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: driver location stays off in the pilot (the API answers 503) until a
+    # GATE-007 row of a privacy-notice version that covers it is named; naming it is an apps.bicep change under review,
+    # never a free-form setting. The other Drivers__LocationTelemetry__ settings stay owner settings.
+    "Drivers__LocationTelemetry__Gate007DecisionId",
     # OBS-003: the export switch, its connection string and the pseudonym key version are reviewed apps.bicep values
     # (P21); apps.settings.json can neither turn the export on nor send telemetry elsewhere.
     "TelemetryExport__",

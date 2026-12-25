@@ -10,7 +10,11 @@ y `x-capability-matrix` `recipient_notice_operations`; AI-07 `/ops/orders/:id` `
 **Estado: implementado y apagado.** Sin migración, sin permisos ni funciones nuevas. `Notifications:RecipientNotices:Enabled`
 sigue falso, así que el Worker no crea avisos y la lista de cada orden está vacía; el panel lo dice con la línea fija de
 T4. "Detener avisos" responde 503 en el piloto hasta que AI-08 NTF-008 conecte `paquetenvia-contact-lookup-key-1` a la API.
-GATE-004 y GATE-007 siguen abiertas.
+GATE-007 está resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al
+destinatario. GATE-004 quedó acotada al envío manual para el arranque del piloto
+(`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga desde su propio WhatsApp y los seis interruptores
+NTF siguen apagados) y sigue abierta para los avisos automáticos. Encenderlos exige una versión nueva del aviso con su
+propia fila y la resolución de GATE-004; el paso a WhatsApp automático se revisa el 2027-02-15.
 
 ## Configuración (solo nombres de llave)
 

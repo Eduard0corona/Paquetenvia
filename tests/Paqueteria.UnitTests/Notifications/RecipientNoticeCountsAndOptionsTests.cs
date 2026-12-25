@@ -235,6 +235,43 @@ public sealed partial class RecipientNoticeCountsAndOptionsTests
         Assert.DoesNotContain("RESOLVED", failure, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the 2026-12-11 notice leaves recipient notices out, so a real provider is
+    /// refused with any GATE-007 row on the shared list and accepted with the row of a new privacy-notice version.
+    /// </summary>
+    [Fact]
+    public void A_real_provider_is_refused_with_a_GATE_007_row_that_leaves_recipient_notices_out()
+    {
+        foreach (var messaging in new[] { MetaWhatsApp(), AcsEmail() })
+        {
+            foreach (var row in PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut)
+            {
+                var failures = Validate(new RecipientNoticesOptions
+                {
+                    Gate004DecisionId = "GATE-004-RESOLVED-2026-11-01",
+                    Gate007DecisionId = row,
+                }, messaging, "Production");
+
+                var failure = Assert.Single(failures);
+                Assert.StartsWith(
+                    "Notifications:RecipientNotices:Gate007DecisionId names a GATE-007 row that leaves recipient notices out",
+                    failure,
+                    StringComparison.Ordinal);
+                Assert.DoesNotContain(row, failure, StringComparison.Ordinal);
+            }
+
+            Assert.Empty(Validate(new RecipientNoticesOptions
+            {
+                Gate004DecisionId = "GATE-004-RESOLVED-2026-11-01",
+                Gate007DecisionId = "GATE-007-PRIVACY-NOTICE-2027-01-15",
+            }, messaging, "Production"));
+        }
+
+        // Without a real provider the ids are not read, as before.
+        Assert.Empty(Validate(new RecipientNoticesOptions { Gate007DecisionId = "GATE-007-PRIVACY-NOTICE-2026-12-11" },
+            new MessagingOptions(), "Production"));
+    }
+
     [Fact]
     public void Off_with_both_gate_ids_or_without_a_real_provider_starts()
     {

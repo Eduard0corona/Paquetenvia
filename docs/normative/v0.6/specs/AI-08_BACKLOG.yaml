@@ -1657,7 +1657,7 @@ items:
   - an ambiguous provider answer (timeout or any 5xx) ends UNCONFIRMED and keeps counting; a request left REQUESTED is ended UNCONFIRMED by a late replay of its key
   - the driver phone is collected only with explicit consent while the bridge is enabled and can be removed at any time, whatever the driver profile's status
   - the PWA offers the call only when the server says it is available and never queues it offline
-  - Voice:Provider stays Disabled in the pilot; real phone numbers reach Twilio only after the owner provides the account, the company number and its documents and GATE-007 is resolved (Voice:Twilio:Gate007DecisionId); Twilio is refused in Development, Testing and DEV_SYNTHETIC
+  - Voice:Provider stays Disabled in the pilot; real phone numbers reach Twilio only after the owner provides the account, the company number and its documents and GATE-007 is resolved (Voice:Twilio:Gate007DecisionId, never a row in AI-24 privacy_notice_coverage.rows_that_leave_the_features_out); Twilio is refused in Development, Testing and DEV_SYNTHETIC
   required_tests:
   - adapter request, TwiML and +52 formatting, signature validation and redaction (fake HTTP handler)
   - key-press TwiML for both legs, the signed key-press webhooks and their PostgreSQL stage transitions (confirmed, not confirmed, replayed, late, foreign)

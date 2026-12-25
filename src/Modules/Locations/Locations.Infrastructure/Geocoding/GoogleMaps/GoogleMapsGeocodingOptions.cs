@@ -20,6 +20,13 @@ public sealed partial class GoogleMapsGeocodingOptions
 
     public string ApiKey { get; set; } = string.Empty;
 
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: where people are real, <c>Locations:GeocodingProvider=GoogleMaps</c> needs
+    /// this to name the GATE-007 decision-log row of a privacy-notice version that covers provider geocoding; empty by
+    /// default, never logged and never part of <see cref="IsValid"/>.
+    /// </summary>
+    public string Gate007DecisionId { get; set; } = string.Empty;
+
     /// <summary>Scheme and host of the Geocoding API; tests point it at a fake handler.</summary>
     public string BaseUri { get; set; } = DefaultBaseUri;
 

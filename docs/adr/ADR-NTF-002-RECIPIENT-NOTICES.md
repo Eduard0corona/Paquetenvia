@@ -2,8 +2,12 @@
 
 - Estado: aceptado (NTF-RECIPIENT-NOTICES-2026-10-20; detallado por NTF-RECIPIENT-NOTICE-CAPS-2026-10-23,
   NTF-RECIPIENT-NOTICE-PRODUCER-2026-10-23, NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25 y
-  NTF-RECIPIENT-NOTICE-PANEL-2026-10-30); implementado por partes (AI-08 NTF-002 a NTF-007) y **apagado**. GATE-004 y
-  GATE-007 siguen abiertas.
+  NTF-RECIPIENT-NOTICE-PANEL-2026-10-30); implementado por partes (AI-08 NTF-002 a NTF-007) y **apagado**. GATE-007
+  está resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al
+  destinatario. GATE-004 quedó acotada al envío manual para el arranque del piloto
+  (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga desde su propio WhatsApp y los seis interruptores
+  NTF siguen apagados) y sigue abierta para los avisos automáticos. Encenderlos exige una versión nueva del aviso con su
+  propia fila y la resolución de GATE-004; el paso a WhatsApp automático se revisa el 2027-02-15.
 - Fecha: 2026-10-20
 - Alcance: contratos v0.6 (AI-03, AI-04, AI-05 `x-pilot-contract-deltas`, AI-06 y AI-18 como contrato declarado,
   AI-07, AI-08 NTF-002 a NTF-008, AI-09, AI-12, AI-13 §7.2 y AI-24 `recipient_notices`). El código llega con cada
@@ -98,8 +102,9 @@ GATE-007.
    tiempo constante antes de leer el cuerpo (O2). El despachador ve "Avisos al destinatario" en la orden (estado,
    canal, intentos, motivo), nunca el destinatario, con `NotificationStatusChanged` v2 en tiempo real.
 10. **Apagado por capas.** `Notifications:RecipientNotices:Enabled=false`, proveedores `Disabled`, webhooks inertes
-    (404) y proveedores reales rechazados sin las filas que resuelven GATE-004 y GATE-007. Solo el cambio que
-    registra esas filas los enciende.
+    (404) y proveedores reales rechazados sin la fila que resuelve GATE-004 y una fila GATE-007 de una versión nueva
+    del aviso de privacidad (la del 2026-12-11 no cuenta: deja fuera los avisos;
+    PRIVACY-NOTICE-VERSION-GUARD-2026-12-25). Solo el cambio que registra esas filas los enciende.
 11. **Remitente fuera (E4-P13).** No hay avisos a la empresa que envía hasta BUS-001.
 
 ## Cómo quedan los contratos en este cambio

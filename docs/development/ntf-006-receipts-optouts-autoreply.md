@@ -9,8 +9,12 @@ AI-08 NTF-006.
 
 **Estado: implementado y apagado.** `Messaging:WhatsApp:Webhook:Enabled` y `Messaging:Email:Events:Enabled` son falsos
 (404 uniforme), `Notifications:RecipientNotices:Enabled` es falso y todos los proveedores siguen en `Disabled`. La baja
-por correo no tiene interruptor (O4): sin `ContactLookup:Keys` todo enlace es el 404 uniforme. GATE-004 y GATE-007
-siguen abiertas.
+por correo no tiene interruptor (O4): sin `ContactLookup:Keys` todo enlace es el 404 uniforme. GATE-007 está resuelta
+(`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero el aviso aprobado deja apagados los avisos al destinatario. GATE-004 quedó
+acotada al envío manual para el arranque del piloto (`GATE-004-PILOT-MANUAL-SHARE-2026-12-11`: el negocio manda la liga
+desde su propio WhatsApp y los seis interruptores NTF siguen apagados) y sigue abierta para los avisos automáticos.
+Encenderlos exige una versión nueva del aviso con su propia fila y la resolución de GATE-004; el paso a WhatsApp
+automático se revisa el 2027-02-15.
 
 ## Configuración (solo nombres de llave)
 

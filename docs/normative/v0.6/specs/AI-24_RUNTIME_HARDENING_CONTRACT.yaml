@@ -261,10 +261,12 @@ pilot_readiness:
   release_gates: AI-10 release_gates.MVP-1_PILOT; a gate counts as closed only with a decision-log row GATE-NNN-...
     whose Type is Gate resolution or Gate scoping (the ENV-001 gate-decision parser); the report lists every open gate
     and the entry is not approved while one is open
-  recipient_notices: the AI-08 REL-001 NTF line - unless GATE-004 and GATE-007 both have a Gate resolution row, every
-    switch of recipient_notices.switches (and Locations:NoticeKeyProtector) is off in the tested tree - absent or off in
-    every API and Worker appsettings file other than Development and Testing, off by its option default, and never set
-    by a deploy/azure/pilot template
+  recipient_notices: the AI-08 REL-001 NTF line - unless GATE-004 has a Gate resolution row and GATE-007 has one that is
+    not in privacy_notice_coverage.rows_that_leave_the_features_out (the line then reports GATE-007 as
+    NEW_NOTICE_VERSION_REQUIRED and lists the rows it ignored; release_gates still reads GATE-007 as RESOLVED by
+    GATE-007-PRIVACY-NOTICE-2026-12-11), every switch of recipient_notices.switches (and Locations:NoticeKeyProtector) is
+    off in the tested tree - absent or off in every API and Worker appsettings file other than Development and Testing,
+    off by its option default, and never set by a deploy/azure/pilot template
   rehearsal:
     where: Z4 - a local/CI synthetic stack (containers on a GitHub-hosted runner), no Azure; delivery photos through the
       S3-compatible double and the Synthetic scanner
@@ -360,8 +362,9 @@ voice_bridge:
     closed VoiceBridgeResultCodes; phone numbers are VoicePhoneNumber values whose ToString is [redacted]
   provider_selection: Voice:Provider Disabled (default), Synthetic (Development, Testing or DEV_SYNTHETIC only) or Twilio
     (refused in Development, Testing, the DevSynthetic environment and any PAQUETERIA_DEPLOYMENT_CLASS=DEV_SYNTHETIC);
-    Twilio requires Voice:Twilio:Gate007DecisionId naming the decision-log row that resolves GATE-007, and the pilot
-    keeps Disabled (Voice__ is platform-managed in the pilot settings)
+    Twilio requires Voice:Twilio:Gate007DecisionId naming a GATE-007 decision-log row that is not in
+    privacy_notice_coverage.rows_that_leave_the_features_out (a privacy-notice version that covers the bridge), and the
+    pilot keeps Disabled (Voice__ is platform-managed in the pilot settings)
   call: one Twilio REST create call (POST /2010-04-01/Accounts/{AccountSid}/Calls.json) To the driver's mobile From the
     company number whose inline TwiML only gathers one digit - "Presiona 1 para llamar al destinatario." - for
     Voice:Twilio:DriverConfirmSeconds (default 10) and posts it, a timeout included, to the signed driver-confirm
@@ -421,7 +424,8 @@ driver_documents:
   - DRV-DOC-001-IN-PERSON-2026-11-02
   adr: docs/adr/ADR-DRV-DOC-001-IN-PERSON-DRIVER-DOCUMENTS.md
   status: DECIDED by the project owner on 2026-11-01 (round Y, Y1 to Y12) and 2026-11-02 (Y13, the ADR sub-choices); implemented by AI-08 DRV-DOC-001 (API, panel
-    and driver app PRs); off in the pilot until GATE-007 is registered
+    and driver app PRs); off in the pilot until a GATE-007 row of a privacy-notice version that covers driver documents
+    is registered (the 2026-12-11 notice leaves them out)
   method: in person (Y1) - the driver shows the original to a dispatcher of the driver organization, who records its
     type, the printed expiry or the permanent-license review date and the decision (VALID, or REJECTED with one of
     ILLEGIBLE, EXPIRED, WRONG_DOCUMENT, HOLDER_MISMATCH, INCOMPLETE, NOT_ACCEPTED, Y7); nobody takes or stores a photo, a
@@ -435,9 +439,10 @@ driver_documents:
     PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE whatever the environment name, requires
     Drivers:Documents:Gate007DecisionId matching ^GATE-007-[A-Z0-9][A-Z0-9-]{2,76}$ and naming the decision-log row
     that resolves GATE-007 (the Voice:Twilio:Gate007DecisionId and Notifications:RecipientNotices:Gate007DecisionId
-    pattern; checked by format, a host without a known environment is treated as real); in the pilot Drivers__Documents__
-    is platform-managed (tools/azr-001/env001_pilot_guards.py), so the settings file cannot turn it on and enabling it
-    is a reviewed apps.bicep change
+    pattern; checked by format, a host without a known environment is treated as real), not a row in
+    privacy_notice_coverage.rows_that_leave_the_features_out, which is refused on every host; in the pilot
+    Drivers__Documents__ is platform-managed (tools/azr-001/env001_pilot_guards.py), so the settings file cannot turn it
+    on and enabling it is a reviewed apps.bicep change
   calendar: America/Mazatlan (Culiacán time); a printed date is valid through that whole local day, so expires_at is
     00:00 of the next local day (Y12); a permanent Sinaloa driver license gets the review day plus 12 months (February
     29 becomes February 28) and is labelled "Revisión" (Y5); an approval whose last valid day is before today or more
@@ -488,8 +493,10 @@ recipient_notices:
     NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25, O2 to O11) and AI-08 NTF-007 (the dispatcher's list and "Detener avisos",
     the Locations phone opener under the PII key and the order detail panel; NTF-RECIPIENT-NOTICE-PANEL-2026-10-30, T1
     to T6), with every switch off and every provider Disabled; nothing is configured or enabled. AI-08 NTF-008 delivers
-    the rest with its own code and tests; only a later change that records the GATE-004 and GATE-007 resolution rows
-    turns it on. GATE-004 and GATE-007 stay open
+    the rest with its own code and tests; only a later change that records the GATE-004 resolution row and a new
+    privacy-notice version with its own decision-log row turns it on. GATE-007 is resolved
+    (GATE-007-PRIVACY-NOTICE-2026-12-11), but the approved notice keeps recipient notices off; GATE-004 is scoped to the
+    manual share (GATE-004-PILOT-MANUAL-SHARE-2026-12-11) and stays open for automatic notices
   adr: docs/adr/ADR-NTF-002-RECIPIENT-NOTICES.md
   audience: the delivery recipient of the order only, reached at the contact of its destination location; never the
     sender or its business (E4-P13, out of this work until BUS-001), a driver or a dispatcher
@@ -896,12 +903,14 @@ recipient_notices:
     providers: Messaging:WhatsApp:Provider and Messaging:Email:Provider stay Disabled
     gate_decisions: a real provider for recipient notices is refused at start unless
       Notifications:RecipientNotices:Gate004DecisionId and Gate007DecisionId name the decision-log rows that resolve
-      GATE-004 and GATE-007 (the Voice:Twilio:Gate007DecisionId pattern); real providers are refused in Development,
-      Testing and DEV_SYNTHETIC, and the synthetic ones are accepted only there
+      GATE-004 and GATE-007 (the Voice:Twilio:Gate007DecisionId pattern) and Gate007DecisionId is not in
+      privacy_notice_coverage.rows_that_leave_the_features_out; real providers are refused in Development, Testing and
+      DEV_SYNTHETIC, and the synthetic ones are accepted only there
     webhooks: Messaging:WhatsApp:Webhook:Enabled and Messaging:Email:Events:Enabled, false by default (uniform 404);
       unsubscribeRecipientNotices has no switch (O4)
     pilot: Notifications__RecipientNotices__ and Messaging__ become platform-managed in tools/azr-001/env001_pilot_guards.py
-      (as Voice__, NTF-008); only the gate-closing change sets them
+      (as Voice__, NTF-008); only the gate-closing change sets them - the change that records the GATE-004 resolution row
+      and the GATE-007 row of a new privacy-notice version that covers recipient notices
   pilot_wiring: NTF-008 - the Worker reads public-tracking-link-key, paquetenvia-contact-lookup-key-1 and the WhatsApp
     token and phone number id and may only unwrap with recipient-notice-kek; the API reads
     paquetenvia-contact-lookup-key-1, the Meta app secret and the webhook verify token (each with its previous slot),
@@ -917,3 +926,45 @@ recipient_notices:
   rollback: Enabled false or a provider Disabled, no migration; rows already created then end FAILED with
     MESSAGING_CHANNEL_DISABLED and the dispatchers see them; a webhook switched off answers 404; every lane Down
     refuses while rows that need the new shape exist
+privacy_notice_coverage:
+  decisions:
+  - GATE-007-PRIVACY-NOTICE-2026-12-11
+  - PRIVACY-NOTICE-VERSION-GUARD-2026-12-25
+  rule: the privacy notice approved in GATE-007-PRIVACY-NOTICE-2026-12-11 keeps driver location (DRV-003), driver
+    documents (DRV-DOC-001), the masked call bridge (VOICE-001), recipient notices (NTF) and provider geocoding off;
+    turning any of them on requires the GATE-007 decision-log row of a new privacy-notice version that covers it. A
+    GATE-007 decision id in a setting of those features is accepted only with the format
+    ^GATE-007-[A-Z0-9][A-Z0-9-]{2,76}$ and only if it is not in rows_that_leave_the_features_out; the start failure names
+    the setting, the rule and this decision, never the configured value
+  rows_that_leave_the_features_out:
+  - GATE-007-PRIVACY-DRAFT
+  - GATE-007-PRIVACY-NOTICE-2026-12-11
+  - GATE-007-DRIVER-PROFILES-2026-12-24
+  rows_that_cover_the_features: []
+  classification: every GATE-007-... row of the decision log is in exactly one of the two lists and both lists name only
+    rows of the decision log; Paqueteria.Infrastructure PrivacyNoticeCoverage, tools/rel-001/rel001.py and this section
+    hold the same lists and their tests fail on any difference, so the change that records a new GATE-007 row classifies
+    it
+  people_are_real: PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE always, DEV_SYNTHETIC never, otherwise every environment
+    except Development, Testing and DevSynthetic; a host without a known environment is treated as real
+  features:
+    recipient_notices: Notifications:RecipientNotices:Gate007DecisionId, read with a real messaging provider
+      (recipient_notices.switches.gate_decisions)
+    masked_call_bridge: Voice:Twilio:Gate007DecisionId, read with Voice:Provider=Twilio (voice_bridge.provider_selection)
+    driver_documents: Drivers:Documents:Gate007DecisionId, required with Drivers:Documents:Enabled where people are real
+      (driver_documents.gate); a row in rows_that_leave_the_features_out is refused on every host
+    driver_location: Drivers:LocationTelemetry:Gate007DecisionId, empty by default. POST /driver/me/location-updates used
+      to store positions wherever Drivers:Provider=PostgreSql, the pilot included; where people are real it now takes the
+      Disabled path (503, nothing read or written, no log line) unless the id names a GATE-007 row outside
+      rows_that_leave_the_features_out; Development, Testing and DEV_SYNTHETIC keep the lane as before; a malformed id or
+      a row in rows_that_leave_the_features_out is refused at start on every host; the pilot setting is platform-managed
+      (tools/azr-001/env001_pilot_guards.py), so apps.settings.json cannot set it
+    provider_geocoding: Locations:GoogleMaps:Gate007DecisionId, empty by default. Where people are real,
+      Locations:GeocodingProvider=GoogleMaps is refused at start unless the id names a GATE-007 row outside
+      rows_that_leave_the_features_out; a malformed id or a row in rows_that_leave_the_features_out is refused at start
+      on every host; Locations__ is platform-managed in the pilot, which keeps Manual (GATE-003 stays open on its own)
+  rel001: the recipient notices line (pilot_readiness.recipient_notices) counts GATE-007 as resolved only by a Gate
+    resolution row outside rows_that_leave_the_features_out; with only such rows it reports GATE-007 as
+    NEW_NOTICE_VERSION_REQUIRED and lists them in ignored_gate_007_rows; release_gates still reads GATE-007 as RESOLVED
+    by GATE-007-PRIVACY-NOTICE-2026-12-11 (GATE-007-DRIVER-PROFILES-2026-12-24)
+  unchanged: no gate changes state, no setting is configured and every switch stays off

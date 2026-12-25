@@ -1,5 +1,56 @@
 # Changelog
 
+## Las validaciones rechazan la fila del aviso del 2026-12-11 para lo que deja fuera (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25) — 2026-12-25
+
+- Respuesta literal del project owner (ronda Y, pregunta Y1, hecha y contestada el 2026-12-25 con AskUserQuestion),
+  registrada en `decision-log.md` con el contexto de la ronda, la pregunta, la respuesta "Cerrar el hueco aparte
+  (Recommended)", el texto de la opción y la opción no elegida con su texto ("Solo dejarlo anotado"). Tipo
+  `Security decision`.
+- Una lista compartida (`PrivacyNoticeCoverage` en el código, `privacy_notice_coverage` en
+  `specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml` y `tools/rel-001/rel001.py`) nombra las filas GATE-007 que dejan fuera
+  la ubicación y los documentos del repartidor, las llamadas enmascaradas, los avisos al destinatario y la
+  geocodificación con un proveedor: GATE-007-PRIVACY-DRAFT, GATE-007-PRIVACY-NOTICE-2026-12-11 y
+  GATE-007-DRIVER-PROFILES-2026-12-24. Una segunda lista, vacía hoy, nombrará las filas de una versión del aviso que sí
+  los cubra. Cada fila GATE-007 del registro está en una sola lista; las pruebas fallan si aparece una fila nueva sin
+  clasificar.
+- El arranque rechaza una fila de la lista en `Notifications:RecipientNotices:Gate007DecisionId` (con un proveedor
+  real), `Voice:Twilio:Gate007DecisionId` (con Twilio) y `Drivers:Documents:Gate007DecisionId` (en todo host). El mensaje
+  nombra el ajuste, la regla y esta decisión, nunca el valor configurado.
+- Ubicación del repartidor: `POST /api/v1/driver/me/location-updates` guardaba posiciones dondequiera que
+  `Drivers:Provider=PostgreSql`, incluido el piloto. Con el ajuste nuevo `Drivers:LocationTelemetry:Gate007DecisionId`
+  (vacío por omisión), donde hay personas reales el endpoint responde 503 sin leer ni escribir nada hasta que nombre
+  una fila GATE-007 que no esté en la lista. Development, Testing y DEV_SYNTHETIC siguen igual. En el piloto el ajuste
+  lo administra la plataforma (`tools/azr-001/env001_pilot_guards.py`).
+- Geocodificación con Google: con el ajuste nuevo `Locations:GoogleMaps:Gate007DecisionId` (vacío por omisión), donde
+  hay personas reales `Locations:GeocodingProvider=GoogleMaps` se rechaza al arrancar sin una fila GATE-007 que no esté
+  en la lista. El piloto sigue en Manual.
+- REL-001: la línea de avisos al destinatario ya no cuenta las filas de la lista y reporta GATE-007 como
+  `NEW_NOTICE_VERSION_REQUIRED`, con las filas ignoradas en `ignored_gate_007_rows`; sigue pasando porque todos los
+  interruptores están apagados. `release_gates` sigue leyendo GATE-007 como resuelta por
+  GATE-007-PRIVACY-NOTICE-2026-12-11.
+- Redacción: AI-24 (`pilot_readiness.recipient_notices`, `voice_bridge.provider_selection`, `driver_documents.status` y
+  `gate`, `recipient_notices.switches.gate_decisions` y `pilot`), AI-05 (`listDriverDocuments`, `recordDriverDocument`,
+  `DriverDocumentPage.documents_enabled` y las compuertas de VOICE-001-MASKED-CALLS y DRV-DOC-001-IN-PERSON), AI-07
+  (`driver_roster.documents.shown_when`) y el criterio VOICE-001 de AI-08 dicen ahora que el aviso del 2026-12-11 deja
+  fuera esas funciones. Fuera de los contratos cambian el ADR-NTF-002 (punto 10) y `rel-001-pilot-readiness.md`.
+- Ninguna compuerta cambia de estado, no se configura ningún ajuste y todos los interruptores siguen apagados. Sin
+  migraciones ni cambios del aviso de privacidad.
+
+## Estado de GATE-004 y GATE-007 en los avisos al destinatario (NTF-GATE-STATUS-WORDING-2026-12-24) — 2026-12-24
+
+- Respuesta literal del project owner (ronda X, pregunta X1, hecha y contestada el 2026-12-24 en el chat), registrada
+  en `decision-log.md` con el contexto de la ronda, la pregunta, la respuesta "Si" y los botones ofrecidos, que no se
+  pulsaron ("Corregir las cinco" / "Dejarlas así"). Tipo `Contract wording`: solo redacción.
+- En `specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml`, `recipient_notices.status` ya no dice que GATE-004 y GATE-007 siguen
+  abiertas: los avisos se encienden solo con la fila de resolución de GATE-004 y una versión nueva del aviso de
+  privacidad con su propia fila; GATE-007 está resuelta por GATE-007-PRIVACY-NOTICE-2026-12-11, pero el aviso aprobado
+  deja apagados los avisos al destinatario, y GATE-004 está acotada al envío manual y sigue abierta para los avisos
+  automáticos. Ningún otro texto de AI-24 cambia.
+- Fuera de los contratos se corrige la misma frase en el ADR-NTF-002 y en las notas `ntf-recipient-notices.md`,
+  `drv-003-driver-location-ingestion.md` y `ntf-002-recipient-contact.md`.
+- Ninguna compuerta cambia de estado y los interruptores NTF siguen apagados. Sin cambios de código, configuración,
+  migraciones ni del aviso de privacidad.
+
 ## Enlace «Aviso de privacidad» en la página pública de seguimiento (TRK-PRIVACY-NOTICE-LINK-2026-12-24) — 2026-12-24
 
 - Respuestas literales del project owner (ronda V, pregunta V2, y sus preguntas de seguimiento W1, W2 y W3 de la ronda
