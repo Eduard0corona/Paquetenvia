@@ -427,6 +427,53 @@ class RecipientNoticeTests(unittest.TestCase):
         resolved = {"GATE-004": {"status": "RESOLVED"}, "GATE-007": {"status": "RESOLVED"}}
         self.assertEqual("PASSED", rel001.recipient_notice_criterion(resolved, switches)["status"])
 
+    def test_gate_007_rows_that_leave_notices_out_do_not_count_for_the_notice_line(self):
+        # PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: GATE-004 resolved and GATE-007 resolved only by a listed row is not
+        # enough to turn a switch on; the row of a new privacy-notice version is.
+        on = [{"switch": "Notifications:RecipientNotices:Enabled", "off": False, "findings": ["ON_IN:x"]}]
+        off = [{"switch": "Notifications:RecipientNotices:Enabled", "off": True, "findings": []}]
+        for row in rel001.GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT:
+            with self.subTest(row=row):
+                text = log_with([("GATE-004-SYNTHETIC-CLOSED", "Gate resolution"), (row, "Gate resolution")])
+                states = rel001.gate_states(text, list(rel001.NOTICE_GATES))
+                self.assertEqual("RESOLVED", states["GATE-007"]["status"])
+                result = rel001.recipient_notice_criterion(states, on)
+                self.assertEqual("FAILED", result["status"])
+                self.assertEqual(["SWITCH_ON_WHILE_GATES_OPEN:Notifications:RecipientNotices:Enabled"], result["reasons"])
+                self.assertEqual({"GATE-004": "RESOLVED", "GATE-007": "NEW_NOTICE_VERSION_REQUIRED"}, result["gates"])
+                self.assertEqual([row], result["ignored_gate_007_rows"])
+                self.assertFalse(result["gates_resolved"])
+                self.assertEqual("PASSED", rel001.recipient_notice_criterion(states, off)["status"])
+
+        text = log_with([("GATE-004-SYNTHETIC-CLOSED", "Gate resolution"),
+                         ("GATE-007-PRIVACY-NOTICE-2026-12-11", "Gate resolution"),
+                         ("GATE-007-PRIVACY-NOTICE-2027-01-15", "Gate resolution")])
+        result = rel001.recipient_notice_criterion(rel001.gate_states(text, list(rel001.NOTICE_GATES)), on)
+        self.assertEqual("PASSED", result["status"])
+        self.assertEqual({"GATE-004": "RESOLVED", "GATE-007": "RESOLVED"}, result["gates"])
+        self.assertEqual(["GATE-007-PRIVACY-NOTICE-2026-12-11"], result["ignored_gate_007_rows"])
+
+        # A scoping row of a new version scopes; rows that are neither resolution nor scoping change nothing.
+        text = log_with([("GATE-007-PRIVACY-NOTICE-2026-12-11", "Gate resolution"), ("GATE-007-NEW-SCOPE", "Gate scoping")])
+        self.assertEqual("SCOPED", rel001.recipient_notice_criterion(
+            rel001.gate_states(text, list(rel001.NOTICE_GATES)), off)["gates"]["GATE-007"])
+        text = log_with([("GATE-007-DRIVER-PROFILES-2026-12-24", "Owner confirmation")])
+        result = rel001.recipient_notice_criterion(rel001.gate_states(text, list(rel001.NOTICE_GATES)), off)
+        self.assertEqual("OPEN", result["gates"]["GATE-007"])
+        self.assertEqual([], result["ignored_gate_007_rows"])
+
+    def test_repository_notice_line_reads_gate_007_as_needing_a_new_notice_version(self):
+        text = (REPO_ROOT / rel001.DECISION_LOG).read_text(encoding="utf-8")
+        result = rel001.recipient_notice_criterion(rel001.gate_states(text, list(rel001.NOTICE_GATES)),
+                                                   rel001.recipient_notice_switches(REPO_ROOT))
+        self.assertEqual("PASSED", result["status"])
+        self.assertEqual({"GATE-004": "SCOPED", "GATE-007": "NEW_NOTICE_VERSION_REQUIRED"}, result["gates"])
+        self.assertEqual(["GATE-007-PRIVACY-NOTICE-2026-12-11"], result["ignored_gate_007_rows"])
+        # release_gates keeps reading GATE-007 as RESOLVED by the 2026-12-11 row (GATE-007-DRIVER-PROFILES-2026-12-24).
+        states = rel001.gate_states(text, ["GATE-007"])
+        self.assertEqual("RESOLVED", states["GATE-007"]["status"])
+        self.assertEqual(["GATE-007-PRIVACY-NOTICE-2026-12-11"], states["GATE-007"]["resolution_rows"])
+
     def test_a_provider_other_than_disabled_is_on(self):
         def api_synthetic(root: Path) -> None:
             path = root / "src/Paqueteria.Api/appsettings.json"
@@ -834,6 +881,40 @@ class DecisionRecordTests(unittest.TestCase):
                          approval["reasons"])
 
 
+class PrivacyNoticeCoverageTests(unittest.TestCase):
+    """PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: every GATE-007 row is classified, and the lists match C# and AI-24."""
+
+    LEAVE_OUT = rel001.GATE_007_ROWS_THAT_LEAVE_THE_FEATURES_OUT
+    COVER = rel001.GATE_007_ROWS_THAT_COVER_THE_FEATURES
+    CSHARP = REPO_ROOT / "src/BuildingBlocks/Paqueteria.Infrastructure/Security/PrivacyNoticeCoverage.cs"
+
+    def test_every_gate_007_row_of_the_decision_log_is_on_exactly_one_list(self):
+        rows = rel001.ENV001.decision_log_rows((REPO_ROOT / rel001.DECISION_LOG).read_text(encoding="utf-8"))
+        logged = [row[1] for row in rows if len(row) >= 6 and re.match(r"^GATE-007(?:-|$)", row[1])]
+        self.assertEqual(len(logged), len(set(logged)), "a GATE-007 row appears twice in the decision log")
+        self.assertFalse(set(self.LEAVE_OUT) & set(self.COVER), "a row is on both lists")
+        unclassified = sorted(set(logged) - set(self.LEAVE_OUT) - set(self.COVER))
+        self.assertEqual([], unclassified, "classify each new GATE-007 row in PrivacyNoticeCoverage, AI-24 "
+                                           "privacy_notice_coverage and rel001.py")
+        not_logged = sorted((set(self.LEAVE_OUT) | set(self.COVER)) - set(logged))
+        self.assertEqual([], not_logged, "a listed GATE-007 row is not in the decision log")
+
+    def csharp_list(self, name: str) -> list[str]:
+        text = self.CSHARP.read_text(encoding="utf-8")
+        match = re.search(rf"public static IReadOnlyList<string> {name} \{{ get; \}} =\s*\[(.*?)\];", text, re.S)
+        self.assertIsNotNone(match, f"PrivacyNoticeCoverage.{name} not found")
+        return re.findall(r'"([^"]+)"', match.group(1))
+
+    def test_the_lists_are_the_csharp_and_ai24_lists(self):
+        self.assertEqual(list(self.LEAVE_OUT), self.csharp_list("RowsThatLeaveTheFeaturesOut"))
+        self.assertEqual(list(self.COVER), self.csharp_list("RowsThatCoverTheFeatures"))
+        runtime = yaml.safe_load((REPO_ROOT / rel001.AI24).read_text(encoding="utf-8"))
+        coverage = runtime["privacy_notice_coverage"]
+        self.assertEqual(list(self.LEAVE_OUT), coverage["rows_that_leave_the_features_out"])
+        self.assertEqual(list(self.COVER), coverage["rows_that_cover_the_features"])
+        self.assertIn("PRIVACY-NOTICE-VERSION-GUARD-2026-12-25", coverage["decisions"])
+
+
 class EndToEndTests(unittest.TestCase):
     def test_today_the_entry_report_is_built_and_not_ready(self):
         world = World(self, drill=None)
@@ -859,6 +940,14 @@ class EndToEndTests(unittest.TestCase):
         markdown = (world.output / "rel001-pilot-readiness-report.md").read_text(encoding="utf-8")
         self.assertIn("No listo para arrancar", markdown)
         self.assertIn("burstable", markdown)
+        # PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the notice line ignores the 2026-12-11 row; release_gates does not.
+        self.assertEqual({"all_switches_off": True, "gates": {"GATE-004": "SCOPED", "GATE-007": "NEW_NOTICE_VERSION_REQUIRED"},
+                          "ignored_gate_007_rows": ["GATE-007-PRIVACY-NOTICE-2026-12-11"]}, report["recipient_notices"])
+        gate_007 = next(gate for gate in report["release_gates"]["gates"] if gate["gate"] == "GATE-007")
+        self.assertEqual("RESOLVED", gate_007["status"])
+        self.assertIn("Avisos al destinatario apagados hasta GATE-004 y una versión nueva del aviso (GATE-007)", markdown)
+        self.assertIn("- GATE-004: SCOPED; GATE-007: NEW_NOTICE_VERSION_REQUIRED.", markdown)
+        self.assertIn("- No cuentan para los avisos: GATE-007-PRIVACY-NOTICE-2026-12-11.", markdown)
 
     def test_even_a_complete_world_is_not_approved_until_the_drill_counts_rows(self):
         def close_everything(root: Path) -> None:

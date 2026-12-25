@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Paqueteria.Application.Voice;
+using Paqueteria.Infrastructure.Security;
 using Paqueteria.Infrastructure.Security.Pii;
 using Paqueteria.Infrastructure.Voice;
 
@@ -793,6 +794,35 @@ public sealed class Voice001TwilioBridgeTests
         Assert.Contains(
             VoiceBridgeOptionsValidator.Validate(gate, syntheticAllowed: false, liveAllowed: true),
             failure => failure.Contains("Gate007DecisionId", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the 2026-12-11 notice leaves the masked call bridge out, so Twilio is
+    /// refused with any GATE-007 row on the shared list and accepted with the row of a new privacy-notice version.
+    /// </summary>
+    [Fact]
+    public void Twilio_is_refused_with_a_GATE_007_row_that_leaves_the_bridge_out()
+    {
+        foreach (var row in PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut)
+        {
+            var options = LiveOptions();
+            options.Twilio.Gate007DecisionId = row;
+            var failure = Assert.Single(VoiceBridgeOptionsValidator.Validate(options, syntheticAllowed: false, liveAllowed: true));
+            Assert.StartsWith(
+                "Voice:Twilio:Gate007DecisionId names a GATE-007 row that leaves the masked call bridge out",
+                failure,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain(row, failure, StringComparison.Ordinal);
+        }
+
+        var covering = LiveOptions();
+        covering.Twilio.Gate007DecisionId = "GATE-007-PRIVACY-NOTICE-2027-01-15";
+        Assert.Empty(VoiceBridgeOptionsValidator.Validate(covering, syntheticAllowed: false, liveAllowed: true));
+
+        // With the bridge Disabled the id is not read, as before.
+        var disabled = new VoiceBridgeOptions();
+        disabled.Twilio.Gate007DecisionId = "GATE-007-PRIVACY-NOTICE-2026-12-11";
+        Assert.Empty(VoiceBridgeOptionsValidator.Validate(disabled, syntheticAllowed: false, liveAllowed: false));
     }
 
     // ------------------------------------------------------------------ helpers

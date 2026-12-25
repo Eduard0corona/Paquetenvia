@@ -20,6 +20,7 @@ using Paqueteria.Application.Security;
 using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Auditing;
 using Paqueteria.Infrastructure.Database.Pooling;
+using Paqueteria.Infrastructure.Security;
 using Paqueteria.Infrastructure.Security.Pii;
 using Paqueteria.Infrastructure.Tenancy;
 
@@ -47,6 +48,18 @@ public static class DependencyInjection
             .Validate(options => options.GeocodingProvider != GeocodingProviderKind.GoogleMaps ||
                     GoogleMapsGeocodingOptions.IsValid(options.GoogleMaps),
                 "Locations:GeocodingProvider=GoogleMaps requires Locations:GoogleMaps (ApiKey from Key Vault, https BaseUri, ComponentsCountry locked to MX, bounded resilience settings).")
+            // PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: the privacy notice of 2026-12-11 keeps provider geocoding off. Where
+            // people are real, GoogleMaps needs the GATE-007 row of a privacy-notice version that covers it; a row that
+            // leaves it out is refused on every host. No message carries the configured value.
+            .Validate(options => options.GoogleMaps?.Gate007DecisionId is not { Length: > 0 } gate ||
+                    PrivacyNoticeCoverage.IsGate007Id(gate),
+                "Locations:GoogleMaps:Gate007DecisionId must name the decision-log row of a privacy-notice version that covers provider geocoding (GATE-007-...).")
+            .Validate(options => !PrivacyNoticeCoverage.LeavesTheFeaturesOut(options.GoogleMaps?.Gate007DecisionId),
+                PrivacyNoticeCoverage.LeftOutFailure("Locations:GoogleMaps:Gate007DecisionId", "provider geocoding"))
+            .Validate(options => options.GeocodingProvider != GeocodingProviderKind.GoogleMaps ||
+                    !PrivacyNoticeCoverage.PeopleAreReal(environment) ||
+                    PrivacyNoticeCoverage.IsGate007Id(options.GoogleMaps?.Gate007DecisionId),
+                "Locations:GeocodingProvider=GoogleMaps outside Development, Testing and DEV_SYNTHETIC (and always under PILOT_REAL_PEOPLE) requires Locations:GoogleMaps:Gate007DecisionId naming the decision-log row of a privacy-notice version that covers provider geocoding (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25).")
             .Validate(options => options.PiiProtector != LocationPiiProtectorKind.Mock || IsMockProviderAllowed(environment),
                 "The mock PII protector is DEV_SYNTHETIC_ONLY outside Development and Testing; it is not a Staging or Production pattern.")
             // NTF-RECIPIENT-NOTICES-2026-10-20 (AI-08 NTF-002): the notice copies follow the ADP-001 pattern - the

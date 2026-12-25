@@ -1779,7 +1779,8 @@ screen_contracts:
         más" reads the next page of both); POST /drivers/{driverId}/documents (recordDriverDocument) and POST
         /drivers/{driverId}/documents/{documentId}/revoke (revokeDriverDocument)
       shown_when: listDriverDocuments answers documents_enabled true; otherwise there is no Documentos column, button or
-        dialog (the pilot until GATE-007 is registered, Y2)
+        dialog (the pilot until a GATE-007 row of a privacy-notice version that covers driver documents is registered -
+        the 2026-12-11 notice leaves them out - Y2)
       column: Documentos, after Estado - "Completos" when every required document is VALID and not expired; «Vence en N
         días» (or «Revisión en N días» for a permanent license) when one of them reaches its last valid day within 30
         days, N being the whole local days from today to valid_through (0 reads «Vence hoy» / «Revisión hoy»); «Vencido»

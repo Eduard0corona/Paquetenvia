@@ -3,22 +3,23 @@ using Drivers.Application.Documents;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using Paqueteria.Application.Security;
+using Paqueteria.Infrastructure.Security;
 
 namespace Drivers.Infrastructure.Documents;
 
 /// <summary>
 /// Start validation of <c>Drivers:Documents</c> (DRV-DOC-001-IN-PERSON-2026-11-02, Y2 "Ya, apagado"; AI-24
-/// <c>driver_documents.switch</c>). Turning documents on where people are real needs the GATE-007 resolution row: the
-/// gate id is required everywhere except Development, Testing and DEV_SYNTHETIC, and always under
-/// <c>PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE</c> whatever the environment name. A host without a known environment
-/// is treated as real. Enabled also requires the PostgreSQL provider, every required document type to be recordable
-/// (Y11) and no non-expiring type (AI-08 DRV-DOC-001: every required document carries expires_at). No failure message
-/// carries a configured value.
+/// <c>driver_documents.switch</c>). Turning documents on where people are real needs a GATE-007 row of a privacy-notice
+/// version that covers them: the gate id is required everywhere except Development, Testing and DEV_SYNTHETIC, and always
+/// under <c>PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE</c> whatever the environment name. A host without a known
+/// environment is treated as real. A row that leaves the documents out (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25,
+/// <see cref="PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut"/>) is refused everywhere. Enabled also requires the
+/// PostgreSQL provider, every required document type to be recordable (Y11) and no non-expiring type (AI-08 DRV-DOC-001:
+/// every required document carries expires_at). No failure message carries a configured value.
 /// </summary>
 internal sealed partial class DriverDocumentsOptionsValidation(IServiceProvider services) : IValidateOptions<DriversOptions>
 {
-    public const string PilotRealPeopleClass = "PILOT_REAL_PEOPLE";
+    public const string PilotRealPeopleClass = PrivacyNoticeCoverage.PilotRealPeopleClass;
 
     public ValidateOptionsResult Validate(string? name, DriversOptions options)
     {
@@ -30,6 +31,10 @@ internal sealed partial class DriverDocumentsOptionsValidation(IServiceProvider 
         {
             failures.Add("Drivers:Documents:Gate007DecisionId must name the decision-log row that resolves GATE-007 (GATE-007-...).");
         }
+        else if (PrivacyNoticeCoverage.LeavesTheFeaturesOut(gate))
+        {
+            failures.Add(PrivacyNoticeCoverage.LeftOutFailure("Drivers:Documents:Gate007DecisionId", "driver documents"));
+        }
 
         if (documents.Enabled)
         {
@@ -37,8 +42,9 @@ internal sealed partial class DriverDocumentsOptionsValidation(IServiceProvider 
             {
                 failures.Add(
                     "Drivers:Documents:Enabled outside Development, Testing and DEV_SYNTHETIC (and always under " +
-                    "PILOT_REAL_PEOPLE) requires Drivers:Documents:Gate007DecisionId naming the decision-log row that " +
-                    "resolves GATE-007 (DRV-DOC-001-IN-PERSON-2026-11-02).");
+                    "PILOT_REAL_PEOPLE) requires Drivers:Documents:Gate007DecisionId naming the decision-log row of a " +
+                    "privacy-notice version that covers driver documents (DRV-DOC-001-IN-PERSON-2026-11-02, " +
+                    "PRIVACY-NOTICE-VERSION-GUARD-2026-12-25).");
             }
 
             if (options.Provider != DriversProviderKind.PostgreSql)
@@ -67,27 +73,11 @@ internal sealed partial class DriverDocumentsOptionsValidation(IServiceProvider 
     }
 
     /// <summary>
-    /// The gate id is required unless the data is synthetic for sure: PILOT_REAL_PEOPLE always requires it, DEV_SYNTHETIC
-    /// never does, and otherwise only Development, Testing and DevSynthetic are exempt.
+    /// The gate id is required unless the data is synthetic for sure (<see cref="PrivacyNoticeCoverage.PeopleAreReal"/>):
+    /// PILOT_REAL_PEOPLE always requires it, DEV_SYNTHETIC never does, and otherwise only Development, Testing and
+    /// DevSynthetic are exempt.
     /// </summary>
-    internal static bool GateRequired(IHostEnvironment? environment)
-    {
-        var deploymentClass = Environment.GetEnvironmentVariable(SyntheticEnvironmentPolicy.DeploymentClassVariable);
-        if (string.Equals(deploymentClass, PilotRealPeopleClass, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (string.Equals(deploymentClass, SyntheticEnvironmentPolicy.DeploymentClass, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return environment is null ||
-            !(environment.IsDevelopment() ||
-              environment.IsEnvironment("Testing") ||
-              environment.IsEnvironment(SyntheticEnvironmentPolicy.EnvironmentName));
-    }
+    internal static bool GateRequired(IHostEnvironment? environment) => PrivacyNoticeCoverage.PeopleAreReal(environment);
 
     [GeneratedRegex("^GATE-007-[A-Z0-9][A-Z0-9-]{2,76}$", RegexOptions.CultureInvariant)]
     internal static partial Regex Gate007Pattern();

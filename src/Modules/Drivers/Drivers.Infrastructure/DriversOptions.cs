@@ -29,7 +29,8 @@ public sealed class DriversOptions
 
     /// <summary>
     /// DRV-DOC-001-IN-PERSON-2026-11-02 (Y2 "Ya, apagado"): <c>Drivers:Documents</c>, the in-person driver documents
-    /// dispatch records in the panel. Off by default and off in the pilot until GATE-007 is registered.
+    /// dispatch records in the panel. Off by default and off in the pilot until a GATE-007 row of a privacy-notice version
+    /// that covers driver documents is registered (the 2026-12-11 notice leaves them out).
     /// </summary>
     public DriverDocumentsOptions Documents { get; set; } = new();
 }
@@ -38,15 +39,19 @@ public sealed class DriversOptions
 /// <c>Drivers:Documents</c>. While <see cref="Enabled"/> is false nothing is recorded or read: the dispatcher list and the
 /// driver's list answer <c>documents_enabled=false</c> and recording or revoking answers 503. Enabling it outside
 /// Development, Testing and DEV_SYNTHETIC (in particular under <c>PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE</c>)
-/// requires <see cref="Gate007DecisionId"/> to name the decision-log row that resolves GATE-007, like
-/// <c>Voice:Twilio:Gate007DecisionId</c> and <c>Notifications:RecipientNotices:Gate007DecisionId</c>; in the pilot
+/// requires <see cref="Gate007DecisionId"/> to name the GATE-007 decision-log row of a privacy-notice version that covers
+/// driver documents, like <c>Voice:Twilio:Gate007DecisionId</c> and <c>Notifications:RecipientNotices:Gate007DecisionId</c>
+/// (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25); in the pilot
 /// <c>Drivers__Documents__</c> is platform-managed by apps.bicep, so the settings file cannot turn it on.
 /// </summary>
 public sealed class DriverDocumentsOptions
 {
     public bool Enabled { get; set; }
 
-    /// <summary>The decision-log row that resolves GATE-007 (<c>GATE-007-...</c>); format only, never logged.</summary>
+    /// <summary>
+    /// The GATE-007 decision-log row of a privacy-notice version that covers driver documents (<c>GATE-007-...</c>, never a
+    /// row of <c>PrivacyNoticeCoverage.RowsThatLeaveTheFeaturesOut</c>); never logged.
+    /// </summary>
     public string Gate007DecisionId { get; set; } = string.Empty;
 }
 
@@ -100,6 +105,13 @@ public sealed class RecipientCallOptions
 
 public sealed class DriverLocationTelemetryOptions
 {
+    /// <summary>
+    /// PRIVACY-NOTICE-VERSION-GUARD-2026-12-25: where people are real the location lane answers 503 unless this names the
+    /// GATE-007 decision-log row of a privacy-notice version that covers driver location (see
+    /// <see cref="Locations.DriverLocationGate"/>); empty by default, never logged.
+    /// </summary>
+    public string Gate007DecisionId { get; set; } = string.Empty;
+
     public int MinimumPublishIntervalSeconds { get; set; } = 10;
     public double MinimumPublishDistanceMeters { get; set; } = 25d;
     public int MaximumSilenceSeconds { get; set; } = 60;
