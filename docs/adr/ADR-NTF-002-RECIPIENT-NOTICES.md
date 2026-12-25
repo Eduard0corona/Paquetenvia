@@ -45,7 +45,9 @@ Es un cambio de alcance legal y de privacidad (AI-01 §7): nuevos encargados que
 datos nuevo. Restricciones: sin PII en logs, outbox, eventos ni auditoría (AI-01 regla 9); el seguimiento público solo
 expone el mapa de AI-04 (regla 11); solo los seis flujos de AI-13 §4 (regla 18); outbox con valores completos, sin
 `RETURNING` y con `lease_token` (reglas 7 a 9); API y Worker `NOBYPASSRLS` (regla 3); ningún dato real antes de
-GATE-007.
+GATE-007. GATE-007 ya está resuelta (`GATE-007-PRIVACY-NOTICE-2026-12-11`), pero ese aviso deja apagados los avisos al
+destinatario: encenderlos exige una versión nueva del aviso con su propia fila
+(`PRIVACY-NOTICE-VERSION-GUARD-2026-12-25`).
 
 ## Decisión
 
@@ -131,8 +133,10 @@ Las opciones no elegidas de cada pregunta están citadas arriba. Además:
 ## Consecuencias
 
 - Meta (WhatsApp Cloud API, fuera de México) y Microsoft ACS reciben el teléfono o el correo y el contenido del
-  aviso. Antes de usar datos reales hace falta resolver GATE-007 con el aviso de privacidad que los nombre, la
-  transferencia, la base legal y el registro del permiso (puntos en la nota de desarrollo).
+  aviso. Antes de enviar avisos con datos reales hace falta una versión nueva del aviso de privacidad, con su propia
+  fila GATE-007, que nombre a esos proveedores, la transferencia, la base legal y el registro del permiso (puntos en la
+  nota de desarrollo). El aviso aprobado en `GATE-007-PRIVACY-NOTICE-2026-12-11` deja fuera los avisos al destinatario
+  y las validaciones rechazan su fila para encenderlos (`PRIVACY-NOTICE-VERSION-GUARD-2026-12-25`).
 - Una llave más en Key Vault y un rol nuevo; el Worker gana la llave del enlace de seguimiento, con el mismo alcance
   que su acceso de lectura a la base.
 - Costo estimado del plan (2026-10-19): unos USD 17 a 27 al mes con 20 entregas al día (WhatsApp utilidad México
