@@ -53,10 +53,10 @@ public sealed class PostgreSqlQuoteService(
         var serviceType = ParseServiceType(command.ServiceType);
         var inputHash = ComputeInputHash(command);
 
-        QuoteResult? replay;
+        QuoteReservation reservation;
         try
         {
-            replay = await ReserveOrReplayAsync(command, inputHash, cancellationToken);
+            reservation = await ReserveOrReplayAsync(command, inputHash, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -71,7 +71,7 @@ public sealed class PostgreSqlQuoteService(
             throw new QuoteServiceUnavailableException("The quote idempotency preflight failed safely.", exception);
         }
 
-        if (replay is not null)
+        if (reservation.Completed is { } replay)
         {
             return replay;
         }
@@ -80,8 +80,12 @@ public sealed class PostgreSqlQuoteService(
         ResolveQuoteLocationResult destination;
         try
         {
-            origin = await locationResolver.ResolveAsync(ToLocationCommand(command, command.Origin, QuoteLocationRole.Origin), cancellationToken);
-            destination = await locationResolver.ResolveAsync(ToLocationCommand(command, command.Destination, QuoteLocationRole.Destination), cancellationToken);
+            origin = await locationResolver.ResolveAsync(
+                ToLocationCommand(command, command.Origin, QuoteLocationRole.Origin, reservation.CreatedAt),
+                cancellationToken);
+            destination = await locationResolver.ResolveAsync(
+                ToLocationCommand(command, command.Destination, QuoteLocationRole.Destination, reservation.CreatedAt),
+                cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -114,6 +118,7 @@ public sealed class PostgreSqlQuoteService(
             return await FinalizeAsync(
                 command,
                 inputHash,
+                reservation.CreatedAt,
                 serviceType,
                 originLocation,
                 destinationLocation,
@@ -139,7 +144,14 @@ public sealed class PostgreSqlQuoteService(
         }
     }
 
-    private Task<QuoteResult?> ReserveOrReplayAsync(
+    /// <summary>
+    /// The outcome of the idempotency preflight: the stored response of a completed reservation, or the
+    /// <c>created_at</c> of the pending reservation this request continues (PRC-001-DEF-002: the location subkeys
+    /// are bound to it).
+    /// </summary>
+    private readonly record struct QuoteReservation(QuoteResult? Completed, DateTimeOffset CreatedAt);
+
+    private Task<QuoteReservation> ReserveOrReplayAsync(
         CreateQuoteCommand command,
         byte[] inputHash,
         CancellationToken cancellationToken) =>
@@ -152,10 +164,12 @@ public sealed class PostgreSqlQuoteService(
                 if (existing is not null)
                 {
                     EnsureMatchingHash(existing, inputHash);
-                    return ReadCompletedResponse(existing);
+                    return new QuoteReservation(ReadCompletedResponse(existing), TruncateToMicroseconds(existing.CreatedAt));
                 }
 
-                var createdAt = clock.UtcNow;
+                // PRC-001-DEF-002: created_at is cut to the microseconds PostgreSQL keeps, so a resumed attempt reads
+                // back exactly the instant this one binds its location subkeys to.
+                var createdAt = TruncateToMicroseconds(clock.UtcNow);
                 await InsertIdempotencyReservationAsync(
                     dbContext,
                     command,
@@ -163,13 +177,14 @@ public sealed class PostgreSqlQuoteService(
                     createdAt,
                     CalculateReservationExpiration(createdAt, options.Value),
                     token);
-                return null;
+                return new QuoteReservation(null, createdAt);
             },
             cancellationToken);
 
     private Task<QuoteResult> FinalizeAsync(
         CreateQuoteCommand command,
         byte[] inputHash,
+        DateTimeOffset reservationCreatedAt,
         ServiceType serviceType,
         QuoteLocationResult originLocation,
         QuoteLocationResult destinationLocation,
@@ -184,6 +199,15 @@ public sealed class PostgreSqlQuoteService(
                 var existing = await FindIdempotencyRecordAsync(dbContext, command, token)
                     ?? throw new QuoteServiceUnavailableException("The idempotency reservation is missing.");
                 EnsureMatchingHash(existing, inputHash);
+
+                // PRC-001-DEF-002: the locations were resolved for the reservation read by the preflight. Another
+                // reservation under the same key (the first one purged and the key reused) fails closed, so a quote
+                // never references locations bound to a reservation other than its own.
+                if (TruncateToMicroseconds(existing.CreatedAt) != reservationCreatedAt)
+                {
+                    throw new QuoteServiceUnavailableException("The idempotency reservation changed during location resolution.");
+                }
+
                 var completed = ReadCompletedResponse(existing);
                 if (completed is not null)
                 {
@@ -398,10 +422,11 @@ public sealed class PostgreSqlQuoteService(
     private static ResolveQuoteLocationCommand ToLocationCommand(
         CreateQuoteCommand command,
         QuoteAddressInput address,
-        QuoteLocationRole role) => new(
+        QuoteLocationRole role,
+        DateTimeOffset reservationCreatedAt) => new(
             command.ActorId,
             command.OrganizationId,
-            CreateLocationSubkey(command.OrganizationId, command.IdempotencyKey, role),
+            CreateLocationSubkey(command.OrganizationId, command.IdempotencyKey, role, reservationCreatedAt),
             role,
             address.AddressText,
             address.ContactName,
@@ -428,10 +453,23 @@ public sealed class PostgreSqlQuoteService(
         });
     }
 
-    internal static string CreateLocationSubkey(Guid organizationId, string idempotencyKey, QuoteLocationRole role)
+    /// <summary>
+    /// PRC-001-DEF-002: the Locations subkey of one role of one idempotency reservation. Binding it to the
+    /// reservation's <c>created_at</c> keeps the PRC-001-DEF-001 resume (a pending reservation reads back the same
+    /// instant and reuses its locations) while a reservation created after OPS-003 purged an earlier one under the same
+    /// key gets locations of its own, whatever its body: a reused key never adopts another quote's address and
+    /// contact. The subkey carries no personal value, so the derived location id is no fingerprint of one.
+    /// </summary>
+    internal static string CreateLocationSubkey(
+        Guid organizationId,
+        string idempotencyKey,
+        QuoteLocationRole role,
+        DateTimeOffset reservationCreatedAt)
     {
+        var reservationTicks = TruncateToMicroseconds(reservationCreatedAt).UtcTicks;
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"PRC-001-LOCATION\0{organizationId:D}\0{idempotencyKey}\0{role.ToString().ToUpperInvariant()}"));
+            $"PRC-001-LOCATION\0{organizationId:D}\0{idempotencyKey}\0{role.ToString().ToUpperInvariant()}\0" +
+            reservationTicks.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         return $"prcloc-{Convert.ToHexStringLower(hash)}";
     }
 

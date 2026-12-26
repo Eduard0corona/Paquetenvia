@@ -49,4 +49,8 @@ regexes = [
   # every pilot template assigns), never a credential. It is only in the history of feat/mdm-001-pilot-infra (commit
   # caee61d; the guard now takes the id by name from its role allowlist) and that pushed history cannot be rewritten.
   '''KEY_VAULT_SECRETS_USER = "4633458b-17de-408a-b874-0445c86b69e6''',
+  # PRC-001-DEF-002 contract-test idempotency key, a synthetic label never used as a credential. It is only in the
+  # history of fix/quote-location-reuse (commit ac1a39f; the test now uses a lower-entropy key) and that pushed history
+  # cannot be rewritten.
+  '''prc001-def002-same-body-0001''',
 ]
