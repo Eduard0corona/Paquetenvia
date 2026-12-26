@@ -221,23 +221,40 @@ public sealed partial class PostgreSqlIncidentService(
     /// silent and never degrades to storing the plaintext: the caller gets an infrastructure
     /// failure, which the endpoint publishes as 503, before anything is written.
     /// </summary>
-    private async Task<ProtectedDescription> ProtectDescriptionAsync(
+    private Task<ProtectedPii> ProtectDescriptionAsync(
         IncidentPiiBinding binding,
         string description,
+        CancellationToken cancellationToken) =>
+        ProtectPiiAsync(
+            binding,
+            IncidentPiiField.Description,
+            description,
+            "Incident description protection is unavailable.",
+            cancellationToken);
+
+    /// <summary>
+    /// Protects one incident free-text value outside any database transaction. A failure, or a
+    /// protector that answers without a ciphertext or key version, is an infrastructure failure.
+    /// </summary>
+    private async Task<ProtectedPii> ProtectPiiAsync(
+        IncidentPiiBinding binding,
+        IncidentPiiField field,
+        string plaintext,
+        string unavailableMessage,
         CancellationToken cancellationToken)
     {
         try
         {
             // ADP-001: the protector selects the key version (Key Vault in production, the
             // server-configured synthetic label for the mock); a client never supplies it.
-            var protectedValue = await piiProtector.ProtectAsync(binding, description, cancellationToken);
+            var protectedValue = await piiProtector.ProtectAsync(binding, field, plaintext, cancellationToken);
             if (protectedValue is not { Ciphertext.Length: > 0 } ||
                 string.IsNullOrWhiteSpace(protectedValue.KeyVersion))
             {
                 throw new IncidentPiiProtectionUnavailableException();
             }
 
-            return new ProtectedDescription(protectedValue.Ciphertext, protectedValue.KeyVersion);
+            return new ProtectedPii(protectedValue.Ciphertext, protectedValue.KeyVersion);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -245,9 +262,7 @@ public sealed partial class PostgreSqlIncidentService(
         }
         catch (Exception exception)
         {
-            throw new IncidentInfrastructureException(
-                "Incident description protection is unavailable.",
-                exception);
+            throw new IncidentInfrastructureException(unavailableMessage, exception);
         }
     }
 
@@ -480,7 +495,7 @@ public sealed partial class PostgreSqlIncidentService(
         OpenIncidentCommand command,
         AuthorizedOrder order,
         IncidentResult result,
-        ProtectedDescription description,
+        ProtectedPii description,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -636,8 +651,8 @@ public sealed partial class PostgreSqlIncidentService(
     }
 }
 
-/// <summary>The protected description and the key version stored beside it.</summary>
-internal readonly record struct ProtectedDescription(byte[] Ciphertext, string KeyVersion);
+/// <summary>A protected description or resolution reason and the key version stored beside it.</summary>
+internal readonly record struct ProtectedPii(byte[] Ciphertext, string KeyVersion);
 
 /// <summary>
 /// What an opening records: the reporter's severity, description and next action, or for a driver

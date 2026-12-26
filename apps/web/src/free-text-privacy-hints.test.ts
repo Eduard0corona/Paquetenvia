@@ -164,12 +164,15 @@ describe("privacy hint next to the free-text fields (owner decision 2026-12-26)"
     expect(markup).toContain('<label for="order-packages-0-description" class="fieldLabel">Descripción</label>');
   });
 
-  it("adds the hint to the incident resolution reason and keeps its label", () => {
+  it("adds the hint to the incident resolution reason and says when the reason is erased", () => {
     const markup = resolveFormMarkup();
     const tag = control(markup, "name", "reason");
     expect(tag.startsWith("<textarea")).toBe(true);
     expectHint(markup, tag, "incident-resolution-reason-help", hint);
-    expect(markup).toContain("<label>Motivo (máximo 500 caracteres; queda en auditoría)<textarea");
+    // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is kept protected on the incident and erased
+    // with its description 90 days after the incident closes; it no longer stays in the audit.
+    expect(markup).toContain("<label>Motivo (máximo 500 caracteres; se borra 90 días después del cierre)<textarea");
+    expect(markup).not.toContain("queda en auditoría");
   });
 
   it("adds the hint to the settlement adjustment reason and to the void reason, each tied to its own field", () => {

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using Incidents.Application.Incidents;
 using Incidents.Domain;
@@ -43,8 +44,11 @@ public sealed class IncidentsConfigurationTests
         using var provider = Build([]);
         var protector = provider.GetRequiredService<IIncidentPiiProtector>();
         Assert.IsType<DisabledIncidentPiiProtector>(protector);
-        await Assert.ThrowsAsync<IncidentPiiProtectionUnavailableException>(
-            () => protector.ProtectAsync(new IncidentPiiBinding(Guid.NewGuid(), Guid.NewGuid()), "una descripcion", CancellationToken.None));
+        foreach (var field in Enum.GetValues<IncidentPiiField>())
+        {
+            await Assert.ThrowsAsync<IncidentPiiProtectionUnavailableException>(
+                () => protector.ProtectAsync(new IncidentPiiBinding(Guid.NewGuid(), Guid.NewGuid()), field, "un texto", CancellationToken.None));
+        }
     }
 
     [Fact]
@@ -62,6 +66,31 @@ public sealed class IncidentsConfigurationTests
         Assert.NotEqual(Encoding.UTF8.GetBytes(plaintext), first);
         // A different key version is a different ciphertext.
         Assert.NotEqual(first, protector.Protect(plaintext, "inc001-v2"));
+    }
+
+    [Fact]
+    public async Task The_synthetic_protector_keeps_the_description_bytes_and_gives_the_resolution_reason_its_own()
+    {
+        const string plaintext = "El cliente confirmó una nueva ventana de entrega.";
+        var protector = new DeterministicMockIncidentPiiProtector("inc001-v1");
+        var binding = new IncidentPiiBinding(Guid.NewGuid(), Guid.NewGuid());
+
+        // The description transform is the one every incident opened so far was stored with.
+        var description = await protector.ProtectAsync(binding, IncidentPiiField.Description, plaintext, CancellationToken.None);
+        Assert.Equal(
+            SHA256.HashData(Encoding.UTF8.GetBytes("INC-001-MOCK\0inc001-v1\0" + plaintext)),
+            description.Ciphertext);
+        Assert.Equal(protector.Protect(plaintext, "inc001-v1"), description.Ciphertext);
+
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the same text as a reason never yields the same bytes.
+        var reason = await protector.ProtectAsync(binding, IncidentPiiField.ResolutionReason, plaintext, CancellationToken.None);
+        Assert.Equal(
+            SHA256.HashData(Encoding.UTF8.GetBytes("INC-001-MOCK-RESOLUTION-REASON\0inc001-v1\0" + plaintext)),
+            reason.Ciphertext);
+        Assert.NotEqual(description.Ciphertext, reason.Ciphertext);
+        Assert.Equal("inc001-v1", reason.KeyVersion);
+        // 32 bytes: inside the 16 to 4096 bytes incidents_resolution_reason_check admits.
+        Assert.InRange(reason.Ciphertext.Length, 16, 4096);
     }
 
     [Fact]

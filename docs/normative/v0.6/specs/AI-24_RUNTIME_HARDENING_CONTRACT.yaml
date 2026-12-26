@@ -1025,7 +1025,11 @@ privacy_retention:
       no second timer
   steps:
     incidents_descriptions: an incident RESOLVED or REJECTED whose resolved_at is at least 90 days old and whose order
-      is not held loses description_ciphertext and pii_key_version (both become null); no schema change
+      is not held loses description_ciphertext and pii_key_version and, under
+      INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26, resolution_reason_ciphertext and resolution_reason_pii_key_version
+      (all four become null in one statement); the resolution reason takes the term incident_description_days; the
+      reason columns and their check come from the Incidents lane step 20261226000400_AddIncidentResolutionReason, and
+      an incident closed before that step holds no reason
     locations_contacts: a location is due when it is not erased and either every record that references it (an order,
       or a quote that never became an order) is due and none is held, or no record references it and it is at least 90
       days old; an order is due 90 days after its contact clock and an unused quote 90 days after its created_at. The
@@ -1066,8 +1070,10 @@ privacy_retention:
   audit: one platform.audit_logs row per order, quote or location and kind of erasure (privacy.retention.contact_erased,
     privacy.retention.incident_descriptions_erased and privacy.retention.photos_erased), with actor_id null and a
     payload of the decision id, the rule (SHIPMENT_ENDED, NO_ACTIVITY, UNUSED_QUOTE, UNREFERENCED_LOCATION or
-    INCIDENT_CLOSED), the term, the clock and the codes of what was erased, never a value, a text, an object key or a
-    personal datum, written in the transaction of the erasure; a dry run writes none
+    INCIDENT_CLOSED), the term, the clock and the codes of what was erased (for incident_descriptions_erased,
+    INCIDENT_DESCRIPTION when an erased incident of the order still held a description and INCIDENT_RESOLUTION_REASON
+    when one held a resolution reason), never a value, a text, an object key or a personal datum, written in the
+    transaction of the erasure; a dry run writes none
   dry_run: the same candidate queries count, in a transaction that changes nothing, what is due now and what comes due
     within 14 days; nothing is changed, audited or deleted; while dry run is on, a due contact, quote, incident or photo
     record ends the cycle failed with reason DRY_RUN_RECORDS_DUE (OBS-002 job-failure alert); quarantine counts do not

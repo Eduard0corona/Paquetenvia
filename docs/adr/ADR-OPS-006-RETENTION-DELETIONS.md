@@ -93,8 +93,14 @@ Restricciones que la solución debe respetar:
        solo admite "con datos" o "borrada".
    - **Huella de la cotización (90 días).** `pricing.quotes.input_hash` se reemplaza por un valor fijo cuando las dos
      ubicaciones de su cotización ya se borraron. Nada la lee después de crear la cotización.
-   - **Descripción de incidentes (90 días después de `resolved_at`).** `description_ciphertext` y su llave quedan en
-     `NULL`. Las columnas ya aceptan `NULL`.
+   - **Descripción y motivo de resolución de incidentes (90 días después de `resolved_at`).** `description_ciphertext`
+     y su llave quedan en `NULL`. Las columnas ya aceptan `NULL`.
+     - Desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22), el mismo paso y la misma sentencia también dejan en
+       `NULL` `resolution_reason_ciphertext` y `resolution_reason_pii_key_version`: el motivo que se escribe al resolver
+       o rechazar la incidencia, cifrado con ADP-001 (carril Incidents `20261226000400_AddIncidentResolutionReason`).
+     - La fila de auditoría nombra `INCIDENT_DESCRIPTION` si alguna incidencia borrada de la orden aún tenía
+       descripción e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo (un reporte del repartidor puede no tener
+       descripción).
    - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
      `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
      - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
@@ -171,8 +177,11 @@ Restricciones que la solución debe respetar:
 - **`custody.proofs.captured_point` (corregido).** Desde PROOF-LOCATION-REJECTED-2026-12-26 (X18), la API rechaza `lat`
   y `lng` al finalizar una foto con 409 `INVALID_REQUEST` y la columna queda siempre vacía, así que ninguna coordenada
   llega a esa fila de solo inserción. La app del repartidor nunca las envió.
-- **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y
-  `orders.package_items.description` pueden contener nombres; el filtro actúa por nombre de campo.
+- **Texto libre.** El motivo de `order_events` y `orders.package_items.description` pueden contener nombres; el filtro
+  actúa por nombre de campo. El motivo de resolución de incidentes ya no va a la auditoría (corregido): desde
+  INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22) se guarda cifrado en la incidencia y se borra con la descripción.
+  Las filas de auditoría escritas antes conservan su motivo; el piloto no se había desplegado, así que solo pueden ser
+  datos sintéticos o de desarrollo.
 - **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.
 
 ## Despliegue y rollback

@@ -141,7 +141,9 @@ public sealed class Adp001PiiEnvelopeTests
         await Assert.ThrowsAsync<LocationPiiProtectionUnavailableException>(() =>
             new AzureKeyVaultLocationPiiProtector(envelope).ProtectAsync(new LocationPiiValues(Tenant, LocationId, Address, Contact, Phone), default));
         await Assert.ThrowsAsync<IncidentPiiProtectionUnavailableException>(() =>
-            new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(new IncidentPiiBinding(Tenant, IncidentId), Address, default));
+            new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(new IncidentPiiBinding(Tenant, IncidentId), IncidentPiiField.Description, Address, default));
+        await Assert.ThrowsAsync<IncidentPiiProtectionUnavailableException>(() =>
+            new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(new IncidentPiiBinding(Tenant, IncidentId), IncidentPiiField.ResolutionReason, Address, default));
     }
 
     [Fact]
@@ -150,12 +152,41 @@ public sealed class Adp001PiiEnvelopeTests
         var vault = new FakePiiKeyVault();
         var envelope = new PiiEnvelopeProtector(vault);
 
-        var result = await new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(new IncidentPiiBinding(Tenant, IncidentId), Address, default);
+        var result = await new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(new IncidentPiiBinding(Tenant, IncidentId), IncidentPiiField.Description, Address, default);
 
         Assert.Equal(vault.CurrentVersion, result.KeyVersion);
         Assert.NotEqual("inc001-v1", result.KeyVersion);
         Assert.Equal(Address, await envelope.UnprotectAsync(IncidentRow, AzureKeyVaultIncidentPiiProtector.DescriptionPurpose, result.Ciphertext, result.KeyVersion, default));
         AssertNoPlaintext(result.Ciphertext, Address);
+    }
+
+    [Fact]
+    public async Task Incident_resolution_reason_is_sealed_under_its_own_purpose()
+    {
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26.
+        var vault = new FakePiiKeyVault();
+        var envelope = new PiiEnvelopeProtector(vault);
+        Assert.Equal("incidents.resolution_reason", AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose);
+        Assert.Equal(
+            AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose,
+            AzureKeyVaultIncidentPiiProtector.Purpose(IncidentPiiField.ResolutionReason));
+        Assert.Equal(
+            AzureKeyVaultIncidentPiiProtector.DescriptionPurpose,
+            AzureKeyVaultIncidentPiiProtector.Purpose(IncidentPiiField.Description));
+
+        var result = await new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(
+            new IncidentPiiBinding(Tenant, IncidentId), IncidentPiiField.ResolutionReason, Address, default);
+
+        Assert.Equal(vault.CurrentVersion, result.KeyVersion);
+        Assert.Equal(Address, await envelope.UnprotectAsync(IncidentRow, AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose, result.Ciphertext, result.KeyVersion, default));
+        await Assert.ThrowsAsync<PiiCiphertextRejectedException>(() =>
+            envelope.UnprotectAsync(IncidentRow, AzureKeyVaultIncidentPiiProtector.DescriptionPurpose, result.Ciphertext, result.KeyVersion, default));
+        AssertNoPlaintext(result.Ciphertext, Address);
+        // Inside the 16 to 4096 bytes incidents_resolution_reason_check admits, even for the longest reason.
+        var longest = await new AzureKeyVaultIncidentPiiProtector(envelope).ProtectAsync(
+            new IncidentPiiBinding(Tenant, IncidentId), IncidentPiiField.ResolutionReason, new string('\u00f1', 500), default);
+        Assert.InRange(result.Ciphertext.Length, 16, 4096);
+        Assert.InRange(longest.Ciphertext.Length, 16, 4096);
     }
 
     [Fact]

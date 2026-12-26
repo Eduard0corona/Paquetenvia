@@ -211,7 +211,8 @@ PII key.
 2. A fresh 256-bit data key per value encrypts it with AES-256-GCM. The associated data binds the
    ciphertext to the owning organization (tenant), the row id (location or incident id), the column
    (`locations.address_text`, `locations.contact_name`, `locations.phone`,
-   `incidents.description`) and the key version, so a value cannot be moved to another tenant,
+   `incidents.description`, and `incidents.resolution_reason` since
+   INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26) and the key version, so a value cannot be moved to another tenant,
    another row or another column, or relabelled with another version.
 3. The data key is wrapped with `RSA-OAEP-256` under that exact version
    (`CryptographyClient.WrapKey`) and zeroed from memory.
@@ -236,6 +237,14 @@ an unavailable vault ends in `503` with no row, idempotency reservation, audit e
 event, and no Key Vault call is made while a transaction is held. The quote-location path
 (PRC-001) no longer pins the synthetic label `PRC-001-SYNTHETIC-V1`; it uses the protector's
 version like location creation. The mocks keep their exact bytes and labels.
+
+Resolving an incident follows the same rule since INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: a
+read-only transaction settles capability, replay, visibility and state and reads the incident's
+owner; the reason is protected (field `ResolutionReason`, purpose `incidents.resolution_reason`)
+with no transaction held; the writing transaction repeats the checks under the locks and stores the
+ciphertext with its own key version. An unavailable vault ends in `503` with nothing written. The
+mock gives the reason its own prefix (`INC-001-MOCK-RESOLUTION-REASON`), so the description bytes
+are unchanged.
 
 The ciphertext is not deterministic. That is safe for idempotency: location replays are keyed by
 the derived location id and incident replays hash the plaintext request, never the ciphertext.

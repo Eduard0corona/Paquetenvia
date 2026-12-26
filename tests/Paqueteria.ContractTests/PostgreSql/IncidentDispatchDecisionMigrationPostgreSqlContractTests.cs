@@ -16,15 +16,17 @@ namespace Paqueteria.ContractTests.PostgreSql;
 public sealed class IncidentDispatchDecisionMigrationPostgreSqlContractTests(PostgreSqlContractFixture fixture)
 {
     [PostgreSqlContractFact]
-    public async Task The_shared_fixture_carries_the_dispatch_decision_as_the_latest_incidents_step()
+    public async Task The_shared_fixture_carries_the_dispatch_decision_in_the_incidents_lane()
     {
+        // No longer the lane's latest step: INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 follows.
         var verified = Assert.Single(ModuleMigrationCoordinator.VerifySources(), state => state.Module == "Incidents");
-        Assert.Equal(AllowDispatchDecidedNextAction.MigrationId, verified.MigrationId);
+        Assert.Equal(AddIncidentResolutionReason.MigrationId, verified.MigrationId);
         Assert.Equal(
             [
                 AdoptCanonicalIncidentsBaseline.MigrationId,
                 IndexIncidentEvidenceByOrderProof.MigrationId,
                 AllowDispatchDecidedNextAction.MigrationId,
+                AddIncidentResolutionReason.MigrationId,
             ],
             await IncidentsLaneMigrations.HistoryAsync(fixture.DeploymentConnectionString));
 
@@ -47,7 +49,11 @@ public sealed class IncidentDispatchDecisionMigrationPostgreSqlContractTests(Pos
             Assert.Equal("APPLIED", await IncidentsLaneMigrations.LaneStatusAsync(connectionString));
             Assert.Equal("YES", await NextActionNullableAsync(connectionString));
 
-            // Down without any NULL next action: NOT NULL is back and only this step leaves the history.
+            // Down without any NULL next action, after the newer resolution reason step (no reason here): NOT NULL
+            // is back and only those two steps leave the history.
+            await IncidentsLaneMigrations.RollBackAsMigratorAsync(
+                connectionString,
+                AddIncidentResolutionReason.MigrationId);
             await IncidentsLaneMigrations.RollBackAsMigratorAsync(
                 connectionString,
                 AllowDispatchDecidedNextAction.MigrationId);
@@ -68,8 +74,12 @@ public sealed class IncidentDispatchDecisionMigrationPostgreSqlContractTests(Pos
             Assert.Equal("YES", await NextActionNullableAsync(connectionString));
 
             // Once an incident waits for dispatch, the rollback refuses instead of inventing a decision. The row is
-            // invisible to the NOBYPASSRLS migrator; the SET NOT NULL probe sees it anyway.
+            // invisible to the NOBYPASSRLS migrator; the SET NOT NULL probe sees it anyway. The newer step holds no
+            // reason here, so it goes first.
             var waiting = await InsertDispatchDecidedIncidentAsync(connectionString);
+            await IncidentsLaneMigrations.RollBackAsMigratorAsync(
+                connectionString,
+                AddIncidentResolutionReason.MigrationId);
             var refused = await Assert.ThrowsAsync<PostgresException>(() =>
                 IncidentsLaneMigrations.RollBackAsMigratorAsync(
                     connectionString,

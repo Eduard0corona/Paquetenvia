@@ -4,7 +4,7 @@
   "bundle_revision": "v0.6-full-canonical-sync-7-fin001-mvp1",
   "date": "2026-07-31",
   "status": "NORMATIVE_BASELINE_CANONICAL_SYNC_FIN001_MVP1",
-  "canonical_sql_sha256": "d702e4e35b51f491534aed77a625b47f36d2fd1a60a5161262151aac2f983ea0",
+  "canonical_sql_sha256": "febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a",
   "file_count": 74,
   "files": [
     {
@@ -25,7 +25,7 @@
     {
       "path": "CANONICAL_SOURCE_OF_TRUTH.md",
       "bytes": 4826,
-      "sha256": "65a29e8e95ece35b198605c9a95b2f961f3b33eecff8b30c03e961ed502157de"
+      "sha256": "66e384db124a1163b529ac2a46ea4815405bcb133064fde22212bfe971095875"
     },
     {
       "path": "CHANGED_FILES_SINCE_V0.5.md",
@@ -34,18 +34,18 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 333296,
-      "sha256": "2cebb08fdc91afc4ac3d9f27c06957a61eb7b7e50c4c0faea635b4d3452ca27e"
+      "bytes": 335695,
+      "sha256": "e37f8ada16d2204bece6d6926904751551a7b9fdd389a7664b66e696e1dc8f06"
     },
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "b09e3c41809d077f672da32ee5b25fea15ad90f7caefda4c270dc362aa0fefcf"
+      "sha256": "3c6476cd154001793a85c05f6afc934eed4cbe78e97d2b763cc9ff7108e0976e"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
       "bytes": 2634,
-      "sha256": "65775e31580c66437e3ea97aa32ad97bca1a162103ad935c8634bf01c0138b04"
+      "sha256": "b329a76a3e14654f760c51769f2ec6c6148bf81b470cf615c9eb210049ca4b1d"
     },
     {
       "path": "VALIDATION_RESULTS.txt",
@@ -54,8 +54,8 @@
     },
     {
       "path": "contracts/AI-05_OPENAPI.yaml",
-      "bytes": 399223,
-      "sha256": "7c2d3feba56165f3513235116d994e5fa8f989a1b1ff4faaab1efcefaba207c3"
+      "bytes": 402203,
+      "sha256": "acd54078138655f1d9c8bf221deef29f384417fa31bf58d6477b16b0e2b3e871"
     },
     {
       "path": "contracts/AI-12_SIGNALR_CONTRACT.yaml",
@@ -64,8 +64,8 @@
     },
     {
       "path": "database/AI-06_SCHEMA.sql",
-      "bytes": 94166,
-      "sha256": "d702e4e35b51f491534aed77a625b47f36d2fd1a60a5161262151aac2f983ea0"
+      "bytes": 95519,
+      "sha256": "febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a"
     },
     {
       "path": "database/AI-18_DATABASE_ROLE_MODEL.sql",
@@ -74,8 +74,8 @@
     },
     {
       "path": "decision-log.md",
-      "bytes": 843700,
-      "sha256": "aa15dd74455160c786b6fae9e06567d70ca7eefc1a8b241d8411079afdf97def"
+      "bytes": 851288,
+      "sha256": "55a4745076de0e3105e382fa3eefa78a3dd4757b52d855579896b986b67c6f54"
     },
     {
       "path": "docs/AI-14_TECH_REFERENCES.md",
@@ -364,8 +364,8 @@
     },
     {
       "path": "specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml",
-      "bytes": 94056,
-      "sha256": "16a5d15a90da9e9dea132a7e0324c07eef3729b1dc51dc6abcd504f2ef4eebc3"
+      "bytes": 94635,
+      "sha256": "c50284c16caafd9fd858a46ac93527829b6c6ab9de08f9e6caa2b8ceafeb016e"
     },
     {
       "path": "tests/AI-09_ACCEPTANCE_TESTS.feature",

@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           actual="$(sha256sum ./docs/normative/v0.6/database/AI-06_SCHEMA.sql | cut -d ' ' -f 1)"
-          test "$actual" = "d702e4e35b51f491534aed77a625b47f36d2fd1a60a5161262151aac2f983ea0"
+          test "$actual" = "febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a"
 
       - name: Verify AI-18 remains unchanged
         shell: bash

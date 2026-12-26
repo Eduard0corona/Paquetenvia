@@ -5,7 +5,7 @@
       "id": "0001-canonical-schema",
       "order": 1,
       "path": "docs/normative/v0.6/database/AI-06_SCHEMA.sql",
-      "sha256": "d702e4e35b51f491534aed77a625b47f36d2fd1a60a5161262151aac2f983ea0",
+      "sha256": "febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a",
       "credential": "privileged-deployment",
       "description": "Install the canonical v0.6 PostgreSQL and PostGIS schema.",
       "required": true

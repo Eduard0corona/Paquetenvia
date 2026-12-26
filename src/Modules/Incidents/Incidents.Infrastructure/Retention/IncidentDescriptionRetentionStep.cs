@@ -15,8 +15,9 @@ namespace Incidents.Infrastructure.Retention;
 /// <summary>
 /// RETENTION-DELETIONS-2026-12-26 step <c>incidents_descriptions</c> (AI-24 <c>privacy_retention.steps</c>): an incident
 /// RESOLVED or REJECTED whose <c>resolved_at</c> is at least 90 days old, and whose order is not held, loses
-/// <c>description_ciphertext</c> and <c>pii_key_version</c>. The order is held while it is CLAIM_OPEN or while any of its
-/// incidents is OPEN or INVESTIGATING; a hold only delays the erasure.
+/// <c>description_ciphertext</c> and <c>pii_key_version</c> and, under INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26,
+/// <c>resolution_reason_ciphertext</c> and <c>resolution_reason_pii_key_version</c> in the same statement. The order is
+/// held while it is CLAIM_OPEN or while any of its incidents is OPEN or INVESTIGATING; a hold only delays the erasure.
 /// </summary>
 /// <remarks>
 /// Every transaction is an explicit Worker tenant transaction with only the visited organization in
@@ -27,7 +28,7 @@ namespace Incidents.Infrastructure.Retention;
 /// seen, or waits), erases with the whole predicate checked again, and writes one audit row per order. Opening an
 /// incident holds the order <c>FOR SHARE</c> too, so an incident opened while a batch is in flight does not stop that
 /// batch: the outcome is the one the erasure committing a moment earlier would have had. The step writes only
-/// <c>incidents.incidents</c> and <c>platform.audit_logs</c>; the description is never read.
+/// <c>incidents.incidents</c> and <c>platform.audit_logs</c>; neither the description nor the reason is ever read.
 /// </remarks>
 internal sealed class IncidentDescriptionRetentionStep(
     IServiceScopeFactory scopes,
@@ -36,18 +37,22 @@ internal sealed class IncidentDescriptionRetentionStep(
 {
     public const string StepName = "incidents_descriptions";
     public const string ErasedCode = "INCIDENT_DESCRIPTION";
+
+    /// <summary>INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: recorded when the erased incidents carried a reason.</summary>
+    public const string ResolutionReasonErasedCode = "INCIDENT_RESOLUTION_REASON";
     private const int CommandTimeoutSeconds = 30;
 
     /// <summary>
-    /// The incidents of the visited owner whose description or key is still present and whose order is not held (the
-    /// shared <see cref="PrivacyRetentionClockSql.OrderHeld"/>).
+    /// The incidents of the visited owner whose description, resolution reason or one of their keys is still present and
+    /// whose order is not held (the shared <see cref="PrivacyRetentionClockSql.OrderHeld"/>).
     /// </summary>
     internal const string CandidatePredicate =
         $"""
         i.owner_org_id=@org
           AND i.status IN ('RESOLVED','REJECTED')
           AND i.resolved_at IS NOT NULL
-          AND (i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL)
+          AND (i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL
+            OR i.resolution_reason_ciphertext IS NOT NULL OR i.resolution_reason_pii_key_version IS NOT NULL)
           AND EXISTS (
             SELECT 1 FROM orders.orders o
             WHERE o.id=i.order_id AND o.owner_org_id=i.owner_org_id
@@ -76,14 +81,21 @@ internal sealed class IncidentDescriptionRetentionStep(
     internal const string LockOrdersSql =
         "SELECT o.id FROM orders.orders o WHERE o.id = ANY(@orders) ORDER BY o.id FOR SHARE OF o;";
 
+    /// <summary>
+    /// Clears all four values at once and reports, from the row as it was before the statement (PostgreSQL 18
+    /// <c>RETURNING old</c>), which of them each incident still held, so the audit names only what was erased.
+    /// </summary>
     internal const string EraseSql =
         $"""
         UPDATE incidents.incidents i
-        SET description_ciphertext=NULL,pii_key_version=NULL
+        SET description_ciphertext=NULL,pii_key_version=NULL,
+            resolution_reason_ciphertext=NULL,resolution_reason_pii_key_version=NULL
         WHERE i.order_id = ANY(@orders)
           AND {CandidatePredicate}
           AND i.resolved_at <= @due_cutoff
-        RETURNING i.order_id,i.resolved_at;
+        RETURNING i.order_id,i.resolved_at,
+          (old.description_ciphertext IS NOT NULL OR old.pii_key_version IS NOT NULL),
+          (old.resolution_reason_ciphertext IS NOT NULL OR old.resolution_reason_pii_key_version IS NOT NULL);
         """;
 
     public string Name => StepName;
@@ -206,7 +218,7 @@ internal sealed class IncidentDescriptionRetentionStep(
                     }
                 }
 
-                var erasedByOrder = new SortedDictionary<Guid, (int Count, DateTimeOffset Clock)>();
+                var erasedByOrder = new SortedDictionary<Guid, ErasedIncidents>();
                 await using (var erase = Command(EraseSql, connection, transaction))
                 {
                     AddOrders(erase, batch);
@@ -216,10 +228,14 @@ internal sealed class IncidentDescriptionRetentionStep(
                     while (await reader.ReadAsync(token))
                     {
                         var order = reader.GetGuid(0);
-                        var resolvedAt = reader.GetFieldValue<DateTimeOffset>(1);
+                        var current = new ErasedIncidents(
+                            1,
+                            reader.GetFieldValue<DateTimeOffset>(1),
+                            reader.GetBoolean(2),
+                            reader.GetBoolean(3));
                         erasedByOrder[order] = erasedByOrder.TryGetValue(order, out var existing)
-                            ? (existing.Count + 1, resolvedAt > existing.Clock ? resolvedAt : existing.Clock)
-                            : (1, resolvedAt);
+                            ? existing.Add(current)
+                            : current;
                     }
                 }
 
@@ -230,7 +246,7 @@ internal sealed class IncidentDescriptionRetentionStep(
                         PrivacyRetentionRules.IncidentClosed,
                         PrivacyRetentionTerms.IncidentDescriptionDays,
                         erased.Clock,
-                        [ErasedCode],
+                        erased.Codes(),
                         new Dictionary<string, int>(StringComparer.Ordinal) { ["incident_count"] = erased.Count });
                     await audit.WriteAsync(
                         connection,
@@ -251,6 +267,39 @@ internal sealed class IncidentDescriptionRetentionStep(
                 return (erasedByOrder.Values.Sum(value => value.Count), more);
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// What one order's erased incidents held: how many, the latest <c>resolved_at</c> (the audit clock), and whether
+    /// any of them still held a description or a resolution reason.
+    /// </summary>
+    internal readonly record struct ErasedIncidents(int Count, DateTimeOffset Clock, bool Description, bool ResolutionReason)
+    {
+        public ErasedIncidents Add(ErasedIncidents other) => new(
+            Count + other.Count,
+            other.Clock > Clock ? other.Clock : Clock,
+            Description || other.Description,
+            ResolutionReason || other.ResolutionReason);
+
+        /// <summary>
+        /// The codes of what was erased, in a fixed order. A matched incident always held one of the two values, so the
+        /// list is never empty; an incident resolved before the reason was stored records the description only.
+        /// </summary>
+        public string[] Codes()
+        {
+            var codes = new List<string>(2);
+            if (Description)
+            {
+                codes.Add(ErasedCode);
+            }
+
+            if (ResolutionReason)
+            {
+                codes.Add(ResolutionReasonErasedCode);
+            }
+
+            return codes.ToArray();
+        }
     }
 
     private static (NpgsqlConnection Connection, NpgsqlTransaction Transaction) Database(IncidentsDbContext dbContext) =>

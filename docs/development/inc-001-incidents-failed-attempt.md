@@ -45,6 +45,8 @@ Columnas agregadas a `incidents.incidents`:
 | `next_action` | `text` (NOT NULL hasta `20261011000100_AllowDispatchDecidedNextAction`) | `CHECK IN ('RESCHEDULED','RETURNING')`; NULL: lo decide despacho |
 | `occurred_at` | `timestamptz NOT NULL` | hora del intento reportada por el cliente |
 | `sla_due_at` | `timestamptz NOT NULL` | `CHECK (sla_due_at > occurred_at)` |
+| `resolution_reason_ciphertext` | `bytea` (desde `20261226000400_AddIncidentResolutionReason`) | motivo de resolución cifrado con ADP-001; `incidents_resolution_reason_check`: con su llave o sin ninguna, solo en `RESOLVED` o `REJECTED` con `resolved_at` |
+| `resolution_reason_pii_key_version` | `text` (desde `20261226000400_AddIncidentResolutionReason`) | versión de llave elegida al cerrar, independiente de `pii_key_version` |
 
 Tabla nueva `incidents.incident_evidence`, con `UNIQUE (incident_id, proof_id)`, RLS
 `ENABLE`/`FORCE`, política `incident_evidence_tenant` y trigger `incident_evidence_append_only`.
@@ -285,27 +287,38 @@ su `status`.
 - **Máquina de estados.** `OPEN` e `INVESTIGATING` —el mismo par que ORD-002 considera incidencia
   no resuelta— cierran en `RESOLVED` o `REJECTED`. Un estado terminal no vuelve a cambiar: otro
   cierre con otra clave responde `INCIDENT_STATE_CONFLICT` sin revelar el estado actual. No se
-  agregan estados ni columnas; la resolución escribe solo `status` y `resolved_at` (reloj UTC
-  normalizado a microsegundos).
+  agregan estados; la resolución escribe solo `status`, `resolved_at` (reloj UTC normalizado a
+  microsegundos) y el motivo cifrado con su versión de llave.
 - **Motivo.** Texto plano de 1 a 500 caracteres; se rechazan, sin recortarlos, los espacios al
-  inicio o al final y los caracteres de control. Vive solo como evidencia de auditoría.
+  inicio o al final y los caracteres de control. Desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26
+  (X22) se guarda cifrado con el sobre ADP-001 en `resolution_reason_ciphertext`, con el propósito
+  `incidents.resolution_reason`, ligado a la organización dueña y a la incidencia, tal como lo
+  escribió el operador (sin pasar por el redactor). No va a la auditoría, nunca se devuelve y el
+  paso OPS-006 `incidents_descriptions` lo borra con la descripción 90 días después de
+  `resolved_at`. Si Key Vault no responde, la resolución contesta 503 y no escribe nada.
 - **Autorización.** Solo un `DISPATCHER` activo del tenant, o un `PLATFORM_ADMIN` activo con MFA
   satisfecho. Un `DRIVER` nunca, ni siquiera quien abrió la incidencia con su asignación activa.
   La capacidad se evalúa antes del lock idempotente, del replay y de la visibilidad de la
   incidencia.
-- **Orden de la transacción.** Capacidad → `pg_advisory_xact_lock` de la clave → replay exacto →
-  `SELECT … FOR UPDATE` de la incidencia en el tenant → validación de estado → reserva → `UPDATE`
-  → auditoría → cierre de la reserva, todo en una transacción. Dos cierres concurrentes con claves
-  distintas se serializan en el lock de fila: exactamente uno gana y el otro recibe
-  `INCIDENT_STATE_CONFLICT`.
+- **Orden de las transacciones.** Nada llama a Key Vault con una transacción abierta, así que hay
+  dos pasadas. Primera, de solo lectura: capacidad → `pg_advisory_xact_lock` de la clave → replay
+  exacto (se devuelve sin cifrar) → lectura de la incidencia en el tenant, con su organización dueña
+  → validación de estado. Luego se cifra el motivo, fuera de toda transacción. Segunda, la que
+  escribe: capacidad → lock de la clave → replay exacto → `SELECT … FOR UPDATE` de la incidencia →
+  validación de estado → la misma organización dueña → reserva → `UPDATE` → auditoría → cierre de
+  la reserva. Dos cierres concurrentes con claves distintas se serializan en el lock de fila:
+  exactamente uno gana y el otro recibe `INCIDENT_STATE_CONFLICT`; si la misma clave terminó
+  mientras se cifraba, la segunda pasada la devuelve como replay.
 - **Idempotencia.** Scope `INC-001:RESOLVE_INCIDENT`; el hash liga tenant, incidencia, desenlace y
   motivo exacto. El replay devuelve la respuesta original sin otro `UPDATE`, otra auditoría ni otro
   `resolved_at`; la misma clave con otro contenido responde `IDEMPOTENCY_CONFLICT`; una reserva
   corrupta falla cerrada como `CONFLICT`. El replay de una **apertura** sigue devolviendo su
   respuesta `OPEN` original aunque la incidencia ya se haya cerrado.
 - **Auditoría.** `incidents.incident.resolved` o `incidents.incident.rejected`, con
-  `incident_id`, `order_id`, `previous_status`, `outcome`, `resolution_reason` y `resolved_at`,
-  pasando por el redactor de auditoría y sin la descripción protegida.
+  `incident_id`, `order_id`, `previous_status`, `outcome` y `resolved_at`, pasando por el redactor
+  de auditoría, sin el motivo (desde X22) y sin la descripción protegida. Las filas escritas antes
+  de X22 conservan su `resolution_reason` (solo datos sintéticos o de desarrollo: el piloto no se
+  había desplegado).
 - **Frontera con ORD-002.** La resolución no escribe `orders.orders`, no cambia la versión de la
   orden, no infiere `RESCHEDULED` ni `RETURNING` y no toca la evidencia. Solo deja de contar como
   incidencia no resuelta para `no_unresolved_incident`.

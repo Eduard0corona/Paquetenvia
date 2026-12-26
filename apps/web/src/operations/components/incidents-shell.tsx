@@ -197,7 +197,7 @@ export function ResolveForm({ state, controller }: { readonly state: IncidentsSt
             {incidentOutcomes.map((value) => <option key={value} value={value}>{incidentOutcomeLabels[value]}</option>)}
           </select>
         </label>
-        <label>Motivo (máximo 500 caracteres; queda en auditoría)
+        <label>Motivo (máximo 500 caracteres; se borra 90 días después del cierre)
           <textarea
             name="reason"
             rows={3}
