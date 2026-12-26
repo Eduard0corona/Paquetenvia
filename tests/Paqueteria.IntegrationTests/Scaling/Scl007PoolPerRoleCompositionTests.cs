@@ -88,7 +88,8 @@ public sealed class Scl007PoolPerRoleCompositionTests
         AssertPool(pool, "scl007_worker", 10);
 
         var contexts = AssertContextsUse(services, provider, pool.DataSource);
-        Assert.Equal(["CustodyDbContext", "DispatchDbContext", "OrdersDbContext"], contexts);
+        // IncidentsDbContext: the RETENTION-DELETIONS incident step (AddIncidentsPrivacyRetention).
+        Assert.Equal(["CustodyDbContext", "DispatchDbContext", "IncidentsDbContext", "OrdersDbContext"], contexts);
     }
 
     [Fact]
