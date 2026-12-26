@@ -122,8 +122,10 @@ public sealed partial class VoiceArchitectureTests
     {
         var users = SourceFiles("src")
             // NTF-RECIPIENT-NOTICES-2026-10-20: locations.notice_phone_ciphertext is another column, not the driver phone.
+            // RETENTION-DELETIONS-2026-12-26: the line of the baseline assertions that carries the AI-06
+            // locations_pii_erased_check names locations.phone_ciphertext, not the driver phone.
             .Where(file => file.Text.Contains("driver_profiles", StringComparison.Ordinal) &&
-                           DriverPhoneColumnPattern().IsMatch(file.Text))
+                           DriverPhoneColumnPattern().IsMatch(WithoutLocationErasureCheck(file.Text)))
             .Select(file => file.Path)
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -134,6 +136,10 @@ public sealed partial class VoiceArchitectureTests
             path.EndsWith("Migrations/20261011000100_AddDriverVoiceBridge.cs", StringComparison.Ordinal),
             path));
     }
+
+    private static string WithoutLocationErasureCheck(string text) => string.Join(
+        '\n',
+        text.Split('\n').Where(line => !line.Contains("\"locations_pii_erased_check:CHECK (", StringComparison.Ordinal)));
 
     private static IEnumerable<(string Path, string Text)> SourceFiles(string relativeRoot) =>
         Directory.EnumerateFiles(TestRepository.GetPath(relativeRoot), "*.cs", SearchOption.AllDirectories)

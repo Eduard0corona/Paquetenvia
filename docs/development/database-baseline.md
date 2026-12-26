@@ -13,7 +13,7 @@ role model. Their mandatory hashes and order are declared in
 `database/migrations/v0.6-baseline.json`:
 
 ```text
-AI-06 61bb933752da93c6317ef642aedc18fc6a89eb639a5aef84795cb4299d535082
+AI-06 ef6957e9e26f92f0552c61a43dac9d98cf8f80ee375e2f0bba4678e119019ac4
 AI-18 d2cb9ae7d3fa6243e4b86cb7235ec2eaae194ac70a037ce3eecc9cb17bb819b2
 ```
 

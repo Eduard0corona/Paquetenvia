@@ -139,7 +139,9 @@ public sealed partial class Scl007PoolPerRoleArchitectureTests
                     argument.StartsWith("serviceProvider.GetRuntimeDataSource(", StringComparison.Ordinal) ||
                     argument is "serviceProvider.GetRequiredService<DispatchWorkerConnectionFactory>().DataSource" or
                         "serviceProvider.GetRequiredService<OrdersWorkerDataSource>().DataSource" or
-                        "serviceProvider.GetRequiredService<IncidentsWorkerDataSource>().DataSource",
+                        "serviceProvider.GetRequiredService<IncidentsWorkerDataSource>().DataSource" or
+                        "serviceProvider.GetRequiredService<LocationsWorkerDataSource>().DataSource" or
+                        "serviceProvider.GetRequiredService<PricingWorkerDataSource>().DataSource",
                     $"{relative}: UseNpgsql({argument}) must use the shared pool of its role (SCL-007).");
             }
         }

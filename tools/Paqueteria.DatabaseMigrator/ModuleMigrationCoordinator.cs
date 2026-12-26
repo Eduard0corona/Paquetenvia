@@ -45,8 +45,8 @@ internal sealed class ModuleMigrationCoordinator
             "src/Modules/Identity/Identity.Infrastructure/Persistence/Migrations/20260927000400_AddBffSessionStore.cs"),
         ("Organizations", "__ef_migrations_history_organizations", AddPrivacyRetentionDiscovery.MigrationId,
             "src/Modules/Organizations/Organizations.Infrastructure/Persistence/Migrations/20261226000100_AddPrivacyRetentionDiscovery.cs"),
-        ("Locations", "__ef_migrations_history_locations", AddRecipientNoticeContact.MigrationId,
-            "src/Modules/Locations/Locations.Infrastructure/Persistence/Migrations/20261020000100_AddRecipientNoticeContact.cs"),
+        ("Locations", "__ef_migrations_history_locations", AddLocationPiiErasure.MigrationId,
+            "src/Modules/Locations/Locations.Infrastructure/Persistence/Migrations/20261226000200_AddLocationPiiErasure.cs"),
         ("Drivers", "__ef_migrations_history_drivers", AddInPersonDriverDocuments.MigrationId,
             "src/Modules/Drivers/Drivers.Infrastructure/Persistence/Migrations/20261102000100_AddInPersonDriverDocuments.cs"),
         ("Pricing", "__ef_migrations_history_pricing", ResolveDriverIdentitySubjectInMasterDataLoader.MigrationId,
@@ -156,11 +156,12 @@ internal sealed class ModuleMigrationCoordinator
                 // revocation exists and otherwise drops exactly those. VOICE-001-MASKED-CALLS-2026-10-11 is verified
                 // below with its own rule and DRV-003 as an adoption.
                 "Drivers" => IsInPersonDriverDocumentsSource(source),
-                // NTF-RECIPIENT-NOTICES-2026-10-20 (AI-08 NTF-002): the lane's latest step only adds the four nullable
-                // recipient contact columns of locations.locations and their two checks (or adopts the AI-06 ones); its
-                // rollback refuses while any of them holds a value and otherwise drops exactly those. The GEO-001
-                // adoption before it is verified below as an adoption.
-                "Locations" => IsRecipientNoticeContactSource(source),
+                // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C): the lane's latest step only makes the address
+                // and its key version nullable and adds pii_erased_at, locations_pii_erased_check and the index of the
+                // rows not erased (or adopts the AI-06 ones); its rollback refuses while any location is erased and
+                // otherwise drops exactly those. NTF-RECIPIENT-NOTICES-2026-10-20 is verified below with its own rule and
+                // the GEO-001 adoption before it as an adoption.
+                "Locations" => IsLocationPiiErasureSource(source),
                 // INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11: the lane's latest step only lets
                 // incidents.incidents.next_action be NULL (dispatch decides); its rollback restores NOT NULL and
                 // refuses while any incident leaves the decision to dispatch. The evidence index before it is
@@ -226,6 +227,12 @@ internal sealed class ModuleMigrationCoordinator
             root,
             ApplyPilotContractDeltas.MigrationId,
             "src/BuildingBlocks/Paqueteria.Infrastructure/Database/Evolution/Migrations/20260927000100_ApplyPilotContractDeltas.cs");
+        VerifyLaneSource(
+            root,
+            "Locations",
+            AddRecipientNoticeContact.MigrationId,
+            "src/Modules/Locations/Locations.Infrastructure/Persistence/Migrations/20261020000100_AddRecipientNoticeContact.cs",
+            IsRecipientNoticeContactSource);
         VerifyAdoptionSource(
             root,
             "Locations",
@@ -581,7 +588,11 @@ internal sealed class ModuleMigrationCoordinator
         string[] expectedIds = contract.Module switch
         {
             "Locations" =>
-                [AdoptCanonicalLocationsBaseline.MigrationId, AddRecipientNoticeContact.MigrationId],
+                [
+                    AdoptCanonicalLocationsBaseline.MigrationId,
+                    AddRecipientNoticeContact.MigrationId,
+                    AddLocationPiiErasure.MigrationId,
+                ],
             "Drivers" =>
                 [
                     AdoptCanonicalDriversBaseline.MigrationId,
@@ -681,6 +692,30 @@ internal sealed class ModuleMigrationCoordinator
         !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("DROP FUNCTION", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("UPDATE locations", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("GRANT ", StringComparison.Ordinal) &&
+        !source.Contains("REVOKE ", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
+
+    /// <summary>RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C): the nullable address and key version, the erasure
+    /// time, its check and the index of the rows not erased only; the rollback is guarded by
+    /// <c>OPS006_LOCATION_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT</c>, drops that one index and no table, role, function,
+    /// policy or row.</summary>
+    private static bool IsLocationPiiErasureSource(string source) =>
+        source.Contains(AddLocationPiiErasure.DecisionId, StringComparison.Ordinal) &&
+        source.Contains(AddLocationPiiErasure.DowngradeBlockedMessage, StringComparison.Ordinal) &&
+        source.Contains("ALTER TABLE locations.locations", StringComparison.Ordinal) &&
+        source.Split("DROP INDEX", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("DROP INDEX locations.locations_owner_unerased_idx;", StringComparison.Ordinal) &&
+        !source.Contains("drop index", StringComparison.Ordinal) &&
+        !source.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP FUNCTION", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("UPDATE locations", StringComparison.OrdinalIgnoreCase) &&

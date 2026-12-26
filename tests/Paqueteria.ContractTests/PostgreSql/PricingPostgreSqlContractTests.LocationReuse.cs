@@ -251,6 +251,47 @@ public sealed partial class PricingPostgreSqlContractTests
         }
     }
 
+    [PostgreSqlContractFact]
+    public async Task A_resumed_reservation_never_adopts_a_location_the_retention_step_erased()
+    {
+        // RETENTION-DELETIONS-2026-12-26: unreachable while reservations expire long before the 90-day term, so the
+        // Locations service only has to fail closed (503) and write nothing.
+        var data = SyntheticPricingData.Create();
+        const string key = "prc001-ops006-erased-01";
+        await SeedAsync(data);
+        await ExecuteAdminAsync(
+            "UPDATE pricing.tariff_rules SET status='INACTIVE' WHERE owner_org_id=@org", P("org", data.OrganizationId));
+        await using var appDataSource = fixture.CreateAppDataSource(maxPoolSize: 8, applicationName: "PRC001.Ops006.Erased");
+        try
+        {
+            await using var scope = CreateScope(appDataSource);
+            var command = CreateCommand(data, key);
+            var failed = await Assert.ThrowsAsync<QuoteValidationException>(() => scope.Service.CreateAsync(command, default));
+            Assert.Equal(QuoteValidationCode.NoTariffRule, failed.Code);
+            var attemptLocationIds = await LocationIdsAsync(data);
+            Assert.Equal(2, attemptLocationIds.Length);
+            foreach (var location in attemptLocationIds)
+            {
+                await ExecuteAdminAsync(SyntheticLocationErasure.Sql, SyntheticLocationErasure.Location(location));
+            }
+
+            var erasedRows = await LocationRowsAsync(attemptLocationIds);
+            await ExecuteAdminAsync(
+                "UPDATE pricing.tariff_rules SET status='ACTIVE' WHERE id=@rule", P("rule", data.CityRuleId));
+
+            scope.LocationResolver.Reset();
+            await Assert.ThrowsAsync<QuoteServiceUnavailableException>(() => scope.Service.CreateAsync(command, default));
+            Assert.Equal(0L, await ScalarAdminAsync<long>(
+                "SELECT count(*) FROM pricing.quotes WHERE owner_org_id=@org", P("org", data.OrganizationId)));
+            Assert.Equal(attemptLocationIds, await LocationIdsAsync(data));
+            Assert.Equal(erasedRows, await LocationRowsAsync(attemptLocationIds));
+        }
+        finally
+        {
+            await CleanupAsync(data);
+        }
+    }
+
     /// <summary>The ids of every location of the organization, in .NET <see cref="Guid"/> order.</summary>
     private async Task<Guid[]> LocationIdsAsync(SyntheticPricingData data)
     {

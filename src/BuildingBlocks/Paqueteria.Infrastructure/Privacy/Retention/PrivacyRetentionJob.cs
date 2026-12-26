@@ -9,8 +9,10 @@ namespace Paqueteria.Infrastructure.Privacy.Retention;
 /// <summary>
 /// RETENTION-DELETIONS-2026-12-26 Worker job <c>privacy.retention</c>: one <see cref="PrivacyRetentionCycle"/> per
 /// interval. A cycle with a failed step still runs the other organizations and steps, then reports itself failed so the
-/// OBS-002 job-failure alert sees it. While the dry run is on, a cycle that counts any record due ends failed with
-/// <c>DRY_RUN_RECORDS_DUE</c> (AI-24 <c>privacy_retention.dry_run</c>). Logs and metrics carry counts, fixed step names,
+/// OBS-002 job-failure alert sees it; so does a cycle that left a due record it cannot erase (a skipped record, such as a
+/// location with neither operating zone nor service area, AI-24 <c>privacy_retention.steps.locations_contacts</c>). While
+/// the dry run is on, a cycle that counts any record due ends failed with <c>DRY_RUN_RECORDS_DUE</c> (AI-24
+/// <c>privacy_retention.dry_run</c>). Logs and metrics carry counts, fixed step names,
 /// rule codes and outcomes only: never an identifier, a value or a personal datum.
 /// </summary>
 internal sealed class PrivacyRetentionJob(
@@ -44,7 +46,7 @@ internal sealed class PrivacyRetentionJob(
         }
 
         var dryRunDue = settings.DryRun && result.Due > 0;
-        var outcome = result.Failed > 0 || dryRunDue ? "failed" : result.Capped ? "capped" : "drained";
+        var outcome = result.Failed > 0 || result.Skipped > 0 || dryRunDue ? "failed" : result.Capped ? "capped" : "drained";
         telemetry.CycleCompleted(outcome, cycle.Steps, result);
         if (result.Due > 0 || result.Upcoming > 0 || result.Erased > 0 || result.Skipped > 0 || result.Failed > 0 ||
             result.Capped)
@@ -66,6 +68,11 @@ internal sealed class PrivacyRetentionJob(
         {
             throw new PrivacyRetentionCycleException(
                 $"PRIVACY_RETENTION_STEPS_FAILED: {result.Failed} ({string.Join(",", result.FailureTypes)})");
+        }
+
+        if (result.Skipped > 0)
+        {
+            throw new PrivacyRetentionCycleException($"PRIVACY_RETENTION_RECORDS_SKIPPED: {result.Skipped}");
         }
 
         if (dryRunDue)

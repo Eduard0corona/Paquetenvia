@@ -114,12 +114,31 @@ public sealed class PostgreSqlDriverStopsQuery(
         IReadOnlyList<StopRow> rows,
         CancellationToken cancellationToken)
     {
+        // RETENTION-DELETIONS-2026-12-26: an erased location has nothing to read; it is never passed to the reader and
+        // its stop keeps only the fixed summary.
+        var readable = Enumerable.Range(0, rows.Count).Where(index => rows[index].Location.Protected is not null).ToArray();
+        var mapped = new LocationPiiText?[rows.Count];
+        if (readable.Length == 0)
+        {
+            return mapped;
+        }
+
         try
         {
             var texts = await locationReader.ReadAsync(
-                rows.Select(row => row.Location.Protected).ToArray(),
+                readable.Select(index => rows[index].Location.Protected!).ToArray(),
                 cancellationToken);
-            return texts.Count == rows.Count ? texts : null;
+            if (texts.Count != readable.Length)
+            {
+                return null;
+            }
+
+            for (var position = 0; position < readable.Length; position++)
+            {
+                mapped[readable[position]] = texts[position];
+            }
+
+            return mapped;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -158,7 +177,8 @@ public sealed class PostgreSqlDriverStopsQuery(
                 references);
         }
 
-        detailsMissing = includeDetails && navigation is null;
+        // An erased location (RETENTION-DELETIONS-2026-12-26) has no details by design: it is not counted as missing.
+        detailsMissing = includeDetails && navigation is null && row.Location.Protected is not null;
         return new DriverStopResult(
             row.OrderId,
             row.AggregateVersion,
@@ -397,13 +417,19 @@ public sealed class PostgreSqlDriverStopsQuery(
     /// <summary>First ordinal of the eight destination location columns.</summary>
     private const int DestinationColumns = 22;
 
+    /// <summary>
+    /// The location columns of one role. An erased location (RETENTION-DELETIONS-2026-12-26: no key version and no
+    /// address) has no protected values; its summary is the fixed «Dirección borrada» and its point the zone's.
+    /// </summary>
     private static StopLocationRow ReadLocation(NpgsqlDataReader reader, int first, string addressSummary) => new(
-        new StoredLocationPii(
-            reader.GetGuid(first + 1),
-            reader.GetGuid(first),
-            reader.GetString(first + 2),
-            reader.GetFieldValue<byte[]>(first + 3),
-            reader.IsDBNull(first + 4) ? null : reader.GetFieldValue<byte[]>(first + 4)),
+        reader.IsDBNull(first + 2) || reader.IsDBNull(first + 3)
+            ? null
+            : new StoredLocationPii(
+                reader.GetGuid(first + 1),
+                reader.GetGuid(first),
+                reader.GetString(first + 2),
+                reader.GetFieldValue<byte[]>(first + 3),
+                reader.IsDBNull(first + 4) ? null : reader.GetFieldValue<byte[]>(first + 4)),
         addressSummary,
         reader.GetDouble(first + 5),
         reader.GetDouble(first + 6),
@@ -435,9 +461,12 @@ public sealed class PostgreSqlDriverStopsQuery(
         public override string ToString() => $"StopRow {{ OrderId = {OrderId:D}, [details redacted] }}";
     }
 
-    /// <summary>The location the stop heads to; the point and the zone name are not personal on their own.</summary>
+    /// <summary>
+    /// The location the stop heads to; the point and the zone name are not personal on their own. <see cref="Protected"/>
+    /// is null once the location is erased.
+    /// </summary>
     private sealed record StopLocationRow(
-        StoredLocationPii Protected,
+        StoredLocationPii? Protected,
         string AddressSummary,
         double Latitude,
         double Longitude,

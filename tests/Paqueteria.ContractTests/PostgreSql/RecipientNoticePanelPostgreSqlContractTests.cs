@@ -233,6 +233,23 @@ public sealed class RecipientNoticePanelPostgreSqlContractTests(PostgreSqlContra
         Assert.Equal(0L, await IdempotencyRowsAsync(seed.Owner));
     }
 
+    [PostgreSqlContractFact]
+    public async Task An_erased_destination_has_no_email_on_file_and_is_no_usable_contact()
+    {
+        // RETENTION-DELETIONS-2026-12-26: the destination kept a phone and an e-mail until the retention step erased it.
+        var seed = await SeedAsync("NTF-007 Erased", phone: true, email: true);
+        await ExecuteAdminAsync(SyntheticLocationErasure.Sql, SyntheticLocationErasure.Location(seed.Destination));
+        await using var panel = Create();
+
+        Assert.False((await panel.Service.ListAsync(Query(seed.Owner, seed.Order), CancellationToken.None)).EmailOnFile);
+        var conflict = await Assert.ThrowsAsync<RecipientNoticeStopConflictException>(() =>
+            panel.Service.StopAsync(Command(seed), CancellationToken.None));
+        Assert.Equal("RECIPIENT_CONTACT_UNAVAILABLE", conflict.Code);
+        Assert.Equal(0, panel.Phones.Calls);
+        Assert.Empty(await AuditRowsAsync(seed));
+        Assert.Equal(0L, await IdempotencyRowsAsync(seed.Owner));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private sealed record Seed(

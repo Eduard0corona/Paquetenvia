@@ -1034,7 +1034,9 @@ privacy_retention:
       neither operating zone nor service area is skipped and fails the cycle
     pricing_quote_fingerprints: pricing.quotes.input_hash, an unkeyed SHA-256 of the quote request that includes the
       name, phone, e-mail and address, is replaced by a fixed 32-byte value once both locations of its quote are erased;
-      nothing reads it after the quote is created
+      nothing reads it after the quote is created; it is counted under the rule of the quote's record (SHIPMENT_ENDED or
+      NO_ACTIVITY of its order, else UNUSED_QUOTE) and writes no audit row of its own, because the contact_erased row of
+      that order or quote already records the contact the value derives from (X11, one line per shipment)
     custody_proof_objects: every stored object of the proofs of an order that is not held (custody.proofs.object_key,
       only under proofs/{owner}/{order}/, and any leftover under quarantine/{owner}/{order}/) is deleted 330 days after
       its photo clock; the proof row stays (append-only) and each deletion is recorded once in

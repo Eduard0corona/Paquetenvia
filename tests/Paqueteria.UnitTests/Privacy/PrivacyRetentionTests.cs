@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Incidents.Infrastructure;
 using Incidents.Infrastructure.Retention;
+using Locations.Infrastructure.Retention;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -12,13 +13,15 @@ using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Application.Scheduling;
 using Paqueteria.Infrastructure.Privacy.Retention;
+using Pricing.Infrastructure.Retention;
 
 namespace Paqueteria.UnitTests.Privacy;
 
 /// <summary>
 /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the terms, the cycle (discovery paging, step order, failures and
-/// validation), the job outcomes (DRY_RUN_RECORDS_DUE), the settings, the audit payload, the Worker composition and the
-/// SQL of the incidents_descriptions step. Whether a record is due is decided in SQL and tested against PostgreSQL.
+/// validation), the job outcomes (DRY_RUN_RECORDS_DUE and PRIVACY_RETENTION_RECORDS_SKIPPED), the settings, the audit
+/// payload, the Worker composition, the shared clock SQL and the SQL of the incidents_descriptions, locations_contacts
+/// and pricing_quote_fingerprints steps. Whether a record is due is decided in SQL and tested against PostgreSQL.
 /// </summary>
 public sealed class PrivacyRetentionTests
 {
@@ -267,16 +270,28 @@ public sealed class PrivacyRetentionTests
     }
 
     [Fact]
-    public async Task The_worker_composition_registers_the_job_its_step_and_its_readiness_and_stays_idle_when_disabled()
+    public async Task The_worker_composition_registers_the_job_its_steps_and_its_readiness_and_stays_idle_when_disabled()
     {
         await using var provider = Composition(new Dictionary<string, string?>
         {
             ["ConnectionStrings:PaqueteriaWorker"] = "Host=localhost;Database=unused;Username=unused;Password=unused",
         });
 
-        var step = Assert.Single(provider.GetServices<IPrivacyRetentionStep>());
-        Assert.Equal(("incidents_descriptions", 10), (step.Name, step.Order));
-        Assert.Equal([PrivacyRetentionRules.IncidentClosed], step.Rules);
+        var steps = provider.GetServices<IPrivacyRetentionStep>().OrderBy(step => step.Order).ToArray();
+        Assert.Equal(
+            [("incidents_descriptions", 10), ("locations_contacts", 20), ("pricing_quote_fingerprints", 30)],
+            steps.Select(step => (step.Name, step.Order)));
+        Assert.Equal([PrivacyRetentionRules.IncidentClosed], steps[0].Rules);
+        Assert.Equal(
+            [
+                PrivacyRetentionRules.ShipmentEnded, PrivacyRetentionRules.NoActivity, PrivacyRetentionRules.UnusedQuote,
+                PrivacyRetentionRules.UnreferencedLocation,
+            ],
+            steps[1].Rules);
+        Assert.Equal(
+            [PrivacyRetentionRules.ShipmentEnded, PrivacyRetentionRules.NoActivity, PrivacyRetentionRules.UnusedQuote],
+            steps[2].Rules);
+        Assert.Equal(steps, provider.GetServices<IPrivacyRetentionStep>().Distinct());
         var job = provider.GetRequiredService<PrivacyRetentionJob>();
         Assert.Equal(("privacy.retention", TimeSpan.FromHours(1)), (job.Name, job.Interval));
         Assert.IsType<PrivacyRetentionCycle>(provider.GetRequiredService<PrivacyRetentionCycle>());
@@ -346,6 +361,184 @@ public sealed class PrivacyRetentionTests
     }
 
     [Fact]
+    public async Task A_cycle_that_leaves_a_due_record_it_cannot_erase_ends_failed_with_the_skipped_count()
+    {
+        var organizations = Organizations(1);
+        using var metrics = new MetricCollector();
+        var step = new FakeStep(
+            "a_step",
+            10,
+            PrivacyRetentionRules.UnreferencedLocation,
+            new PrivacyRetentionCounts(3, 0, 2, 1));
+        var job = new PrivacyRetentionJob(
+            new PrivacyRetentionCycle(new FakeDiscovery(organizations), [step], new FixedTime(Now)),
+            Options.Create(new PrivacyRetentionOptions { DryRun = false }),
+            metrics.Telemetry,
+            NullLogger<PrivacyRetentionJob>.Instance);
+
+        var skipped = await Assert.ThrowsAsync<PrivacyRetentionCycleException>(() => job.RunOnceAsync(CancellationToken.None));
+        Assert.Equal("PRIVACY_RETENTION_RECORDS_SKIPPED: 1", skipped.Message);
+        Assert.Equal([("failed", 1L)], metrics.Cycles);
+        Assert.Contains(("a_step", "unreferenced_location", "skipped", 1L), metrics.Records);
+    }
+
+    [Fact]
+    public void The_shared_clock_sql_is_the_AI24_clock_and_hold_text()
+    {
+        Assert.Equal(
+            "(o.status IN ('CLAIM_RESOLVED','RETURNED','CANCELLED') OR (o.status='CLOSED' AND o.finalized_at IS NOT NULL))",
+            PrivacyRetentionClockSql.OrderEnded);
+        Assert.Equal(
+            """
+            GREATEST(o.updated_at,o.finalized_at,(
+              SELECT max(GREATEST(clock_incident.created_at,clock_incident.resolved_at))
+              FROM incidents.incidents clock_incident
+              WHERE clock_incident.order_id=o.id))
+            """,
+            PrivacyRetentionClockSql.OrderContactClock);
+        Assert.Equal(
+            """
+            (o.status='CLAIM_OPEN' OR EXISTS (
+              SELECT 1 FROM incidents.incidents hold_incident
+              WHERE hold_incident.order_id=o.id AND hold_incident.status IN ('OPEN','INVESTIGATING')))
+            """,
+            PrivacyRetentionClockSql.OrderHeld);
+        foreach (var sql in new[]
+                 {
+                     PrivacyRetentionClockSql.OrderEnded, PrivacyRetentionClockSql.OrderContactClock,
+                     PrivacyRetentionClockSql.OrderHeld,
+                 })
+        {
+            Assert.DoesNotContain("now()", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("@", sql, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_locations_step_sql_uses_the_shared_clocks_locks_in_order_and_erases_every_contact_value()
+    {
+        Assert.Equal("locations_contacts", LocationContactRetentionStep.StepName);
+        Assert.Equal(
+            ["DESTINATION_CONTACT", "LOCATION_CONTACT", "ORIGIN_CONTACT"],
+            new[]
+            {
+                LocationContactRetentionStep.OriginCode, LocationContactRetentionStep.DestinationCode,
+                LocationContactRetentionStep.LocationCode,
+            }.Order(StringComparer.Ordinal));
+        Assert.Equal("location_count", LocationContactRetentionStep.CountName);
+        foreach (var sql in new[]
+                 {
+                     LocationContactRetentionStep.CountSql, LocationContactRetentionStep.SelectLocationsSql,
+                     LocationContactRetentionStep.EraseSql,
+                 })
+        {
+            Assert.Contains("l.owner_org_id=@org AND l.pii_erased_at IS NULL", sql, StringComparison.Ordinal);
+            Assert.Contains(PrivacyRetentionClockSql.OrderEnded + " AS ended", sql, StringComparison.Ordinal);
+            Assert.Contains(PrivacyRetentionClockSql.OrderContactClock + " AS clock_at", sql, StringComparison.Ordinal);
+            Assert.Contains(PrivacyRetentionClockSql.OrderHeld + " AS held", sql, StringComparison.Ordinal);
+            Assert.Contains("NOT EXISTS (SELECT 1 FROM orders.orders used WHERE used.quote_id=q.id)", sql, StringComparison.Ordinal);
+            Assert.Contains("COALESCE(max(u.clock_at),c.created_at) AS clock_at", sql, StringComparison.Ordinal);
+            Assert.Contains("NOT s.held AND s.clock_at <= @due_cutoff", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("location_filter", sql, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("AND l.id = ANY(@locations)", LocationContactRetentionStep.EraseSql, StringComparison.Ordinal);
+        Assert.Contains("count(*) FILTER (WHERE NOT s.held AND s.clock_at <= @due_cutoff AND NOT s.erasable)", LocationContactRetentionStep.CountSql, StringComparison.Ordinal);
+        Assert.Contains("s.clock_at > @due_cutoff AND s.clock_at <= @upcoming_cutoff", LocationContactRetentionStep.CountSql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY s.id", LocationContactRetentionStep.SelectLocationsSql, StringComparison.Ordinal);
+        Assert.Contains("FOR SHARE OF q", LocationContactRetentionStep.LockQuotesSql, StringComparison.Ordinal);
+        Assert.Contains("FOR SHARE OF o", LocationContactRetentionStep.LockOrdersSql, StringComparison.Ordinal);
+        Assert.Contains("FOR UPDATE OF l", LocationContactRetentionStep.LockLocationsSql, StringComparison.Ordinal);
+        foreach (var lockSql in new[]
+                 {
+                     LocationContactRetentionStep.LockQuotesSql, LocationContactRetentionStep.LockOrdersSql,
+                     LocationContactRetentionStep.LockLocationsSql,
+                 })
+        {
+            Assert.Contains("owner_org_id=@org", lockSql, StringComparison.Ordinal);
+            Assert.Contains("ORDER BY", lockSql, StringComparison.Ordinal);
+        }
+
+        var erase = LocationContactRetentionStep.EraseSql;
+        Assert.Contains(
+            """
+            SET address_ciphertext=NULL,contact_name_ciphertext=NULL,phone_ciphertext=NULL,email_ciphertext=NULL,
+                notice_phone_ciphertext=NULL,notice_email_ciphertext=NULL,notice_key_version=NULL,pii_key_version=NULL,
+                address_summary=@erased_summary,
+            """,
+            erase,
+            StringComparison.Ordinal);
+        Assert.Contains("public.ST_PointOnSurface(z.polygon) FROM locations.operating_zones z WHERE z.id=l.operating_zone_id", erase, StringComparison.Ordinal);
+        Assert.Contains("public.ST_PointOnSurface(a.polygon) FROM locations.service_areas a WHERE a.id=l.service_area_id", erase, StringComparison.Ordinal);
+        Assert.Contains("pii_erased_at=@erased_at", erase, StringComparison.Ordinal);
+        Assert.Contains("AND NOT s.held AND s.clock_at <= @due_cutoff AND s.erasable", erase, StringComparison.Ordinal);
+        Assert.Contains("RETURNING l.id,s.rule,s.clock_at", erase, StringComparison.Ordinal);
+        Assert.Equal(1, Occurrences(erase, "UPDATE "));
+        Assert.DoesNotContain("city_id=", erase, StringComparison.Ordinal);
+        Assert.DoesNotContain("service_area_id=@", erase, StringComparison.Ordinal);
+        Assert.DoesNotContain("operating_zone_id=@", erase, StringComparison.Ordinal);
+        Assert.Contains(PrivacyRetentionClockSql.OrderContactClock, LocationContactRetentionStep.RecordsSql, StringComparison.Ordinal);
+        Assert.Contains("'UNUSED_QUOTE',q.created_at", LocationContactRetentionStep.RecordsSql, StringComparison.Ordinal);
+        foreach (var sql in new[]
+                 {
+                     LocationContactRetentionStep.CountSql, LocationContactRetentionStep.SelectLocationsSql,
+                     LocationContactRetentionStep.LockQuotesSql, LocationContactRetentionStep.LockOrdersSql,
+                     LocationContactRetentionStep.LockLocationsSql, erase, LocationContactRetentionStep.RecordsSql,
+                 })
+        {
+            // The clock is the cycle's, never the database's; no contact value is ever selected; nothing is deleted.
+            Assert.DoesNotContain("now()", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("clock_timestamp", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("interval", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("DELETE", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("SELECT l.address_ciphertext", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("l.phone_ciphertext,", sql, StringComparison.Ordinal);
+        }
+
+        foreach (var readOnly in new[]
+                 {
+                     LocationContactRetentionStep.CountSql, LocationContactRetentionStep.SelectLocationsSql,
+                     LocationContactRetentionStep.RecordsSql,
+                 })
+        {
+            Assert.Equal(0, Occurrences(readOnly, "UPDATE "));
+        }
+    }
+
+    [Fact]
+    public void The_pricing_step_sql_replaces_only_the_fingerprint_of_a_quote_whose_two_locations_are_erased()
+    {
+        Assert.Equal("pricing_quote_fingerprints", QuoteFingerprintRetentionStep.StepName);
+        Assert.Equal(new byte[32], QuoteFingerprintRetentionStep.ErasedInputHash.ToArray());
+        foreach (var sql in new[]
+                 {
+                     QuoteFingerprintRetentionStep.CountSql, QuoteFingerprintRetentionStep.SelectQuotesSql,
+                     QuoteFingerprintRetentionStep.EraseSql,
+                 })
+        {
+            Assert.Contains("q.owner_org_id=@org AND q.input_hash <> @erased_hash", sql, StringComparison.Ordinal);
+            Assert.Contains("origin.id=q.origin_location_id AND origin.pii_erased_at IS NOT NULL", sql, StringComparison.Ordinal);
+            Assert.Contains("destination.id=q.destination_location_id AND destination.pii_erased_at IS NOT NULL", sql, StringComparison.Ordinal);
+            Assert.Contains("WHEN " + PrivacyRetentionClockSql.OrderEnded + " THEN 'SHIPMENT_ENDED'", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("quote_filter", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("now()", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("DELETE", sql, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Contains("FOR UPDATE OF q", QuoteFingerprintRetentionStep.LockQuotesSql, StringComparison.Ordinal);
+        Assert.Contains("FOR SHARE OF o", QuoteFingerprintRetentionStep.LockOrdersSql, StringComparison.Ordinal);
+        var erase = QuoteFingerprintRetentionStep.EraseSql;
+        Assert.Contains("AND q.id = ANY(@quotes)", erase, StringComparison.Ordinal);
+        Assert.Contains("UPDATE pricing.quotes q", erase, StringComparison.Ordinal);
+        Assert.Contains("SET input_hash=@erased_hash", erase, StringComparison.Ordinal);
+        Assert.Contains("RETURNING q.id,c.rule", erase, StringComparison.Ordinal);
+        Assert.Equal(1, Occurrences(erase, "UPDATE "));
+        Assert.Equal(1, Occurrences(erase, "SET "));
+        Assert.Equal(0, Occurrences(QuoteFingerprintRetentionStep.CountSql, "UPDATE "));
+        Assert.Equal(0, Occurrences(QuoteFingerprintRetentionStep.SelectQuotesSql, "UPDATE "));
+    }
+
+    [Fact]
     public void The_audit_payload_carries_codes_and_counts_only_and_survives_the_redactor_intact()
     {
         var payload = PrivacyRetentionAuditPayload.Create(
@@ -397,8 +590,8 @@ public sealed class PrivacyRetentionTests
                      "i.status IN ('RESOLVED','REJECTED')",
                      "i.resolved_at IS NOT NULL",
                      "(i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL)",
-                     "o.status<>'CLAIM_OPEN'",
-                     "h.status IN ('OPEN','INVESTIGATING')",
+                     // The holds are the shared AI-24 text, negated.
+                     "AND NOT " + PrivacyRetentionClockSql.OrderHeld,
                  })
         {
             Assert.Contains(fragment, predicate, StringComparison.Ordinal);
@@ -444,6 +637,8 @@ public sealed class PrivacyRetentionTests
             .AddSingleton<IConfiguration>(configuration);
         services.AddPrivacyRetention(configuration);
         services.AddIncidentsPrivacyRetention(configuration);
+        services.AddLocationsPrivacyRetention(configuration);
+        services.AddPricingPrivacyRetention(configuration);
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 

@@ -7,6 +7,7 @@ using NpgsqlTypes;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Application.Tenancy;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Infrastructure.Tenancy;
 
 namespace Incidents.Infrastructure.Retention;
@@ -37,19 +38,20 @@ internal sealed class IncidentDescriptionRetentionStep(
     public const string ErasedCode = "INCIDENT_DESCRIPTION";
     private const int CommandTimeoutSeconds = 30;
 
-    /// <summary>The incidents of the visited owner whose description or key is still present and whose order is not held.</summary>
+    /// <summary>
+    /// The incidents of the visited owner whose description or key is still present and whose order is not held (the
+    /// shared <see cref="PrivacyRetentionClockSql.OrderHeld"/>).
+    /// </summary>
     internal const string CandidatePredicate =
-        """
+        $"""
         i.owner_org_id=@org
           AND i.status IN ('RESOLVED','REJECTED')
           AND i.resolved_at IS NOT NULL
           AND (i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL)
           AND EXISTS (
             SELECT 1 FROM orders.orders o
-            WHERE o.id=i.order_id AND o.owner_org_id=i.owner_org_id AND o.status<>'CLAIM_OPEN')
-          AND NOT EXISTS (
-            SELECT 1 FROM incidents.incidents h
-            WHERE h.order_id=i.order_id AND h.status IN ('OPEN','INVESTIGATING'))
+            WHERE o.id=i.order_id AND o.owner_org_id=i.owner_org_id
+              AND NOT {PrivacyRetentionClockSql.OrderHeld})
         """;
 
     internal const string CountSql =

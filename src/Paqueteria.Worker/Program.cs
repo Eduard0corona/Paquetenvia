@@ -5,6 +5,7 @@ using Dispatch.Infrastructure.Lifecycle;
 using Incidents.Infrastructure;
 using Identity.Infrastructure.Notifications;
 using Locations.Infrastructure.RecipientNotices;
+using Locations.Infrastructure.Retention;
 using Notifications.Infrastructure;
 using Orders.Infrastructure;
 using Orders.Infrastructure.RecipientNotices;
@@ -16,6 +17,7 @@ using Paqueteria.Infrastructure.Messaging;
 using Paqueteria.Infrastructure.Observability;
 using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Hosting.Observability;
+using Pricing.Infrastructure.Retention;
 
 // OBS-003: before anything builds an HTTP handler, so no inbound or outbound trace header is ever honored or sent.
 TraceCorrelation.ConfigureProcess();
@@ -57,6 +59,8 @@ builder.Services.AddCustodyOperationalCleanup(builder.Configuration);
 // PrivacyRetention:Enabled, and it only counts while PrivacyRetention:DryRun is on (the default).
 builder.Services.AddPrivacyRetention(builder.Configuration);
 builder.Services.AddIncidentsPrivacyRetention(builder.Configuration);
+builder.Services.AddLocationsPrivacyRetention(builder.Configuration);
+builder.Services.AddPricingPrivacyRetention(builder.Configuration);
 builder.Services
     .AddHealthChecks()
     .AddCheck("process", () => HealthCheckResult.Healthy(), tags: ["live"]);

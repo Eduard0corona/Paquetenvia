@@ -1,5 +1,27 @@
 # Changelog
 
+## Borrado automático por plazo de retención, direcciones, contactos y huella de la cotización (RETENTION-DELETIONS-2026-12-26, parte C) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
+- AI-06: `locations.locations.address_ciphertext` y `pii_key_version` admiten `NULL` solo en una ubicación borrada. Se
+  añaden la columna `pii_erased_at`, el check `locations_pii_erased_check` (una fila sin borrar tiene dirección y versión
+  de llave; una borrada no tiene ningún valor de contacto ni versión de llave) y el índice parcial
+  `locations_owner_unerased_idx`. Los instala el paso del carril Locations `20261226000200_AddLocationPiiErasure`: adopta
+  la forma en una instalación nueva, la crea en una anterior sin reescribir filas y rechaza la deriva. Su rollback se
+  niega mientras haya una ubicación borrada (`OPS006_LOCATION_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`). El comentario
+  de NTF-002 nombra este borrado como el único cambio de una ubicación después de la cotización.
+- AI-04 `Location`: `address_ciphertext` y `pii_key_version` salen de `required`; la regla dice que son obligatorias en
+  toda ubicación sin borrar y nulas en una borrada.
+- AI-24 `steps.pricing_quote_fingerprints`: la huella se cuenta bajo la regla del registro de su cotización y no escribe
+  auditoría propia, porque la fila `privacy.retention.contact_erased` de esa orden o cotización ya registra el contacto
+  del que se deriva (X11).
+- El Worker gana dos pasos. `locations_contacts` borra los contactos y la dirección de las órdenes, de las cotizaciones
+  sin orden y de las ubicaciones guardadas por la API: deja «Dirección borrada» y el punto en la zona o, si no hay, en
+  el área de servicio. `pricing_quote_fingerprints` reemplaza la huella de la cotización. Una ubicación vencida sin zona
+  ni área se cuenta como omitida y el ciclo termina como fallo (`PRIVACY_RETENTION_RECORDS_SKIPPED`). Ningún ajuste del
+  piloto cambia; las fotos llegan en la parte siguiente de AI-08 OPS-006.
+
 ## Borrado automático por plazo de retención, descubrimiento y descripciones de incidentes (RETENTION-DELETIONS-2026-12-26, parte B) — 2026-12-26
 
 - Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas

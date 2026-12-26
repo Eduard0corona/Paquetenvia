@@ -84,12 +84,27 @@ public sealed class Scl007PoolPerRoleCompositionTests
         var services = worker.Registrations;
 
         AssertOnlyPools(services, RuntimeDatabaseRole.Worker);
+        // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C): the Locations model maps PostGIS columns, so the Worker
+        // pool carries the NetTopologySuite types once.
+        Assert.Single(services, descriptor =>
+            descriptor.ServiceType == typeof(RuntimeDataSourcePlugin) &&
+            descriptor.ImplementationInstance is RuntimeDataSourcePlugin
+            {
+                Role: RuntimeDatabaseRole.Worker,
+                Name: RuntimeDataSourcePlugin.NetTopologySuite,
+            });
         var pool = provider.GetRequiredKeyedService<RuntimeDataSource>(RuntimeDatabaseRole.Worker);
         AssertPool(pool, "scl007_worker", 10);
 
         var contexts = AssertContextsUse(services, provider, pool.DataSource);
-        // IncidentsDbContext: the RETENTION-DELETIONS incident step (AddIncidentsPrivacyRetention).
-        Assert.Equal(["CustodyDbContext", "DispatchDbContext", "IncidentsDbContext", "OrdersDbContext"], contexts);
+        // IncidentsDbContext, LocationsDbContext and PricingDbContext: the RETENTION-DELETIONS steps
+        // (AddIncidentsPrivacyRetention, AddLocationsPrivacyRetention and AddPricingPrivacyRetention).
+        Assert.Equal(
+            [
+                "CustodyDbContext", "DispatchDbContext", "IncidentsDbContext", "LocationsDbContext", "OrdersDbContext",
+                "PricingDbContext",
+            ],
+            contexts);
     }
 
     [Fact]

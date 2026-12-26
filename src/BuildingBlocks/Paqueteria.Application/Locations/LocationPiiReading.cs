@@ -3,7 +3,8 @@ namespace Paqueteria.Application.Locations;
 /// <summary>
 /// The protected values of one stored location, exactly as <c>locations.locations</c> keeps them: the owning
 /// organization and the row the ciphertexts are bound to, and the key version they were sealed under.
-/// <see cref="ToString"/> never prints the ciphertexts.
+/// <see cref="ToString"/> never prints the ciphertexts. An erased location (RETENTION-DELETIONS-2026-12-26: no address and
+/// no key version) has none of them and is never described by one.
 /// </summary>
 public sealed record StoredLocationPii(
     Guid OwnerOrganizationId,

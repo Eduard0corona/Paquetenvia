@@ -210,6 +210,14 @@ public sealed class PostgreSqlLocationService(
                         .SingleOrDefaultAsync(location => location.Id == locationId, token);
                     if (existing is not null)
                     {
+                        // RETENTION-DELETIONS-2026-12-26: an erased location is never handed to a new quote. Since
+                        // PRC-001-DEF-002 its subkey is bound to one idempotency reservation, which expires long before
+                        // the 90-day term, so this only fails closed if that ever stops holding.
+                        if (existing.IsErased)
+                        {
+                            throw new LocationServiceUnavailableException("The quote location is no longer available.");
+                        }
+
                         return new ResolveQuoteLocationResult(
                             QuoteLocationResolutionStatus.Resolved,
                             new QuoteLocationResult(existing.Id, existing.CityId, existing.ServiceAreaId!.Value, existing.OperatingZoneId));
