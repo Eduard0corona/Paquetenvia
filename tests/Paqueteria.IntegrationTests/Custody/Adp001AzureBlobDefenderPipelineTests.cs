@@ -211,8 +211,6 @@ public sealed class Adp001AzureBlobDefenderPipelineTests :
                 "DELIVERY_PHOTO",
                 SHA256.HashData(Png),
                 DateTimeOffset.UtcNow.AddMinutes(-1),
-                24.8,
-                -107.4,
                 null,
                 "adp001-pipeline"),
             default);

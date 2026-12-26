@@ -112,8 +112,6 @@ public sealed class PostgreSqlProofFinalizationService(
                     storedObject.SizeBytes,
                     storedObject.Metadata[S3CompatibleProofObjectStorage.Sha256Metadata],
                     command.CapturedAt,
-                    command.Latitude,
-                    command.Longitude,
                     createdAt);
                 await InsertReservationAsync(dbContext, command, requestHash, now, token);
                 await InsertProofAsync(dbContext, command, order, objectKey, storedObject, result, token);
@@ -257,8 +255,7 @@ public sealed class PostgreSqlProofFinalizationService(
             command.UploadSessionId == Guid.Empty ||
             !ProofContract.TryParse(command.ProofType, out _) ||
             !ProofSha256.FixedTimeEquals(command.Sha256, command.Sha256) ||
-            command.CapturedAt > clock.UtcNow.AddMinutes(5) ||
-            !ProofLocationPolicy.IsValid(command.Latitude, command.Longitude))
+            command.CapturedAt > clock.UtcNow.AddMinutes(5))
         {
             throw new ProofConflictException("INVALID_REQUEST");
         }
@@ -297,7 +294,12 @@ public sealed class PostgreSqlProofFinalizationService(
         descriptor.Metadata.TryGetValue(key, out var actual) &&
         string.Equals(actual, expected, StringComparison.Ordinal);
 
-    private static byte[] ComputeHash(FinalizeProofCommand command) =>
+    /// <summary>
+    /// The POD-001 request hash. PROOF-LOCATION-REJECTED-2026-12-26: the two empty fields stand where lat and lng
+    /// went, so a request without a location hashes byte for byte as before the change and an earlier key still
+    /// replays (pinned in ProofFinalizationRequestHashTests).
+    /// </summary>
+    internal static byte[] ComputeHash(FinalizeProofCommand command) =>
         SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(
             '\n',
             command.OrderId,
@@ -305,8 +307,8 @@ public sealed class PostgreSqlProofFinalizationService(
             command.ProofType,
             Convert.ToHexString(command.Sha256),
             command.CapturedAt.ToString("O", CultureInfo.InvariantCulture),
-            command.Latitude?.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty,
-            command.Longitude?.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty,
+            string.Empty,
+            string.Empty,
             command.RecipientName ?? string.Empty)));
 
     private static async Task<ProofResult?> ReadReplayAsync(
@@ -343,6 +345,8 @@ public sealed class PostgreSqlProofFinalizationService(
             throw new ProofConflictException("IDEMPOTENCY_IN_PROGRESS");
         }
 
+        // A response stored before PROOF-LOCATION-REJECTED-2026-12-26 still names latitude and longitude; the Web
+        // defaults skip members ProofResult no longer has, so it replays unchanged.
         var result = JsonSerializer.Deserialize<ProofResult>(reader.GetString(2), JsonOptions)
             ?? throw new ProofConflictException("IDEMPOTENCY_CORRUPT");
         return result.Id == reader.GetGuid(3) ? result : throw new ProofConflictException("IDEMPOTENCY_CORRUPT");
@@ -393,10 +397,7 @@ public sealed class PostgreSqlProofFinalizationService(
               captured_at,captured_point,created_by,created_at)
             VALUES (
               @id,@order,@owner,@operator,@session,@proof_type,@object_key,@sha256,@content_type,
-              @size,NULL,NULL,@captured_at,
-              CASE WHEN @longitude IS NULL THEN NULL
-                   ELSE ST_SetSRID(ST_MakePoint(@longitude,@latitude),4326) END,
-              @actor,@created_at)
+              @size,NULL,NULL,@captured_at,NULL,@actor,@created_at)
             """,
             connection,
             transaction);
@@ -411,8 +412,6 @@ public sealed class PostgreSqlProofFinalizationService(
         sql.Parameters.Add(CustodySql.P("content_type", NpgsqlDbType.Text, storedObject.ContentType));
         sql.Parameters.Add(CustodySql.P("size", NpgsqlDbType.Bigint, storedObject.SizeBytes));
         sql.Parameters.Add(CustodySql.P("captured_at", NpgsqlDbType.TimestampTz, command.CapturedAt));
-        sql.Parameters.Add(CustodySql.P("longitude", NpgsqlDbType.Double, command.Longitude));
-        sql.Parameters.Add(CustodySql.P("latitude", NpgsqlDbType.Double, command.Latitude));
         sql.Parameters.Add(CustodySql.P("actor", NpgsqlDbType.Uuid, command.ActorId));
         sql.Parameters.Add(CustodySql.P("created_at", NpgsqlDbType.TimestampTz, result.CreatedAt));
         await sql.ExecuteNonQueryAsync(cancellationToken);
