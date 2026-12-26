@@ -1160,6 +1160,19 @@ public sealed class SecureProofReplayAuthorizationTests :
             string objectKey,
             CancellationToken cancellationToken) =>
             inner.CreateInternalDownloadUrlAsync(objectKey, cancellationToken);
+
+        public IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+            Guid ownerOrganizationId,
+            Guid orderId,
+            CancellationToken cancellationToken) =>
+            inner.ListOrderObjectKeysAsync(ownerOrganizationId, orderId, cancellationToken);
+
+        public Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+            Guid ownerOrganizationId,
+            Guid orderId,
+            string objectKey,
+            CancellationToken cancellationToken) =>
+            inner.DeleteOrderObjectAsync(ownerOrganizationId, orderId, objectKey, cancellationToken);
     }
 
     private sealed class TestHostEnvironment : IHostEnvironment

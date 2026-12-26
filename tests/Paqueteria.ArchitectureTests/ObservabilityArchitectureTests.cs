@@ -32,6 +32,7 @@ public sealed partial class ObservabilityArchitectureTests
         "src/Modules/Incidents/Incidents.Infrastructure/Retention",
         "src/Modules/Locations/Locations.Infrastructure/Retention",
         "src/Modules/Pricing/Pricing.Infrastructure/Retention",
+        "src/Modules/Custody/Custody.Infrastructure/Retention",
         "src/Paqueteria.Worker",
     ];
 

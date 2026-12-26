@@ -76,6 +76,7 @@ public class PostgreSqlSecurityWebApplicationFactory : WebApplicationFactory<Pro
         await ApplyNotificationsMigrationAsync(adminConnectionString);
         await ApplyIncidentsMigrationAsync(adminConnectionString);
         await ApplyOrganizationsMigrationAsync(adminConnectionString);
+        await ApplyCustodyMigrationAsync(adminConnectionString);
 
         await using var admin = NpgsqlDataSource.Create(adminConnectionString);
         await using (var command = admin.CreateCommand($$"""
@@ -1297,6 +1298,33 @@ public class PostgreSqlSecurityWebApplicationFactory : WebApplicationFactory<Pro
             })
             .Options;
         await using var context = new Organizations.Infrastructure.Persistence.OrganizationsDbContext(
+            options, new TenantDatabaseExecutionState());
+        await context.Database.MigrateAsync();
+    }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): the internal proof download reads
+    /// custody.proof_object_erasures, which only the Custody lane creates; the lane runs after the Identity lane its BFF
+    /// session purge step needs, exactly as the migration coordinator orders them.
+    /// </summary>
+    private static async Task ApplyCustodyMigrationAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using (var role = new NpgsqlCommand("SET ROLE paqueteria_migrator", connection))
+        {
+            await role.ExecuteNonQueryAsync();
+        }
+
+        var options = new DbContextOptionsBuilder<global::Custody.Infrastructure.Persistence.CustodyDbContext>()
+            .UseNpgsql(connection, postgres =>
+            {
+                postgres.UseNetTopologySuite();
+                postgres.MigrationsAssembly(typeof(global::Custody.Infrastructure.Persistence.CustodyDbContext).Assembly.FullName);
+                postgres.MigrationsHistoryTable("__ef_migrations_history_custody", "platform");
+            })
+            .Options;
+        await using var context = new global::Custody.Infrastructure.Persistence.CustodyDbContext(
             options, new TenantDatabaseExecutionState());
         await context.Database.MigrateAsync();
     }

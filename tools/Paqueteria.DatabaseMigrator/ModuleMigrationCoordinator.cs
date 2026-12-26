@@ -55,8 +55,8 @@ internal sealed class ModuleMigrationCoordinator
             "src/Modules/Orders/Orders.Infrastructure/Persistence/Migrations/20261023000200_AddRecipientNoticeConsents.cs"),
         ("Dispatch", "__ef_migrations_history_dispatch", AddAssignmentReadIndexes.MigrationId,
             "src/Modules/Dispatch/Dispatch.Infrastructure/Persistence/Migrations/20261020000100_AddAssignmentReadIndexes.cs"),
-        ("Custody", "__ef_migrations_history_custody", AddBffSessionPurge.MigrationId,
-            "src/Modules/Custody/Custody.Infrastructure/Persistence/Migrations/20260927000400_AddBffSessionPurge.cs"),
+        ("Custody", "__ef_migrations_history_custody", AddProofObjectErasures.MigrationId,
+            "src/Modules/Custody/Custody.Infrastructure/Persistence/Migrations/20261226000300_AddProofObjectErasures.cs"),
         ("Incidents", "__ef_migrations_history_incidents", AllowDispatchDecidedNextAction.MigrationId,
             "src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261011000100_AllowDispatchDecidedNextAction.cs"),
         ("Finance", "__ef_migrations_history_finance", EnforceSettlementLedgerIntegrity.MigrationId,
@@ -127,16 +127,12 @@ internal sealed class ModuleMigrationCoordinator
                 // ORD-AUTO-CLOSE are verified below with their own rules; ORD-SERVICE-WINDOW-OPTIONAL, TRK-002-AUTO-LINK
                 // and LIF-001 with their fail-closed rollbacks.
                 "Orders" => IsRecipientNoticeConsentsSource(source),
-                // OPS-003-CLEANUP-ROLE: the lane only adds the cleanup executor, its two functions and the
-                // BFF session purge; every purged row is a lifecycle fact, so its rollback fails closed.
-                "Custody" =>
-                    source.Contains("OPS003_BFF_SESSION_PURGE_DOWNGRADE_NOT_SUPPORTED", StringComparison.Ordinal) &&
-                    !source.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase) &&
-                    !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
-                    !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
-                    !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
-                    !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
-                    !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal),
+                // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): the lane's latest step only creates the
+                // append-only record of deleted proof objects with its FORCE RLS policy, its two triggers, its trigger
+                // function and exact runtime privileges; its rollback refuses while any record exists and otherwise
+                // drops only that table and function. OPS-003-CLEANUP-ROLE and its BFF session purge are verified below
+                // with their own rules.
+                "Custody" => IsProofObjectErasuresSource(source),
                 // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the lane's latest step only adds the retention
                 // executor, its one column grant and its read-only organization discovery function; its rollback drops
                 // exactly that function. POLICY-VERSIONS-PER-ORG-2026-10-02, REG-001 and REG-002 are verified below with
@@ -243,6 +239,14 @@ internal sealed class ModuleMigrationCoordinator
             "Identity",
             AdoptCanonicalIdentityBaseline.MigrationId,
             "src/Modules/Identity/Identity.Infrastructure/Persistence/Migrations/20260722_AdoptCanonicalIdentityBaseline.cs");
+        // OPS-003-CLEANUP-ROLE: the BFF session purge only adds its function and grants; every purged row is a
+        // lifecycle fact, so its rollback fails closed.
+        VerifyLaneSource(
+            root,
+            "Custody",
+            AddBffSessionPurge.MigrationId,
+            "src/Modules/Custody/Custody.Infrastructure/Persistence/Migrations/20260927000400_AddBffSessionPurge.cs",
+            IsBffSessionPurgeSource);
         VerifyFailClosedSource(
             root,
             "Custody",
@@ -643,6 +647,7 @@ internal sealed class ModuleMigrationCoordinator
                     AdoptCanonicalCustodyProofsBaseline.MigrationId,
                     AddOperationalCleanupExecutor.MigrationId,
                     AddBffSessionPurge.MigrationId,
+                    AddProofObjectErasures.MigrationId,
                 ],
             "Organizations" =>
                 [
@@ -809,6 +814,59 @@ internal sealed class ModuleMigrationCoordinator
                 "Notifications evolution migration is destructive or has an unexpected identifier.");
         }
     }
+
+    /// <summary>OPS-003-CLEANUP-ROLE (Custody lane): the BFF session purge adds one cleanup function and its grants; every
+    /// purged row is a lifecycle fact, so its rollback fails closed and drops no table or role.</summary>
+    private static bool IsBffSessionPurgeSource(string source) =>
+        source.Contains("OPS003_BFF_SESSION_PURGE_DOWNGRADE_NOT_SUPPORTED", StringComparison.Ordinal) &&
+        !source.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
+
+    /// <summary>RETENTION-DELETIONS-2026-12-26 (Custody lane, AI-08 OPS-006 part D): one new append-only table,
+    /// <c>custody.proof_object_erasures</c>, with FORCE RLS, its one policy, its consistency trigger and function, the
+    /// AI-06 append-only trigger and exactly SELECT and INSERT for paqueteria_worker and SELECT for paqueteria_app; its
+    /// rollback refuses while any record exists and otherwise drops only that table and function. No other table, column,
+    /// role or row is added, dropped or rewritten, and no role gains UPDATE, DELETE, a grant option or a definer
+    /// routine.</summary>
+    private static bool IsProofObjectErasuresSource(string source) =>
+        source.Contains(AddProofObjectErasures.DecisionId, StringComparison.Ordinal) &&
+        source.Contains(AddProofObjectErasures.DowngradeBlockedMessage, StringComparison.Ordinal) &&
+        source.Contains("ADD CONSTRAINT proof_object_erasures_downgrade_guard CHECK (false);", StringComparison.Ordinal) &&
+        source.Split("CREATE TABLE", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("CREATE TABLE custody.proof_object_erasures (", StringComparison.Ordinal) &&
+        source.Split("CREATE FUNCTION", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("CREATE FUNCTION custody.check_proof_object_erasure() RETURNS trigger", StringComparison.Ordinal) &&
+        source.Split("DROP TABLE", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("DROP TABLE custody.proof_object_erasures;", StringComparison.Ordinal) &&
+        source.Split("DROP FUNCTION", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("DROP FUNCTION custody.check_proof_object_erasure();", StringComparison.Ordinal) &&
+        source.Contains("FOR EACH ROW EXECUTE FUNCTION platform.reject_runtime_mutation();", StringComparison.Ordinal) &&
+        source.Contains("GRANT SELECT,INSERT ON custody.proof_object_erasures TO paqueteria_worker;", StringComparison.Ordinal) &&
+        source.Contains("GRANT SELECT ON custody.proof_object_erasures TO paqueteria_app;", StringComparison.Ordinal) &&
+        source.Split("GRANT ", StringSplitOptions.None).Length - 1 == 2 &&
+        !source.Contains("SECURITY DEFINER", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP COLUMN", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("CREATE ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("CREATE OR REPLACE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("BYPASSRLS", StringComparison.Ordinal) &&
+        !source.Contains("NO FORCE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DISABLE ROW LEVEL SECURITY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("UPDATE custody", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("GRANT UPDATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("GRANT DELETE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("WITH GRANT OPTION", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
 
     /// <summary>NTF-RECIPIENT-NOTICES-2026-10-20 (Orders lane, AI-08 NTF-004): one new append-only table,
     /// <c>orders.recipient_notice_consents</c>, with FORCE RLS, its tenant policy, the AI-06 append-only trigger and exactly

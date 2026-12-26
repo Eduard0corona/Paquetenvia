@@ -176,6 +176,34 @@ public interface IProofObjectStorage
     Task DeleteQuarantineAsync(string objectKey, string? versionId, CancellationToken cancellationToken);
 
     Task<string> CreateInternalDownloadUrlAsync(string objectKey, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-24 <c>privacy_retention.steps.custody_proof_objects</c>): the keys of every
+    /// object stored under the order's two prefixes (<see cref="ProofObjectKeys.OrderPrefixes"/>), promoted proofs and
+    /// quarantine leftovers alike. It fails when the store cannot be listed, so a missing container is never read as
+    /// "nothing left to delete".
+    /// </summary>
+    IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes one object of the order, together with its snapshots where the store keeps any, and says whether it was
+    /// there. A key outside the order's two prefixes is refused (<c>NOT_AN_ORDER_OBJECT</c>) before any call.
+    /// </summary>
+    Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        string objectKey,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>The outcome of <see cref="IProofObjectStorage.DeleteOrderObjectAsync"/>.</summary>
+public enum ProofObjectDeletion
+{
+    Deleted,
+    AlreadyAbsent,
 }
 
 public interface IProofThreatScanner

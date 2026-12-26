@@ -24,6 +24,22 @@ public static class PrivacyRetentionClockSql
           WHERE clock_incident.order_id=o.id))
         """;
 
+    /// <summary>
+    /// The photo clock (X12, counted from the delivery): for an ended order, <c>claim_window_ends_at</c> when it is
+    /// CLAIM_RESOLVED, so a claim only holds and adds no time, and <c>GREATEST(updated_at, finalized_at)</c> otherwise;
+    /// for an order that has not ended, its last activity (<see cref="OrderContactClock"/>). A CLAIM_RESOLVED order
+    /// without <c>claim_window_ends_at</c> (ORD-002 never resolves one, since a claim needs that window) falls back to
+    /// the ended clock rather than to no clock, so no photo is kept for ever.
+    /// </summary>
+    public const string OrderPhotoClock =
+        $"""
+        (CASE
+          WHEN o.status='CLAIM_RESOLVED' AND o.claim_window_ends_at IS NOT NULL THEN o.claim_window_ends_at
+          WHEN {OrderEnded} THEN GREATEST(o.updated_at,o.finalized_at)
+          ELSE {OrderContactClock}
+        END)
+        """;
+
     /// <summary>The order is held: it is CLAIM_OPEN or one of its incidents is OPEN or INVESTIGATING.</summary>
     public const string OrderHeld =
         """

@@ -31,11 +31,14 @@ public sealed class PostgreSqlProofDownloadService(
             async (dbContext, token) =>
             {
                 var (connection, transaction) = CustodySql.Database(dbContext);
+                // RETENTION-DELETIONS-2026-12-26 (ADR-OPS-006): a proof whose stored object the retention step deleted is
+                // treated as missing, the same uniform not-found; its row and its listing metadata stay.
                 await using var proof = new NpgsqlCommand(
                     """
-                    SELECT order_id,object_key
-                    FROM custody.proofs
-                    WHERE id=@proof
+                    SELECT p.order_id,p.object_key
+                    FROM custody.proofs p
+                    WHERE p.id=@proof
+                      AND NOT EXISTS (SELECT 1 FROM custody.proof_object_erasures e WHERE e.proof_id=p.id)
                     """,
                     connection,
                     transaction);

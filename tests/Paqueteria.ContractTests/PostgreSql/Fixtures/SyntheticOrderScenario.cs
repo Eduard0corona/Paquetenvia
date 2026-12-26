@@ -75,6 +75,7 @@ internal sealed class SyntheticOrderScenario(PostgreSqlContractFixture fixture) 
         {
             await ExecuteAsync(migrator.Connection, migrator.Transaction, """
                 DELETE FROM incidents.incident_evidence WHERE owner_org_id=@org OR operator_org_id=@org;
+                DELETE FROM custody.proof_object_erasures WHERE owner_org_id=@org;
                 DELETE FROM custody.proofs WHERE owner_org_id=@org;
                 DELETE FROM orders.order_acceptances WHERE owner_org_id=@org;
                 DELETE FROM orders.recipient_notice_consents WHERE owner_org_id=@org;

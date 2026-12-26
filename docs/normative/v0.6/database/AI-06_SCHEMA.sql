@@ -689,6 +689,43 @@ CREATE TABLE custody.proofs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX proofs_tenant_order_idx ON custody.proofs(owner_org_id,order_id,created_at);
+-- RETENTION-DELETIONS-2026-12-26 (project owner: X8 "Borrar a los 11 meses (Recommended)", X11 "Una línea por envío
+-- (Recommended)", X12 "Desde la entrega (Recommended)"; docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md; AI-24
+-- privacy_retention.steps.custody_proof_objects). The record of each proof whose stored object the Worker's retention
+-- step deleted: one row per proof, with the proof's order, owner and operator, the rule and the time; no key, name or
+-- photo. The proof row itself stays unchanged (append-only). Installed by the Custody lane step
+-- 20261226000300_AddProofObjectErasures of AI-08 OPS-006 part D, which holds the DDL (Up, Down and Up again tested on
+-- PostgreSQL; its Down refuses while any record exists and otherwise drops only the table and its trigger function):
+-- the owner or the operator reads a record, only the owner's context writes one, the BEFORE INSERT trigger refuses a
+-- record that does not match a proof the inserting role can see, and the append-only trigger refuses UPDATE and DELETE.
+-- AI-18 declares its privileges (retention deletions, Custody lane step) and deployment assertion 45.
+--   CREATE TABLE custody.proof_object_erasures (
+--     proof_id uuid PRIMARY KEY REFERENCES custody.proofs(id),
+--     order_id uuid NOT NULL REFERENCES orders.orders(id),
+--     owner_org_id uuid NOT NULL REFERENCES organizations.organizations(id),
+--     operator_org_id uuid REFERENCES organizations.organizations(id),
+--     rule text NOT NULL CONSTRAINT proof_object_erasures_rule_check CHECK (rule IN ('SHIPMENT_ENDED','NO_ACTIVITY')),
+--     erased_at timestamptz NOT NULL
+--   );
+--   ALTER TABLE custody.proof_object_erasures ENABLE ROW LEVEL SECURITY;
+--   ALTER TABLE custody.proof_object_erasures FORCE ROW LEVEL SECURITY;
+--   CREATE POLICY proof_object_erasures_tenant ON custody.proof_object_erasures USING (security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id)) WITH CHECK (security.app_allowed_org(owner_org_id));
+--   CREATE FUNCTION custody.check_proof_object_erasure() RETURNS trigger
+--   LANGUAGE plpgsql SET search_path=pg_catalog, pg_temp AS $$
+--   BEGIN
+--     IF NOT EXISTS (
+--       SELECT 1 FROM custody.proofs p
+--       WHERE p.id=NEW.proof_id AND p.order_id=NEW.order_id AND p.owner_org_id=NEW.owner_org_id
+--         AND p.operator_org_id IS NOT DISTINCT FROM NEW.operator_org_id) THEN
+--       RAISE EXCEPTION 'custody.proof_object_erasures row does not match a visible proof' USING ERRCODE='23514';
+--     END IF;
+--     RETURN NEW;
+--   END $$;
+--   REVOKE ALL ON FUNCTION custody.check_proof_object_erasure() FROM PUBLIC;
+--   CREATE TRIGGER proof_object_erasures_match_proof BEFORE INSERT ON custody.proof_object_erasures
+--     FOR EACH ROW EXECUTE FUNCTION custody.check_proof_object_erasure();
+--   CREATE TRIGGER proof_object_erasures_append_only BEFORE UPDATE OR DELETE ON custody.proof_object_erasures
+--     FOR EACH ROW EXECUTE FUNCTION platform.reject_runtime_mutation();
 
 CREATE TABLE incidents.incidents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

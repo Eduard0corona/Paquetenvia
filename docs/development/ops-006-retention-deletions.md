@@ -4,9 +4,10 @@ Decisión: `RETENTION-DELETIONS-2026-12-26` (aviso de privacidad aprobado, §7).
 [`docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`](../adr/ADR-OPS-006-RETENTION-DELETIONS.md). Ítem de backlog: OPS-006
 (AI-08). Contrato de runtime: AI-24 `privacy_retention`.
 
-Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y tres pasos: las descripciones
-de incidencias (parte B), y las direcciones y contactos y la huella de la cotización (parte C). Las fotos llegan en un
-PR posterior.
+Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y cuatro pasos: las
+descripciones de incidencias (parte B), las direcciones y contactos y la huella de la cotización (parte C) y las fotos
+de las evidencias, con el borrado de la cuarentena a los 7 días (parte D). El encendido en el piloto llega en un PR
+posterior.
 
 ## Qué hace
 
@@ -19,6 +20,10 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 | `incidents_descriptions` (orden 10) | `INCIDENT_CLOSED` | 90 días desde `resolved_at` | `description_ciphertext` y `pii_key_version` de las incidencias `RESOLVED`/`REJECTED` |
 | `locations_contacts` (orden 20) | `SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` | 90 días desde el reloj de contacto de cada orden, el `created_at` de una cotización sin orden o el de una ubicación sin referencias | dirección, nombre, teléfono, correo, copias del aviso y versiones de llave de la ubicación |
 | `pricing_quote_fingerprints` (orden 30) | la del registro de la cotización | cuando sus dos ubicaciones ya están borradas | `pricing.quotes.input_hash` (32 bytes en cero) |
+| `custody_proof_objects` (orden 40) | `SHIPMENT_ENDED`, `NO_ACTIVITY` | 330 días desde el reloj de fotos de la orden | los objetos guardados de sus evidencias y cualquier otro objeto bajo los dos prefijos de la orden; la fila de la evidencia queda |
+
+Fuera de los pasos, la pasada de validación de evidencias (POD-001) borra la cuarentena a los 7 días (X10); ver
+«Fotos» más abajo.
 
 Reloj de contacto de una orden (X5, "Cuando ya no cambia"): el mayor de `updated_at`, `finalized_at` y las fechas de
 creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`) si está en `CLAIM_RESOLVED`, `RETURNED`,
@@ -73,6 +78,54 @@ reloj de contacto avanza con ella.
 
 Volver a ejecutarlo no cambia nada: el `WHERE` ya no encuentra filas y no se escribe auditoría.
 
+### Fotos (parte D)
+
+Reloj de fotos (X12, "Desde la entrega"; AI-24 `photo_clock`): para una orden terminada, `claim_window_ends_at` si está
+en `CLAIM_RESOLVED` y `GREATEST(updated_at, finalized_at)` si no, así que una reclamación o una incidencia solo
+retienen y no alargan el plazo; para una orden que no terminó, su última actividad (el reloj de contacto). Una orden
+`CLAIM_RESOLVED` sin `claim_window_ends_at` usa `GREATEST(updated_at, finalized_at)`. Plazo: 330 días (X8), porque Blob
+guarda una copia recuperable 30 días más; `photo_term_guard` exige `330 + 30 + 5 <= 365`, y una prueba de arquitectura
+lee los 30 días de `deploy/azure/pilot/platform.bicep`, así que cambiar ese archivo la rompe.
+
+Paso `custody_proof_objects`, por lote de órdenes (`PhotoBatchSize`, hasta `MaxBatchesPerOrganization`, cursor por id):
+
+1. Cuenta las evidencias no registradas de las órdenes no retenidas del dueño visitado. En modo conteo, o sin nada
+   vencido, termina ahí, sin llamar al almacén.
+2. Con el almacén de evidencias apagado, las evidencias vencidas cuentan como `skipped` y no se escribe nada.
+3. Por orden, en su propio scope y su transacción tenant del Worker: candado consultivo por orden, la orden `FOR SHARE`,
+   el predicado completo otra vez, las evidencias aún no registradas. Si una llave no es la que POD-001 deriva
+   (`proofs/{dueño}/{orden}/{sesión}`), la orden entera cuenta como `skipped` (KEY_MISMATCH), no se borra nada y el
+   ciclo termina como fallo.
+4. **Primero borra, después registra.** Borra cada llave de las evidencias y cada objeto que lista bajo
+   `proofs/{dueño}/{orden}/` y `quarantine/{dueño}/{orden}/` (un objeto ya ausente cuenta como borrado). Después
+   inserta una fila por evidencia en `custody.proof_object_erasures` (`ON CONFLICT DO NOTHING`) y una fila de
+   auditoría por orden: acción `privacy.retention.photos_erased`, entidad `order`, sin actor, con `rule`,
+   `term_days: "330"`, `clock_at`, `erased` (los tipos de evidencia, ordenados) y `proof_count`. Nunca una llave.
+5. Commit. La fila de la evidencia no cambia (append-only); la descarga interna trata una evidencia registrada como
+   inexistente (404) y la lista sigue mostrando sus metadatos.
+
+Por qué en ese orden: Blob está fuera de la transacción. Si registrara primero y el borrado fallara, quedaría una marca
+sobre una foto que sigue guardada y que nadie vuelve a intentar. Borrando primero, un registro nunca nombra un objeto
+que pueda seguir existiendo:
+
+- si falla un borrado a la mitad, el escritor de auditoría o el commit, la transacción deshace los registros; el
+  siguiente ciclo encuentra las mismas evidencias sin registrar, sus objetos ya ausentes (`AlreadyAbsent`) y las
+  registra entonces;
+- si la estrategia de reintento repite la transacción, repite los mismos borrados e inserciones, que son idempotentes;
+- un segundo Worker sobre la misma orden espera el candado y encuentra los registros ya escritos;
+- si el almacén no se puede listar, no se borra ni registra nada y el ciclo cuenta el fallo.
+
+Blob: el adaptador borra con `DeleteSnapshotsOption.IncludeSnapshots` y solo lee como «ya ausente» un 404
+`BlobNotFound`; un contenedor inexistente o cualquier otro error falla, para no registrar como borrada una foto que
+sigue en el contenedor real.
+
+Cuarentena (X10, "A los 7 días"): con `PrivacyRetention:Enabled`, la pasada de validación revisa cada objeto listado en
+`quarantine/` antes de leer sus metadatos. Si su última modificación tiene 7 días o más (ninguna sesión de carga dura más
+de un día), cuenta `due` y, fuera del modo conteo, lo borra (`deleted`). Un objeto sin fecha de modificación nunca se
+borra (`age_unknown`). Un borrado que falla cuenta `failed`, escribe un log sin la llave y hace fallar la pasada después
+de procesar los demás; la siguiente lo reintenta. En modo conteo la pasada sigue igual que antes. Con el escáner apagado
+la pasada solo barre la cuarentena. Solo telemetría: sin auditoría, sin llave, orden ni organización.
+
 Carrera aceptada: una incidencia abierta mientras un lote está en curso no lo detiene, porque ambas transacciones toman
 `FOR SHARE` sobre la orden. El lote solo borra descripciones o ubicaciones que ya cumplieron 90 días; la incidencia
 nueva detiene los lotes siguientes.
@@ -109,6 +162,8 @@ conteo (X9): con `DryRun=true` ningún paso escribe, y un ciclo que cuenta regis
   Nunca identificadores ni datos personales.
 - Health check `privacy_retention` (tag `ready`): `Healthy` si está apagado, sin tocar la base; encendido, comprueba que
   el Worker puede ejecutar la función de descubrimiento.
+- Cuarentena: `privacy.retention.quarantine` en el mismo meter, solo con `outcome` (`due`, `deleted`, `age_unknown`,
+  `failed`).
 
 ## Base de datos
 
@@ -146,13 +201,32 @@ cambio, un administrador crea antes `paqueteria_retention_executor NOLOGIN BYPAS
 despliegue; sin eso el lane se detiene con `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles=paqueteria_retention_executor`
 sin escribir nada.
 
+Migración del lane Custody `20261226000300_AddProofObjectErasures` (bloques comentados de AI-06 y AI-18, byte por
+byte; aserción 45):
+
+- crea `custody.proof_object_erasures` (`proof_id` PK y FK a la evidencia, orden, dueño, operador, `rule` con check
+  `SHIPMENT_ENDED`/`NO_ACTIVITY`, `erased_at`) con ENABLE y FORCE RLS y una política: el dueño o el operador leen, solo
+  el contexto del dueño escribe;
+- el trigger `proof_object_erasures_match_proof` (función `custody.check_proof_object_erasure()`, SECURITY INVOKER, sin
+  `EXECUTE` para nadie más) rechaza un registro que no coincide con una evidencia visible, y
+  `proof_object_erasures_append_only` rechaza `UPDATE` y `DELETE`;
+- reemplaza los privilegios por defecto: `SELECT, INSERT` para `paqueteria_worker` y `SELECT` para `paqueteria_app`;
+- se niega si la tabla o la función ya existen (nunca las altera) y verifica el catálogo resultante;
+- `Down` se niega mientras haya un registro (`OPS006_PROOF_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`); si no hay, borra
+  solo la tabla y la función.
+
+La tabla solo existe en el lane (como el consentimiento de NTF-004), así que las pruebas de integración con PostgreSQL
+aplican el lane Custody antes de arrancar la API.
+
 ## Rollback
 
 1. `PrivacyRetention:Enabled=false` (o `DryRun=true`) y reiniciar el Worker.
 2. Si la base debe dejar de exponer el descubrimiento, con la credencial de despliegue:
    `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM paqueteria_worker;`
 3. Lo borrado no se recupera; las filas de auditoría son append-only. Por eso el `Down` del paso del lane Locations se
-   niega cuando ya hay ubicaciones borradas: se apaga el job, no se revierte la migración.
+   niega cuando ya hay ubicaciones borradas, y el del lane Custody cuando ya hay evidencias registradas: se apaga el
+   job, no se revierte la migración. Una foto borrada sigue recuperable 30 días en el borrado suave de Blob; la fila
+   de `custody.proof_object_erasures` la seguiría ocultando de la descarga.
 
 ## Pruebas
 
@@ -173,3 +247,14 @@ sin escribir nada.
   cotización).
 - `Paqueteria.ArchitectureTests`: `LocationPiiErasureArchitectureTests` (AI-06 byte por byte, aserciones de base, AI-04,
   coordinador de migraciones y que solo el paso escribe `UPDATE locations.locations`).
+- Parte D: `ProofObjectRetentionTests` (llaves de una orden, listado y borrado del adaptador Blob, 404 `BlobNotFound`
+  frente a contenedor inexistente, cuarentena a 6/7/8 días, sin fecha, modo conteo, escáner apagado, borrado que falla,
+  SQL del paso y composición); `PrivacyRetentionPhotosPostgreSqlContractTests` (329/330/331 días, conteo sin llamadas,
+  auditoría exacta, restos de la orden borrados y otra orden intacta, idempotencia, reloj de `CLAIM_RESOLVED` y de
+  `NO_ACTIVITY`, retenciones, fallo a la mitad, fallo de auditoría y del listado con el siguiente ciclo registrando lo
+  ya ausente, almacén apagado, KEY_MISMATCH, operador, concurrencia y tope de lotes);
+  `ProofObjectErasuresMigrationPostgreSqlContractTests` (up/down/up, deriva, rechazo de una tabla existente, `Down`
+  bloqueado, RLS, trigger de consistencia y append-only); la descarga de una evidencia registrada
+  (`ProofDriverTypeAndOrderLockTests`); y `ProofObjectErasureArchitectureTests` (AI-06/AI-18 byte por byte, aserción
+  45, coordinador, solo el paso escribe registros, borrar antes de registrar, `platform.bicep` fijado y composición del
+  Worker).
