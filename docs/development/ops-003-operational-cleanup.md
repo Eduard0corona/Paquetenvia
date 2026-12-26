@@ -70,8 +70,9 @@ OperationalCleanup:BffSessions:MaxBatchesPerCycle        10   (1–100)
 
 Habilitar cualquiera exige `ConnectionStrings:PaqueteriaWorker`. Un dry-run es una
 sola llamada; un ciclo destructivo termina con un lote corto o al llegar al tope.
-Los objetos en cuarentena siguen la política de retención del bucket (GATE-007);
-el job no borra objetos.
+El job no borra objetos y el bucket no tiene política de ciclo de vida: los
+objetos en cuarentena que nunca se aceptan se quedan hasta que AI-08 OPS-006
+(RETENTION-DELETIONS-2026-12-26, X10) los borre 7 días después de subidos.
 
 ## Rechazo en el servidor
 

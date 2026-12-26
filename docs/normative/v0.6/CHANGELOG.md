@@ -1,5 +1,30 @@
 # Changelog
 
+## Borrado automático por plazo de retención, contratos (RETENTION-DELETIONS-2026-12-26) — 2026-12-26
+
+- Respuestas literales del project owner (X3 y las rondas de diseño X4-X7, X8-X11 y X12-X15, hechas y contestadas el
+  2026-12-26 con AskUserQuestion), registradas en `decision-log.md` con cada contexto, pregunta, opción y respuesta.
+  Tipo `Security decision`. X12 reemplaza la frase sobre el reloj de las fotos del final de X8-X11.
+- Los plazos de la sección 7 del aviso aprobado (GATE-007-PRIVACY-NOTICE-2026-12-11), que hoy se aplican a mano, se
+  aplicarán en automático (AI-08 OPS-006, `docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`):
+  - el contacto de las ubicaciones (también el de recolección) a los 90 días del fin del envío o de la última actividad
+    de una orden que no termina; el de una cotización sin orden y el de una dirección que nada usa a los 90 días de
+    creadas; queda el texto «Dirección borrada» y el punto pasa al centro de la zona; la huella de la cotización se
+    reemplaza con él;
+  - la descripción de un incidente a los 90 días de cerrarlo;
+  - las fotos a los 330 días de la entrega (o de la cancelación o devolución), para que su copia recuperable de 30 días
+    desaparezca antes de los 12 meses;
+  - las fotos nunca aceptadas de la cuarentena a los 7 días de subidas.
+- Una reclamación o un incidente abiertos solo detienen el borrado. Los plazos son constantes, no ajustes. Cada borrado
+  deja una línea de auditoría por envío sin datos personales, en la misma transacción.
+- Redacción: AI-04 (reglas de `Location` y `Proof`, `privacy_invariants`), AI-24 (sección nueva `privacy_retention`:
+  ajustes, descubrimiento, relojes, bloqueos, pasos, guarda del plazo de las fotos, auditoría, modo conteo, telemetría y
+  rollback) y AI-08 (ítem nuevo OPS-006 y una nota en OPS-003 sobre la cuarentena). AI-06 y AI-18 cambian con las
+  migraciones de OPS-006. Fuera de los contratos se corrigen `docs/legal/reglas-de-retencion-borrador.md` y
+  `docs/development/ops-003-operational-cleanup.md`, que decía que el bucket tenía una política de retención.
+- Ninguna compuerta cambia de estado. No se construye ni se configura nada: el borrado llegará en modo conteo y otro
+  cambio lo encenderá después de revisar los números con el owner. El texto del aviso de privacidad no cambia.
+
 ## Las validaciones rechazan la fila del aviso del 2026-12-11 para lo que deja fuera (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25) — 2026-12-25
 
 - Respuesta literal del project owner (ronda Y, pregunta Y1, hecha y contestada el 2026-12-25 con AskUserQuestion),

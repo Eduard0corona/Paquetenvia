@@ -2,7 +2,7 @@ meta:
   version: '0.6'
   generated: '2026-07-19'
   execution_order: topological by depends_on; P0 before P1
-  item_count: 78
+  item_count: 79
 definition_of_ready:
 - normative inputs identified
 - dependencies DONE
@@ -1266,6 +1266,9 @@ items:
     extension_point: the BFF session purge joins the cleanup executor with its own Custody migration
       (20260927000400_AddBffSessionPurge, security.purge_bff_sessions(integer)) after the Identity lane creates
       identity.bff_sessions (BFF-SESSION-TABLE-SHAPE)
+    quarantine_retention: this job deletes no object; AI-08 OPS-006 (RETENTION-DELETIONS-2026-12-26, X10) deletes the
+      quarantine objects that were never accepted 7 days after upload, which is the retention policy of the criterion
+      below (AI-24 privacy_retention.quarantine)
   acceptance_criteria:
   - expired idempotency keys are deleted in bounded batches
   - expired upload sessions are marked EXPIRED and quarantined objects follow retention policy
@@ -2041,3 +2044,72 @@ items:
   - env001_pilot_guards.py tests
   - Bicep build and what-if
   approval_gate: GATE-004 and GATE-007
+- id: OPS-006
+  decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15)
+  epic: Operations
+  release: MVP-1
+  title: Borrado automático por plazo de retención (aviso de privacidad, sección 7)
+  priority: P1
+  depends_on:
+  - LIF-001
+  - OPS-003
+  - POD-001
+  - INC-001
+  - ADP-001
+  - PRC-001
+  expected_outputs:
+  - part A - the decision-log row, docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md, AI-04 rules and the AI-24
+    privacy_retention contract; nothing built or configured
+  - part B - the Organizations lane step that creates paqueteria_retention_executor and
+    security.list_retention_organizations(uuid,integer) with the AI-18 role, grants and assertions in the same change,
+    the E-002 wiring of the role (migrator lane bridge, ownership bridge, routine map, guards), the Worker job
+    privacy.retention with its settings, telemetry and readiness check, and the incident description step
+  - part C - the Locations lane step (address_ciphertext and pii_key_version nullable, pii_erased_at and
+    locations_pii_erased_check, with the AI-06 DDL and the baseline assertions in the same change), the location contact
+    step, the quote fingerprint step and every read path that must tolerate an erased location
+  - part D - the Custody lane step that creates custody.proof_object_erasures (AI-06 and AI-18 in the same change), the
+    photo step with the order-scoped storage deletion, the quarantine age rule of the validation pass and the photo term
+    guard
+  - part E - PrivacyRetention__Enabled=true and PrivacyRetention__DryRun=true on the pilot Worker, platform-managed in
+    tools/azr-001/env001_pilot_guards.py (guard P19), the photo term guard against the blob soft delete and the runbook;
+    a later change switches dry run off after the counts are reviewed with the owner
+  acceptance_criteria:
+  - 'DECIDED RETENTION-DELETIONS-2026-12-26 (X3 "Borrados automáticos (Recommended)", X4 "Borrar al cumplir plazo
+    (Recommended)", X5 "Cuando ya no cambia (Recommended)", X6 "Borrar a los 90 días (Recommended)", X7 "Centro de la
+    zona (Recommended)", X8 "Borrar a los 11 meses (Recommended)", X9 "Primero solo contar (Recommended)", X10 "A los 7
+    días (Recommended)", X11 "Una línea por envío (Recommended)", X12 "Desde la entrega (Recommended)", X13 "Borrarla
+    también (Recommended)", X14 "Borrar a los 90 días (Recommended)", X15 "Dirección borrada (Recommended)"): the Worker
+    erases the data of section 7 of the approved privacy notice at their term, as AI-24 privacy_retention states; no
+    term is longer than the notice and none is a setting'
+  - the contact data of the locations of an order are erased 90 days after its contact clock (for an order that has not
+    ended, its last activity), those of a quote that never became an order and of a location no quote or order
+    references 90 days after creation; address_summary becomes «Dirección borrada» and point the representative point of
+    the operating zone, else of the service area; city, service area and operating zone stay; the quote input hash is
+    replaced with them
+  - incident descriptions are cleared 90 days after resolved_at
+  - proof objects are deleted 330 days after the photo clock (claim_window_ends_at for CLAIM_RESOLVED, GREATEST(updated_at,
+    finalized_at) for another ended order, the last activity for an order that has not ended); the proof row stays and
+    the deletion is recorded once in custody.proof_object_erasures; the photo term plus the 30 days of blob soft delete
+    plus 5 days is at most 365
+  - quarantine objects that were never accepted are deleted 7 days after upload
+  - an open claim (CLAIM_OPEN) or an open incident (OPEN or INVESTIGATING) only delays an erasure
+  - one audit row per order, quote or location and kind of erasure, without personal data, in the transaction of the
+    erasure; append-only rows never change
+  - each step writes only its own module schema and platform.audit_logs in explicit Worker tenant transactions under RLS;
+    the only cross-tenant step returns organization identifiers; no seventh atomic flow
+  - dry run counts what is due and what comes due within 14 days and changes nothing; while it is on, a due record fails
+    the cycle; the pilot ships with dry run on
+  required_tests:
+  - boundaries at 89, 90 and 91 days (order contact, unused quote, unreferenced location, incident description), 329, 330
+    and 331 days (photos) and 6, 7 and 8 days (quarantine)
+  - each hold, including a location shared by a held record and a due one, and a hold that ends after the term
+  - idempotent second run and two concurrent runs
+  - dry run changes, audits and deletes nothing
+  - tenant isolation between two organizations
+  - audit row content without personal data, rolled back together with the erasure
+  - every read path after an erasure (driver stops, recipient notice panel and sending, recipient call, quote replay,
+    location list, proof download)
+  - lane migrations Up, Down and Up again on PostgreSQL, Down refusing while erased data or erasure records exist
+  - privilege catalog assertions of the discovery role and function
+  - pilot static guard - the PrivacyRetention settings and the photo term
+  approval_gate: owner_technology_operations

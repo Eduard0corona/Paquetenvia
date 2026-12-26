@@ -1,0 +1,192 @@
+# ADR-OPS-006: borrado automático por plazo de retención
+
+- Estado: aceptado (RETENTION-DELETIONS-2026-12-26)
+- Fecha: 2026-12-26
+- Alcance: Worker, rol de base de datos para el descubrimiento, módulos Locations, Pricing, Incidents y Custody,
+  almacenamiento de fotos; AI-08 OPS-006
+
+## Contexto
+
+La sección 7 del aviso de privacidad aprobado (`docs/legal/aviso-de-privacidad.md`,
+GATE-007-PRIVACY-NOTICE-2026-12-11) promete plazos de conservación: el nombre, teléfono, correo, dirección, referencias
+y punto en el mapa "del destinatario o contacto" hasta "90 días después de que termina el envío"; las fotografías de
+recolección, entrega e intento fallido hasta "12 meses después del envío, o hasta resolver una reclamación si dura más";
+la descripción de incidentes hasta "90 días después de cerrar el incidente". Esa decisión aprobó los plazos y dijo que
+los borrados se harían a mano mientras no existieran. Ningún proceso los hace hoy: OPS-003 purga llaves de
+idempotencia, sesiones de carga y sesiones de inicio de sesión, y OPS-004 purga el outbox.
+
+El project owner decidió construirlos (X3, "Borrados automáticos (Recommended)") y contestó el diseño en tres rondas
+(X4 a X15). La fila RETENTION-DELETIONS-2026-12-26 del decision log copia las preguntas y respuestas literales. Las
+respuestas, en resumen:
+
+- X4: se borra al cumplir el plazo. El único "bloqueo" es una reclamación abierta o un incidente abierto.
+- X5: el envío termina cuando la orden ya no puede cambiar.
+- X6: cotizaciones sin orden y órdenes atoradas pierden el contacto a los 90 días.
+- X7: queda el centro de la zona en lugar del punto; la ciudad y la zona se conservan.
+- X8: las fotos se borran a los 11 meses (330 días), para que la copia recuperable de Azure (30 días) desaparezca antes
+  de los 12.
+- X9: primero solo contar.
+- X10: la cuarentena se borra a los 7 días.
+- X11: una línea de auditoría por envío.
+- X12: las fotos se cuentan desde la entrega.
+- X13: la huella de la cotización también se borra.
+- X14: las direcciones sueltas de la API se borran a los 90 días.
+- X15: el texto fijo es «Dirección borrada».
+
+Restricciones que la solución debe respetar:
+
+- El Worker es `NOBYPASSRLS` y las tablas aplican `FORCE ROW LEVEL SECURITY`: sin contexto tenant no ve nada
+  (ADR-025).
+- Todo acceso elevado exige función, consumidor y ADR específicos (ADR-025, ADR-034, AI-13 §14).
+- Cada módulo escribe solo su esquema. Solo existen los seis flujos atómicos de AI-13 §4.
+- La auditoría va en la misma transacción que el cambio. `custody.proofs` y `platform.audit_logs` son de solo
+  inserción.
+- No puede haber datos personales en logs ni en telemetría.
+- `locations.locations.address_ciphertext`, `pii_key_version` y `point` no aceptan `NULL` (AI-06).
+- El borrado temporal de Blob es de 30 días (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guarda P12).
+
+## Decisión
+
+1. **Un solo paso entre tenants.** Nuevo rol `paqueteria_retention_executor NOLOGIN BYPASSRLS`, dueño solo de
+   `security.list_retention_organizations(uuid, integer)`.
+   - La función es `STABLE SECURITY DEFINER`, con `search_path=pg_catalog, organizations, pg_temp`, sin SQL dinámico y
+     sin escrituras. `EXECUTE` está revocado a `PUBLIC` y concedido solo a `paqueteria_worker`.
+   - El rol tiene `USAGE` en `organizations` y `SELECT (id)` sobre `organizations.organizations`, y nada más.
+   - Devuelve solo identificadores de organización, de cualquier estado, en orden ascendente, estrictamente después de
+     un cursor y con un límite de 1 a 1000.
+   - La instala el lane Organizations, cuyo puente E-002 ya existe.
+   - No se filtran las organizaciones que tienen datos vencidos. Filtrar exigiría que el rol leyera columnas de cinco
+     esquemas; recorrer todas cuesta una transacción vacía por organización y paso cada hora.
+2. **Un job, pasos por módulo.** El job `privacy.retention` del Worker corre detrás de `IJobScheduler` (ADR-034), con
+   un intervalo de una hora por omisión (de 60 a 3600 segundos), y está apagado por omisión.
+   - Por cada página de organizaciones ejecuta, en orden, los pasos que registra cada módulo: descripciones de
+     incidentes (Incidents), contacto de las ubicaciones (Locations), huella de la cotización (Pricing) y objetos de
+     las fotos (Custody).
+   - Cada paso usa transacciones tenant explícitas de su propio módulo: `BEGIN`, `set_config(..., true)` con solo esa
+     organización en `app.current_org_ids` como `uuid[]`, `SET LOCAL ROLE paqueteria_worker`.
+   - Cada paso escribe solo su esquema y `platform.audit_logs`. Lee otros esquemas y bloquea `FOR SHARE`, en su propia
+     sentencia, las órdenes de sus candidatos; después vuelve a evaluar el predicado. No es un flujo atómico nuevo.
+3. **Relojes y bloqueos.** Hay un solo texto SQL para todos los pasos (una constante en
+   `Paqueteria.Infrastructure`).
+   - **Orden terminada:** está en `CLAIM_RESOLVED`, `RETURNED` o `CANCELLED`, o en `CLOSED` con `finalized_at`.
+     LIF-001 lo escribe cuando vence `claim_window_ends_at`; `CLAIM_RESOLVED` lo escribe al resolver.
+   - **Reloj del contacto:** `GREATEST(updated_at, finalized_at, el último created_at o resolved_at de sus
+     incidentes)`. En una orden que no ha terminado es su última actividad (X6). Solo las transiciones de estado
+     escriben `updated_at`.
+   - **Reloj de las fotos (X12):** en una orden terminada, `claim_window_ends_at` si está en `CLAIM_RESOLVED` y
+     `GREATEST(updated_at, finalized_at)` en otro caso. En una orden que no ha terminado, su última actividad.
+   - **Cotización sin orden:** su `created_at`. **Ubicación que nada referencia:** su `created_at`.
+   - **Bloqueo:** la orden está en `CLAIM_OPEN` o tiene un incidente `OPEN` o `INVESTIGATING`. Mientras dura, los datos
+     se conservan sin usarse. Solo retrasa el borrado, que corre en el primer ciclo en que el plazo pasó y no hay
+     bloqueo. Al terminar no suma tiempo: no hay estado oculto ni segundo temporizador (X4).
+4. **Qué se borra.** Los plazos son constantes del código, nunca ajustes; ninguno rebasa el aviso.
+   - **Contacto (90 días).** Se borran las ubicaciones de origen y de destino de una orden, las de una cotización sin
+     orden y las que nada referencia. Si una ubicación es compartida, se borra solo cuando todos sus registros vencieron
+     y ninguno está bloqueado.
+     - Quedan en `NULL` la dirección con sus referencias, el nombre, el teléfono, el correo, las copias para avisos y
+       las dos versiones de llave.
+     - `address_summary` pasa a «Dirección borrada» y `point` a `ST_PointOnSurface` de la zona de operación, o del área
+       de servicio si no hay zona. La ciudad, el área y la zona se conservan, y `pii_erased_at` marca el borrado.
+     - Una fila borrada no vuelve a cambiar.
+     - Es borrado criptográfico por valor: la llave de datos viaja dentro del valor cifrado (ADP-001).
+     - AI-06 cambia con el lane Locations: dirección y llave aceptan `NULL`, más `pii_erased_at` y una restricción que
+       solo admite "con datos" o "borrada".
+   - **Huella de la cotización (90 días).** `pricing.quotes.input_hash` se reemplaza por un valor fijo cuando las dos
+     ubicaciones de su cotización ya se borraron. Nada la lee después de crear la cotización.
+   - **Descripción de incidentes (90 días después de `resolved_at`).** `description_ciphertext` y su llave quedan en
+     `NULL`. Las columnas ya aceptan `NULL`.
+   - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
+     `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
+     - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
+       `custody.proof_object_erasures`.
+     - Por orden, una transacción toma un candado consultivo y la orden `FOR SHARE`, vuelve a evaluar, borra los
+       objetos, inserta las constancias con `ON CONFLICT DO NOTHING` y escribe la auditoría.
+     - Nunca se escribe una constancia sin un borrado real.
+     - Guarda: 330 días + 30 de borrado temporal + 5 de margen ≤ 365. Un plazo de "11 meses" de calendario la rompe en
+       algunas fechas: si empieza el 15 de marzo, 11 meses más 30 días terminan el 17 de marzo siguiente, dos días
+       después de los 12 meses.
+   - **Cuarentena (7 días).** En la pasada de validación del Worker, antes de leer los metadatos firmados, un objeto con
+     7 días o más desde su última escritura se cuenta y, fuera del modo conteo, se borra.
+     - Sin fecha no se borra. Ningún objeto de esa edad puede aceptarse ya: finalizar después de 72 horas es
+       `OFFLINE_OPERATION_EXPIRED`.
+     - Solo telemetría, sin auditoría.
+5. **Constancia (X11).** Cada borrado escribe una fila de `platform.audit_logs` por orden, cotización o ubicación y por
+   tipo de borrado, en la misma transacción, con `actor_id` nulo.
+   - Acciones: `privacy.retention.contact_erased`, `privacy.retention.incident_descriptions_erased` y
+     `privacy.retention.photos_erased`.
+   - La carga lleva la decisión, la regla (`SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` o
+     `INCIDENT_CLOSED`), el plazo, el reloj y los códigos de lo borrado. Nunca lleva valores, textos ni llaves de
+     objeto.
+6. **Modo conteo (X9).** `PrivacyRetention:DryRun` vale `true` por omisión.
+   - Cuenta lo vencido y lo que vence en 14 días, sin cambiar, auditar ni borrar nada.
+   - Mientras está encendido, un registro de contacto, cotización, incidente o foto ya vencido deja el ciclo como
+     fallido (`DRY_RUN_RECORDS_DUE`, alerta OBS-002). La cuarentena no lo hace.
+   - El piloto arranca así. Un cambio posterior apaga el modo conteo cuando el owner revisa los números.
+
+## Consecuencias
+
+- Los plazos del aviso se cumplen sin trabajo manual una vez apagado el modo conteo. Mientras siga encendido, un dato
+  vencido dispara la alerta: el modo conteo no puede conservar datos en silencio más tiempo del que dice el aviso.
+- **Lecturas que deben tolerar una ubicación borrada:**
+  - paradas del repartidor: la parada se lista sin detalles;
+  - panel de avisos al destinatario;
+  - llamada enmascarada al destinatario;
+  - lector de PII de ubicaciones;
+  - reproducción de una cotización con la misma llave: falla cerrada;
+  - lista de ubicaciones: devuelve el texto fijo y el punto de la zona;
+  - descarga interna de una foto borrada: se trata como inexistente.
+
+  Una orden atorada que se reactive después del borrado sigue su curso sin dirección (X6).
+- Idempotencia: cada borrado depende de que el dato siga presente, así que otra pasada u otro Worker no cambian ni
+  auditan nada dos veces. Una restauración a un punto en el tiempo devuelve los valores borrados de los últimos 14 días
+  (el aviso cubre esos respaldos) y el siguiente ciclo los vuelve a borrar. Una foto con constancia de borrado no debe
+  recuperarse del borrado temporal de Blob.
+- Un error en una organización o un paso se revierte, no detiene a los demás y deja el ciclo como fallido (alerta
+  OBS-002).
+- La telemetría (`Paquetenvia.Privacy.Retention`) solo cuenta; no lleva identificadores ni datos personales.
+- `orders.orders.archived_at` sigue sin usarse: la marca del borrado es `pii_erased_at` de cada ubicación.
+
+## Alternativas descartadas
+
+- **Ocultar y borrar después (X4, "Ocultar y borrar después").** El owner eligió borrar al cumplir el plazo.
+- **Una función de descubrimiento filtrada por módulo.** Exige permisos de lectura entre esquemas para tres roles y
+  puentes E-002 nuevos en los lanes Locations e Incidents.
+- **Política de ciclo de vida de Azure para fotos y cuarentena.** No conoce el fin del envío ni los bloqueos, no tiene
+  modo conteo, corre una vez al día y no existe en S3 ni en local. Las etiquetas de índice que haría falta escribir
+  están prohibidas (ADP-001).
+- **El outbox como temporizador.** ADR-034 lo descarta.
+- **Plazos configurables.** Un ajuste podría alargar un plazo más allá del aviso.
+- **Contar las fotos desde que la orden ya no cambia (X12, "Desde que ya no cambia").** Una reclamación larga dejaría
+  las fotos más de 12 meses desde la entrega.
+- **Un valor neutro sin cambiar el esquema** (cifrar texto vacío y conservar la llave). Deja una llave y un cifrado sin
+  contenido real y no distingue una fila borrada de una vacía.
+
+## Riesgos residuales (fuera de este alcance)
+
+- **Ubicaciones reutilizadas.** El identificador de las ubicaciones de una cotización se deriva de la organización, la
+  llave de idempotencia y el rol. Si una llave se reutiliza después de la purga de 72 horas, la cotización nueva apunta
+  a las ubicaciones de la anterior. El owner lo decidirá como tarea aparte. Este diseño lo tolera: borra por ubicación,
+  y una ubicación borrada falla cerrada.
+- **`custody.proofs.captured_point`.** La API lo acepta aunque la app del repartidor no lo envía, y quedaría en claro en
+  una fila de solo inserción.
+- **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y
+  `orders.package_items.description` pueden contener nombres; el filtro actúa por nombre de campo.
+- **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.
+
+## Despliegue y rollback
+
+- Por partes (AI-08 OPS-006):
+  - A: contratos;
+  - B: rol, función, job y paso de incidentes;
+  - C: Locations y Pricing;
+  - D: Custody;
+  - E: ajustes del piloto en modo conteo;
+  - después, el cambio que apaga el modo conteo.
+- AI-06 y AI-18 cambian con cada migración y sus aserciones de línea base.
+- Azure: si la base del piloto ya existe cuando llegue la parte B, un administrador crea
+  `paqueteria_retention_executor NOLOGIN BYPASSRLS` con `SET` para el rol de despliegue antes de que corra el lane
+  Organizations. Es lo mismo que con el ejecutor del cierre automático. Sin eso, el puente E-002 se detiene con
+  `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` antes de escribir nada.
+- Rollback operativo: `PrivacyRetention:Enabled=false` y reiniciar el Worker. Para que la base deje de exponer el
+  descubrimiento: `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM
+  paqueteria_worker;`. Lo borrado queda borrado.
