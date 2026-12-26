@@ -148,6 +148,16 @@ public static class E002RoutineMap
     ];
 
     /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): installed by the Organizations lane migration
+    /// 20261226000100_AddPrivacyRetentionDiscovery, owned by paqueteria_retention_executor and executable only by
+    /// paqueteria_worker.
+    /// </summary>
+    private static readonly E002RoutineEntry[] PrivacyRetentionEntries =
+    [
+        new("security.list_retention_organizations(uuid,integer)", "paqueteria_retention_executor", ["paqueteria_worker"]),
+    ];
+
+    /// <summary>
     /// RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12: the Notifications lane migration
     /// 20261012000100_AddRealtimeDispatcherRole adds <c>paqueteria_realtime</c> as a grantee of exactly these six
     /// lease-token routines (REALTIME business lane and location lane); it installs no routine.
@@ -236,6 +246,7 @@ public static class E002RoutineMap
             Mdm001Entries.Length != 1 || Mdm001Entries.Sum(entry => 1 + entry.Grantees.Count) != 2 ||
             OperatorOutboxEntries.Length != 2 || OperatorOutboxEntries.Sum(entry => 1 + entry.Grantees.Count) != 4 ||
             OrderAutoCloseEntries.Length != 1 || OrderAutoCloseEntries.Sum(entry => 1 + entry.Grantees.Count) != 2 ||
+            PrivacyRetentionEntries.Length != 1 || PrivacyRetentionEntries.Sum(entry => 1 + entry.Grantees.Count) != 2 ||
             RecipientNoticeEntries.Length != 4 || RecipientNoticeEntries.Sum(entry => 1 + entry.Grantees.Count) != 8 ||
             RecipientNoticeCountEntries.Length != 1 || RecipientNoticeCountEntries.Sum(entry => 1 + entry.Grantees.Count) != 2 ||
             RecipientNoticeReceiptEntries.Length != 5 || RecipientNoticeReceiptEntries.Sum(entry => 1 + entry.Grantees.Count) != 10 ||
@@ -263,7 +274,8 @@ public static class E002RoutineMap
         bool realtimeDispatcherApplied = false,
         bool recipientNoticeLaneApplied = false,
         bool recipientNoticeCountsApplied = false,
-        bool recipientNoticeReceiptsApplied = false)
+        bool recipientNoticeReceiptsApplied = false,
+        bool privacyRetentionApplied = false)
     {
         IReadOnlyList<E002RoutineEntry> entries = state switch
         {
@@ -320,6 +332,11 @@ public static class E002RoutineMap
         if (orderAutoCloseApplied)
         {
             selected = selected.Concat(OrderAutoCloseEntries);
+        }
+
+        if (privacyRetentionApplied)
+        {
+            selected = selected.Concat(PrivacyRetentionEntries);
         }
 
         if (recipientNoticeLaneApplied)
@@ -388,7 +405,8 @@ public static class E002RoutineMap
         bool realtimeDispatcherApplied = false,
         bool recipientNoticeLaneApplied = false,
         bool recipientNoticeCountsApplied = false,
-        bool recipientNoticeReceiptsApplied = false)
+        bool recipientNoticeReceiptsApplied = false,
+        bool privacyRetentionApplied = false)
     {
         var prefix = state switch
         {
@@ -412,6 +430,7 @@ public static class E002RoutineMap
             (recipientNoticeLaneApplied ? "_PLUS_NTFRECIPIENT" : string.Empty) +
             (recipientNoticeCountsApplied ? "_PLUS_NTFCAPS" : string.Empty) +
             (recipientNoticeReceiptsApplied ? "_PLUS_NTFRECEIPTS" : string.Empty) +
+            (privacyRetentionApplied ? "_PLUS_PRIVRETENTION" : string.Empty) +
             "_V1";
     }
 }

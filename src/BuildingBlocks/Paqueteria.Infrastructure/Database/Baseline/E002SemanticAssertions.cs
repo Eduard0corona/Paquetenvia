@@ -83,6 +83,8 @@ public sealed class E002SemanticAssertions
             .IsRecipientNoticeCountsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         var recipientNoticeReceiptsApplied = await E002NotificationStateReader
             .IsRecipientNoticeReceiptsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        var privacyRetentionApplied = await E002PrivacyRetentionStateReader
+            .IsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         // NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25: the receipts step grants its executor USAGE on notifications and on
         // security, so both schema ACLs are re-read with it.
         await AssertSchemaAclAsync(connection, transaction, "notifications",
@@ -96,7 +98,7 @@ public sealed class E002SemanticAssertions
             connection, transaction, mapState, lif001Applied, dispatchLaneApplied, ops003Applied, reg001Applied,
             bffSessionApplied, bffPurgeApplied, reg002Applied, mdm001Applied, operatorOutboxApplied,
             orderAutoCloseApplied, realtimeDispatcherApplied, recipientNoticeLaneApplied, recipientNoticeCountsApplied,
-            recipientNoticeReceiptsApplied, violations, cancellationToken)
+            recipientNoticeReceiptsApplied, privacyRetentionApplied, violations, cancellationToken)
             .ConfigureAwait(false);
         await AssertSecurityDefinerAsync(connection, transaction, violations, cancellationToken).ConfigureAwait(false);
         if (violations.Count != 0)
@@ -109,7 +111,8 @@ public sealed class E002SemanticAssertions
             E002RoutineMap.Name(
                 mapState, lif001Applied, dispatchLaneApplied, ops003Applied, reg001Applied, bffSessionApplied, bffPurgeApplied,
                 reg002Applied, mdm001Applied, operatorOutboxApplied, orderAutoCloseApplied, realtimeDispatcherApplied,
-                recipientNoticeLaneApplied, recipientNoticeCountsApplied, recipientNoticeReceiptsApplied),
+                recipientNoticeLaneApplied, recipientNoticeCountsApplied, recipientNoticeReceiptsApplied,
+                privacyRetentionApplied),
             identities,
             aclRows);
     }
@@ -145,6 +148,8 @@ public sealed class E002SemanticAssertions
             .IsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         var orderAutoCloseApplied = await E002OrderAutoCloseStateReader
             .IsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        var privacyRetentionApplied = await E002PrivacyRetentionStateReader
+            .IsAppliedAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         // D8-OUTBOX-LANE-DISPATCH: the NTF-001 target is asserted when its own history row is written,
         // before the later DISPATCH lane migration of the same lane has run.
         // RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12: likewise before the realtime dispatcher role grants, and
@@ -153,7 +158,7 @@ public sealed class E002SemanticAssertions
             lif001Applied, dispatchLaneApplied: false, ops003Applied, reg001Applied, bffSessionApplied, bffPurgeApplied,
             reg002Applied, mdm001Applied, operatorOutboxApplied, orderAutoCloseApplied, realtimeDispatcherApplied: false,
             recipientNoticeLaneApplied: false, recipientNoticeCountsApplied: false, recipientNoticeReceiptsApplied: false,
-            violations, cancellationToken)
+            privacyRetentionApplied, violations, cancellationToken)
             .ConfigureAwait(false);
         if (violations.Count != 0)
         {
@@ -383,13 +388,14 @@ public sealed class E002SemanticAssertions
         bool lif001Applied, bool dispatchLaneApplied, bool ops003Applied, bool reg001Applied, bool bffSessionApplied,
         bool bffPurgeApplied, bool reg002Applied, bool mdm001Applied, bool operatorOutboxApplied,
         bool orderAutoCloseApplied, bool realtimeDispatcherApplied, bool recipientNoticeLaneApplied,
-        bool recipientNoticeCountsApplied, bool recipientNoticeReceiptsApplied,
+        bool recipientNoticeCountsApplied, bool recipientNoticeReceiptsApplied, bool privacyRetentionApplied,
         ICollection<string> violations, CancellationToken cancellationToken)
     {
         var map = E002RoutineMap.Select(
             mapState, lif001Applied, dispatchLaneApplied, ops003Applied, reg001Applied, bffSessionApplied, bffPurgeApplied,
             reg002Applied, mdm001Applied, operatorOutboxApplied, orderAutoCloseApplied, realtimeDispatcherApplied,
-            recipientNoticeLaneApplied, recipientNoticeCountsApplied, recipientNoticeReceiptsApplied);
+            recipientNoticeLaneApplied, recipientNoticeCountsApplied, recipientNoticeReceiptsApplied,
+            privacyRetentionApplied);
         var expectedOids = new HashSet<uint>();
         var totalRows = 0;
         foreach (var routine in map)

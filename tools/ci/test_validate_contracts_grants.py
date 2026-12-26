@@ -94,6 +94,48 @@ class ExecutorGrantRuleTests(unittest.TestCase):
             any("differ from the contract" in error for error in self.validator.executor_grant_errors(missing))
         )
 
+    def test_retention_executor_contract_holds_and_any_widening_fails(self) -> None:
+        """RETENTION-DELETIONS-2026-12-26: one column read, no write, no membership, lane-granted function."""
+        self.assertEqual([], self.validator.retention_errors(self.role_sql))
+        for widening in [
+            "GRANT SELECT (status) ON organizations.organizations TO paqueteria_retention_executor;",
+            "GRANT SELECT ON organizations.organizations TO paqueteria_retention_executor;",
+            "GRANT UPDATE (id) ON organizations.organizations TO paqueteria_retention_executor;",
+            "GRANT DELETE ON locations.locations TO paqueteria_retention_executor;",
+            "GRANT SELECT ON orders.orders TO paqueteria_app, paqueteria_retention_executor;",
+            "GRANT USAGE ON SCHEMA security TO paqueteria_retention_executor;",
+            "GRANT paqueteria_retention_executor TO paqueteria_worker;",
+            "GRANT EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) TO paqueteria_app;",
+        ]:
+            with self.subTest(widening=widening):
+                widened = self.role_sql + "\n" + widening + "\n"
+                self.assertTrue(
+                    self.validator.executor_grant_errors(widened)
+                    or self.validator.retention_errors(widened)
+                )
+        missing = self.role_sql.replace(
+            "GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executor;", ""
+        )
+        self.assertNotEqual(missing, self.role_sql)
+        self.assertTrue(
+            any("differ from the contract" in error for error in self.validator.executor_grant_errors(missing))
+        )
+        unrevoked = self.role_sql.replace(
+            "REVOKE paqueteria_retention_executor FROM paqueteria_app, paqueteria_worker, paqueteria_realtime;",
+            "REVOKE paqueteria_retention_executor FROM paqueteria_app, paqueteria_worker;",
+        )
+        self.assertNotEqual(unrevoked, self.role_sql)
+        self.assertTrue(self.validator.retention_errors(unrevoked))
+        login = self.role_sql.replace(
+            "CREATE ROLE paqueteria_retention_executor NOLOGIN BYPASSRLS;",
+            "CREATE ROLE paqueteria_retention_executor LOGIN BYPASSRLS;",
+        )
+        self.assertNotEqual(login, self.role_sql)
+        self.assertTrue(self.validator.retention_errors(login))
+        commented = self.role_sql + "\n-- GRANT SELECT ON orders.orders TO paqueteria_retention_executor;\n"
+        self.assertEqual([], self.validator.retention_errors(commented))
+        self.assertEqual([], self.validator.executor_grant_errors(commented))
+
     def test_realtime_dispatcher_role_contract_holds_and_any_baseline_grant_fails(self) -> None:
         """RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12: NOLOGIN NOBYPASSRLS, no AI-18 grant, never a group member."""
         self.assertEqual([], self.validator.realtime_dispatcher_errors(self.role_sql))

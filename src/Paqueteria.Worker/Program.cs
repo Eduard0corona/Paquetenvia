@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Custody.Infrastructure;
 using Dispatch.Infrastructure.Lifecycle;
+using Incidents.Infrastructure;
 using Identity.Infrastructure.Notifications;
 using Locations.Infrastructure.RecipientNotices;
 using Notifications.Infrastructure;
@@ -13,6 +14,7 @@ using Paqueteria.Infrastructure.Cloud;
 using Paqueteria.Infrastructure.DataProtection;
 using Paqueteria.Infrastructure.Messaging;
 using Paqueteria.Infrastructure.Observability;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Hosting.Observability;
 
 // OBS-003: before anything builds an HTTP handler, so no inbound or outbound trace header is ever honored or sent.
@@ -51,6 +53,10 @@ builder.Services.AddOrdersClaimWindowFinalization(builder.Configuration);
 builder.Services.AddOrdersAutoClose(builder.Configuration);
 builder.Services.AddDispatchAssignmentLifecycleWorker(builder.Configuration);
 builder.Services.AddCustodyOperationalCleanup(builder.Configuration);
+// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the privacy.retention job and its steps; off unless
+// PrivacyRetention:Enabled, and it only counts while PrivacyRetention:DryRun is on (the default).
+builder.Services.AddPrivacyRetention(builder.Configuration);
+builder.Services.AddIncidentsPrivacyRetention(builder.Configuration);
 builder.Services
     .AddHealthChecks()
     .AddCheck("process", () => HealthCheckResult.Healthy(), tags: ["live"]);

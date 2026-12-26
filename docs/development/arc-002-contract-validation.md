@@ -27,7 +27,7 @@ and `CHECKSUMS_SHA256.txt`):
 
 ```text
 AI-06  61bb933752da93c6317ef642aedc18fc6a89eb639a5aef84795cb4299d535082
-AI-18  3f9d0c0efc6a84037424c5cd9e0b7ec5d5d96f090cc5dff9a0a2cda5837ccfcf
+AI-18  d2cb9ae7d3fa6243e4b86cb7235ec2eaae194ac70a037ce3eecc9cb17bb819b2
 ```
 
 The original ARC-002 run validated the earlier revisions (AI-06 `c7681336…`,

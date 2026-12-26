@@ -43,8 +43,8 @@ internal sealed class ModuleMigrationCoordinator
     [
         ("Identity", "__ef_migrations_history_identity", AddBffSessionStore.MigrationId,
             "src/Modules/Identity/Identity.Infrastructure/Persistence/Migrations/20260927000400_AddBffSessionStore.cs"),
-        ("Organizations", "__ef_migrations_history_organizations", VersionDispatchPoliciesPerOrganization.MigrationId,
-            "src/Modules/Organizations/Organizations.Infrastructure/Persistence/Migrations/20261002000100_VersionDispatchPoliciesPerOrganization.cs"),
+        ("Organizations", "__ef_migrations_history_organizations", AddPrivacyRetentionDiscovery.MigrationId,
+            "src/Modules/Organizations/Organizations.Infrastructure/Persistence/Migrations/20261226000100_AddPrivacyRetentionDiscovery.cs"),
         ("Locations", "__ef_migrations_history_locations", AddRecipientNoticeContact.MigrationId,
             "src/Modules/Locations/Locations.Infrastructure/Persistence/Migrations/20261020000100_AddRecipientNoticeContact.cs"),
         ("Drivers", "__ef_migrations_history_drivers", AddInPersonDriverDocuments.MigrationId,
@@ -137,11 +137,11 @@ internal sealed class ModuleMigrationCoordinator
                     !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
                     !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
                     !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal),
-                // POLICY-VERSIONS-PER-ORG-2026-10-02: the lane's latest migration only adds the two per-organization
-                // policy version columns and their format checks (or adopts the AI-06 ones) without rewriting a
-                // row; its rollback refuses while any organization left the starting version. REG-001 and REG-002
-                // are verified below with their own rules.
-                "Organizations" => IsOrganizationPolicyVersionsSource(source),
+                // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the lane's latest step only adds the retention
+                // executor, its one column grant and its read-only organization discovery function; its rollback drops
+                // exactly that function. POLICY-VERSIONS-PER-ORG-2026-10-02, REG-001 and REG-002 are verified below with
+                // their own rules.
+                "Organizations" => IsPrivacyRetentionDiscoverySource(source),
                 // OBS-003-OUTBOX-TRACE-CONTEXT-2026-10-13: the lane's latest migration only adds the nullable
                 // trace_parent column and its check to both outbox tables, one executor column grant and the operator
                 // outbox definer body derived from the published one; its rollback, refused while the Notifications
@@ -242,6 +242,11 @@ internal sealed class ModuleMigrationCoordinator
             AddOperationalCleanupExecutor.MigrationId,
             "src/Modules/Custody/Custody.Infrastructure/Persistence/Migrations/20260927000100_AddOperationalCleanupExecutor.cs",
             "OPS003_SCHEMA_DOWNGRADE_NOT_SUPPORTED");
+        VerifyOrganizationsSource(
+            root,
+            VersionDispatchPoliciesPerOrganization.MigrationId,
+            "src/Modules/Organizations/Organizations.Infrastructure/Persistence/Migrations/20261002000100_VersionDispatchPoliciesPerOrganization.cs",
+            IsOrganizationPolicyVersionsSource);
         VerifyOrganizationsSource(
             root,
             AddPendingMemberships.MigrationId,
@@ -634,6 +639,7 @@ internal sealed class ModuleMigrationCoordinator
                     AddSelfServiceRegistration.MigrationId,
                     AddPendingMemberships.MigrationId,
                     VersionDispatchPoliciesPerOrganization.MigrationId,
+                    AddPrivacyRetentionDiscovery.MigrationId,
                 ],
             "Incidents" =>
                 [
@@ -1319,6 +1325,27 @@ internal sealed class ModuleMigrationCoordinator
         !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
         !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
 
+    /// <summary>RETENTION-DELETIONS-2026-12-26: only the retention executor, its one column grant and its read-only
+    /// organization discovery function; the rollback drops exactly that function and nothing else.</summary>
+    private static bool IsPrivacyRetentionDiscoverySource(string source) =>
+        source.Contains(AddPrivacyRetentionDiscovery.DecisionId, StringComparison.Ordinal) &&
+        source.Contains("DROP FUNCTION IF EXISTS {{FunctionSignature}};", StringComparison.Ordinal) &&
+        source.Split("DROP FUNCTION", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains(AddPrivacyRetentionDiscovery.LimitOutOfRange, StringComparison.Ordinal) &&
+        !source.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP COLUMN", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("ROW LEVEL SECURITY;", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("INSERT INTO", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("UPDATE organizations", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
+
     /// <summary>INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11: one nullability change on incidents.incidents and a
     /// rollback that restores NOT NULL or refuses while any incident leaves its next action to dispatch; no row,
     /// grant, policy, trigger, check or other object is added, dropped or rewritten.</summary>
@@ -1577,6 +1604,14 @@ internal sealed class ModuleMigrationCoordinator
         }
     }
 
+    /// <summary>
+    /// The privileged roles the Organizations lane hands a function to: REG-001/REG-002 and RETENTION-DELETIONS-2026-12-26
+    /// (AI-08 OPS-006). On a populated Azure installation that predates the retention executor, an administrator creates
+    /// it (NOLOGIN BYPASSRLS) with SET for the deployment role first; until then the bridge stops before writing anything.
+    /// </summary>
+    private static readonly string[] OrganizationsLaneExecutors =
+        ["paqueteria_registration_executor", "paqueteria_retention_executor"];
+
     private static async Task MigrateOrganizationsAsync(string connectionString, CancellationToken cancellationToken,
         bool azureOwnershipBridge)
     {
@@ -1598,6 +1633,8 @@ internal sealed class ModuleMigrationCoordinator
             await using var verification = await connection.BeginTransactionAsync(cancellationToken);
             await DatabaseBaselineAssertions.AssertRegistrationExecutorInstalledAsync(
                 connection, verification, cancellationToken);
+            await DatabaseBaselineAssertions.AssertRetentionExecutorInstalledAsync(
+                connection, verification, cancellationToken);
             await verification.RollbackAsync(cancellationToken);
             return;
         }
@@ -1605,6 +1642,8 @@ internal sealed class ModuleMigrationCoordinator
         // E-002/REG-001/REG-002: transferring the nine registration functions to the registration executor as a
         // non-superuser needs SET on the executor and a transaction-scoped CREATE on schema security,
         // exactly like the Custody OPS-003 bridge; nothing else is granted and nothing survives the commit.
+        // RETENTION-DELETIONS-2026-12-26: the same lane hands security.list_retention_organizations(uuid,integer) to the
+        // retention executor, so both executors pass the same gate and receive the same temporary CREATE.
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var stage = "lock";
         try
@@ -1616,39 +1655,45 @@ internal sealed class ModuleMigrationCoordinator
                 await advisory.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            stage = "capability-gate";
-            await using (var capability = new NpgsqlCommand("""
-                SELECT pg_catalog.to_regrole('paqueteria_registration_executor') IS NOT NULL
-                   AND pg_catalog.pg_has_role(session_user,'paqueteria_registration_executor','SET')
-                """, connection, transaction))
+            foreach (var executor in OrganizationsLaneExecutors)
             {
-                if (await capability.ExecuteScalarAsync(cancellationToken) is not true)
+                stage = "capability-gate";
+                await using (var capability = new NpgsqlCommand("""
+                    SELECT pg_catalog.to_regrole(@role) IS NOT NULL
+                       AND pg_catalog.pg_has_role(session_user,@role,'SET')
+                    """, connection, transaction))
                 {
-                    throw new InvalidOperationException(
-                        "E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles=paqueteria_registration_executor; STOP_FOR_CONTRACT_REVIEW");
+                    capability.Parameters.AddWithValue("role", executor);
+                    if (await capability.ExecuteScalarAsync(cancellationToken) is not true)
+                    {
+                        throw new InvalidOperationException(
+                            $"E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles={executor}; STOP_FOR_CONTRACT_REVIEW");
+                    }
                 }
-            }
 
-            stage = "create-prestate";
-            await using (var prestate = new NpgsqlCommand(
-                "SELECT pg_catalog.has_schema_privilege('paqueteria_registration_executor','security','CREATE')",
-                connection, transaction))
-            {
-                if (await prestate.ExecuteScalarAsync(cancellationToken) is true)
+                stage = "create-prestate";
+                await using (var prestate = new NpgsqlCommand(
+                    "SELECT pg_catalog.has_schema_privilege(@role,'security','CREATE')",
+                    connection, transaction))
                 {
-                    throw new InvalidOperationException(
-                        "E002_CREATE_PRESTATE_PRESENT role=paqueteria_registration_executor schema=security; STOP_FOR_CONTRACT_REVIEW");
+                    prestate.Parameters.AddWithValue("role", executor);
+                    if (await prestate.ExecuteScalarAsync(cancellationToken) is true)
+                    {
+                        throw new InvalidOperationException(
+                            $"E002_CREATE_PRESTATE_PRESENT role={executor} schema=security; STOP_FOR_CONTRACT_REVIEW");
+                    }
                 }
             }
 
             stage = "grant-temporary-create";
             await using (var grant = new NpgsqlCommand(
-                "GRANT CREATE ON SCHEMA security TO paqueteria_registration_executor", connection, transaction))
+                "GRANT CREATE ON SCHEMA security TO paqueteria_registration_executor, paqueteria_retention_executor",
+                connection, transaction))
             {
                 await grant.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            stage = "reg001-ef-migration";
+            stage = "organizations-lane-ef-migration";
             await using (var context = new OrganizationsDbContext(options, new TenantDatabaseExecutionState()))
             {
                 await using (var historyExists = new NpgsqlCommand(
@@ -1671,7 +1716,7 @@ internal sealed class ModuleMigrationCoordinator
             stage = "revoke-temporary-create";
             await using (var revoke = new NpgsqlCommand("""
                 SET LOCAL ROLE paqueteria_migrator;
-                REVOKE CREATE ON SCHEMA security FROM paqueteria_registration_executor;
+                REVOKE CREATE ON SCHEMA security FROM paqueteria_registration_executor, paqueteria_retention_executor;
                 RESET ROLE;
                 """, connection, transaction))
             {
@@ -1680,6 +1725,9 @@ internal sealed class ModuleMigrationCoordinator
 
             stage = "assert-registration-boundary";
             await DatabaseBaselineAssertions.AssertRegistrationExecutorInstalledAsync(
+                connection, transaction, cancellationToken);
+            stage = "assert-retention-boundary";
+            await DatabaseBaselineAssertions.AssertRetentionExecutorInstalledAsync(
                 connection, transaction, cancellationToken);
             stage = "commit";
             await transaction.CommitAsync(cancellationToken);

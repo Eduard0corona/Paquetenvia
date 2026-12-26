@@ -31,13 +31,15 @@ public sealed class OrganizationPolicyVersionsMigrationPostgreSqlContractTests(P
         AddSelfServiceRegistration.MigrationId,
         AddPendingMemberships.MigrationId,
         VersionDispatchPoliciesPerOrganization.MigrationId,
+        AddPrivacyRetentionDiscovery.MigrationId,
     ];
 
     [PostgreSqlContractFact]
-    public async Task The_shared_fixture_carries_the_policy_version_columns_as_the_latest_organizations_migration()
+    public async Task The_shared_fixture_carries_the_policy_version_columns_below_the_latest_organizations_migration()
     {
+        // RETENTION-DELETIONS-2026-12-26: the retention discovery step follows the policy versions and changes no column.
         var verified = Assert.Single(ModuleMigrationCoordinator.VerifySources(), state => state.Module == Module);
-        Assert.Equal(VersionDispatchPoliciesPerOrganization.MigrationId, verified.MigrationId);
+        Assert.Equal(AddPrivacyRetentionDiscovery.MigrationId, verified.MigrationId);
 
         var applied = Assert.Single(
             await new ModuleMigrationCoordinator().AssertAsync(fixture.DeploymentConnectionString, CancellationToken.None),
@@ -112,14 +114,17 @@ public sealed class OrganizationPolicyVersionsMigrationPostgreSqlContractTests(P
                 await transaction.RollbackAsync();
             }
 
-            // A raised version is the organization's policy history: the rollback refuses and changes nothing.
+            // A raised version is the organization's policy history: the rollback refuses and changes nothing. The later
+            // retention step is rolled back on its own first, so the refusal is the policy step's alone.
             await ExecuteAsync(connectionString,
                 $"UPDATE organizations.organizations SET driver_eligibility_policy_version='legacy-elig-v2' WHERE id='{LegacyOrganizationId}'");
+            await MigrateOrganizationsAsync(connectionString, VersionDispatchPoliciesPerOrganization.MigrationId);
+            Assert.Equal(FullHistory[..4], await HistoryAsync(connectionString));
             var blocked = await Assert.ThrowsAsync<PostgresException>(
                 () => MigrateOrganizationsAsync(connectionString, AddPendingMemberships.MigrationId));
             Assert.Equal(VersionDispatchPoliciesPerOrganization.DowngradeBlocked, blocked.MessageText);
             Assert.Equal(2L, await ColumnCountAsync(connectionString));
-            Assert.Equal(FullHistory, await HistoryAsync(connectionString));
+            Assert.Equal(FullHistory[..4], await HistoryAsync(connectionString));
             Assert.Equal(("piloto-2026-10-v1", "legacy-elig-v2"), await VersionsAsync(connectionString, LegacyOrganizationId));
 
             await ExecuteAsync(connectionString,
