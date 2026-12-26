@@ -971,8 +971,9 @@ privacy_notice_coverage:
 privacy_retention:
   decision: RETENTION-DELETIONS-2026-12-26
   backlog: AI-08 OPS-006 (docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md)
-  status: declared contract; each part of AI-08 OPS-006 implements its own steps, and until the pilot part ships the job
-    is off everywhere and the deletions stay manual, as GATE-007-PRIVACY-NOTICE-2026-12-11 says
+  status: declared contract; each part of AI-08 OPS-006 implements its own steps; the job is off by default, and the
+    pilot part turns it on in the pilot in dry run only, so until a later change switches dry run off nothing is erased
+    automatically and the deletions stay manual, as GATE-007-PRIVACY-NOTICE-2026-12-11 says
   notice: section 7 of docs/legal/aviso-de-privacidad.md (GATE-007-PRIVACY-NOTICE-2026-12-11), unchanged; no term below
     is longer than the notice and no setting can lengthen one
   host: Paqueteria.Worker job privacy.retention behind IJobScheduler (ADR-034 periodic BackgroundService)
@@ -1078,9 +1079,13 @@ privacy_retention:
   telemetry: meter Paquetenvia.Privacy.Retention, privacy.retention.cycles (outcome drained, capped or failed),
     privacy.retention.records (step, rule and outcome due, upcoming_14d, erased, skipped or failed) and
     privacy.retention.quarantine (outcome due, deleted, age_unknown or failed); counts only, never an identifier or a
-    personal datum
+    personal datum; the Worker console log carries one line per cycle with its totals, one line per step and rule with
+    a count, the reason of a failed cycle (the same text the job raises) and the error class of a cycle that could not
+    run, so a dry run can be read where no metric is exported (the pilot while the OBS-003 export is off)
   rollback: PrivacyRetention:Enabled=false; REVOKE EXECUTE on the discovery function from paqueteria_worker; erased data
     stay erased
   pilot: the pilot part of AI-08 OPS-006 sets PrivacyRetention__Enabled=true and PrivacyRetention__DryRun=true on the
-    Worker only (platform-managed, guard P19); a later change switches DryRun off after the counts are reviewed with the
-    owner
+    Worker only (platform-managed, guard P19) and nothing else under PrivacyRetention__; a later change switches DryRun
+    off after the counts are reviewed with the owner, and it is deployed before the contact term of the first real
+    record runs out (90 days after the first real quote or shipment); the owner and operator runbook is
+    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md

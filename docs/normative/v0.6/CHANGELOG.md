@@ -1,5 +1,23 @@
 # Changelog
 
+## Borrado automático por plazo de retención, piloto en modo conteo (RETENTION-DELETIONS-2026-12-26, parte E) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X9 «Primero solo
+  contar (Recommended)»); no hay pregunta nueva.
+- El piloto enciende el trabajo `privacy.retention` en modo conteo: `apps.bicep` le da al Worker
+  `PrivacyRetention__Enabled=true` y `PrivacyRetention__DryRun=true`, y ningún otro ajuste de la sección. Nada se borra,
+  cambia ni audita; un ciclo que cuenta un registro vencido termina como fallo y dispara la alerta de jobs.
+- `tools/azr-001/env001_pilot_guards.py`: el prefijo `PrivacyRetention__` es de plataforma (P17); P19 exige los dos
+  valores solo en el Worker y rechaza cualquier otro ajuste de la sección; P12 comprueba la regla de las fotos
+  `330 + borrado temporal + 5 <= 365` con los días compilados. Una prueba exige que ningún otro archivo de despliegue,
+  workflow, compose o `appsettings` nombre la sección.
+- AI-24 `privacy_retention`: `status` dice que el piloto corre solo en modo conteo y que los borrados siguen manuales
+  hasta el cambio posterior; `telemetry` añade las líneas de log de consola que el piloto puede leer sin exportar
+  métricas (totales del ciclo, una por paso y regla, el motivo de un ciclo fallido y la clase del error de un ciclo que
+  no pudo correr); `pilot` dice que el cambio posterior se despliega antes de que venza el plazo de contacto del primer
+  registro real y nombra el runbook.
+- Nuevo runbook en español para el owner y el operador: `docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md`.
+
 ## Borrado automático por plazo de retención, fotos de evidencia y cuarentena (RETENTION-DELETIONS-2026-12-26, parte D) — 2026-12-26
 
 - Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas

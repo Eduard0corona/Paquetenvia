@@ -6,8 +6,8 @@ Decisión: `RETENTION-DELETIONS-2026-12-26` (aviso de privacidad aprobado, §7).
 
 Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y cuatro pasos: las
 descripciones de incidencias (parte B), las direcciones y contactos y la huella de la cotización (parte C) y las fotos
-de las evidencias, con el borrado de la cuarentena a los 7 días (parte D). El encendido en el piloto llega en un PR
-posterior.
+de las evidencias, con el borrado de la cuarentena a los 7 días (parte D), y el encendido en el piloto en modo conteo
+(parte E). El cambio a borrado real llega en un PR posterior, después de que el owner revise los conteos.
 
 ## Qué hace
 
@@ -150,16 +150,33 @@ días.
 
 Con `Enabled=true` el Worker exige `ConnectionStrings:PaqueteriaWorker`. No hay interruptores por paso. Primero en modo
 conteo (X9): con `DryRun=true` ningún paso escribe, y un ciclo que cuenta registros vencidos termina como fallo
-(`DRY_RUN_RECORDS_DUE: n`) para que la alerta de jobs del Worker lo muestre. El piloto lo enciende en un PR posterior
-(`apps.bicep`), primero en modo conteo.
+(`DRY_RUN_RECORDS_DUE: n`) para que la alerta de jobs del Worker lo muestre.
+
+Piloto (parte E): `deploy/azure/pilot/apps.bicep` le da al Worker `PrivacyRetention__Enabled=true` y
+`PrivacyRetention__DryRun=true`, y ningún otro ajuste de la sección. En `tools/azr-001/env001_pilot_guards.py`:
+
+- el prefijo `PrivacyRetention__` es de plataforma, así que `apps.settings.json` no puede ponerlo (P17);
+- P19 exige los dos valores en el Worker y rechaza cualquier otro ajuste `PrivacyRetention__`, o esos dos en otra carga;
+- P12 comprueba `330 + días de borrado temporal + 5 <= 365` con los días compilados de `platform.bicep`.
+
+Una prueba comprueba que ningún otro archivo de `deploy/`, `.github/` o `appsettings` nombra la sección, y otra que los
+plazos del guard son los del código y los de AI-24. Runbook del owner y del operador, en español:
+`docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md`. Cambiar a borrado real, o apagar el job, cambia
+`apps.bicep` y P19 en el mismo PR.
 
 ## Observabilidad
 
 - Meter `Paquetenvia.Privacy.Retention`: `privacy.retention.cycles` (`outcome`: `drained`, `capped`, `failed`) y
   `privacy.retention.records` (`step`, `rule` en minúsculas, `outcome`: `due`, `upcoming_14d`, `erased`, `skipped`,
   `failed`). Solo se emiten conteos mayores que cero.
-- Un log por ciclo con conteos (`Outcome`, `DryRun`, `Due`, `Upcoming`, `Erased`, `Skipped`, `Failed`, `Visited`).
-  Nunca identificadores ni datos personales.
+- Logs de consola del Worker (parte E), lo único que se lee en el piloto mientras la exportación de OBS-003 está
+  apagada. Nunca llevan identificadores ni datos personales:
+  - una línea por ciclo con los totales (`Outcome`, `DryRun`, `Due`, `Upcoming`, `Erased`, `Skipped`, `Failed`,
+    `Visited`), solo si alguno es mayor que cero;
+  - una línea por paso y regla con algún conteo (`Step`, `Rule` en minúsculas y los mismos conteos);
+  - en un ciclo fallido, una línea con el motivo que lanza el job (`Reason`: `PRIVACY_RETENTION_STEPS_FAILED: n (tipos)`,
+    `PRIVACY_RETENTION_RECORDS_SKIPPED: n` o `DRY_RUN_RECORDS_DUE: n`);
+  - si el ciclo no pudo correr, una línea con la clase del error (`ErrorClass`).
 - Health check `privacy_retention` (tag `ready`): `Healthy` si está apagado, sin tocar la base; encendido, comprueba que
   el Worker puede ejecutar la función de descubrimiento.
 - Cuarentena: `privacy.retention.quarantine` en el mismo meter, solo con `outcome` (`due`, `deleted`, `age_unknown`,
@@ -258,3 +275,13 @@ aplican el lane Custody antes de arrancar la API.
   (`ProofDriverTypeAndOrderLockTests`); y `ProofObjectErasureArchitectureTests` (AI-06/AI-18 byte por byte, aserción
   45, coordinador, solo el paso escribe registros, borrar antes de registrar, `platform.bicep` fijado y composición del
   Worker).
+- Parte E: `PrivacyRetentionTests` (las líneas de log del job: totales, una por paso y regla con algún conteo, el motivo
+  de un ciclo fallido, un paso fallido bajo cada regla, la clase del error de un ciclo que no pudo correr y ninguna
+  línea sin conteos); `ObservabilityArchitectureTests` (las propiedades `Step`, `Rule` y `Reason` en la lista permitida);
+  y en `tools/azr-001/test_env001_pilot_guards.py`:
+  - `test_privacy_retention_runs_on_the_worker_in_count_only_mode`: P19 con el modo conteo apagado, el job apagado o
+    quitado, otro ajuste de la sección, otra capitalización, dos puntos, la API, y P17 para `apps.settings.json`;
+  - `test_photo_term_fits_the_proof_soft_delete`: P12 con 31 días, días como texto o la política quitada, incluso si la
+    constante de P12 subiera;
+  - `PrivacyRetentionPilotSourceTests`: los plazos del guard son los del código y los de AI-24, y solo `apps.bicep`
+    nombra la sección.

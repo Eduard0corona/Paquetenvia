@@ -15,6 +15,11 @@ namespace Paqueteria.Infrastructure.Privacy.Retention;
 /// <c>privacy_retention.dry_run</c>). Logs and metrics carry counts, fixed step names,
 /// rule codes and outcomes only: never an identifier, a value or a personal datum.
 /// </summary>
+/// <remarks>
+/// AI-08 OPS-006 part E: the pilot exports no metric while the OBS-003 export is off, so the console log carries what an
+/// operator reviews in Log Analytics: one line per cycle with the totals, one line per step and rule with a count, and,
+/// for a failed cycle, one line with the reason the job throws (a fixed code with a count, or exception type names).
+/// </remarks>
 internal sealed class PrivacyRetentionJob(
     PrivacyRetentionCycle cycle,
     IOptions<PrivacyRetentionOptions> options,
@@ -39,9 +44,10 @@ internal sealed class PrivacyRetentionJob(
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
             telemetry.CycleFailed();
+            logger.LogError("Privacy retention cycle could not run: {ErrorClass}.", exception.GetType().Name);
             throw;
         }
 
@@ -64,20 +70,52 @@ internal sealed class PrivacyRetentionJob(
                 result.Organizations);
         }
 
-        if (result.Failed > 0)
+        LogSteps(settings.DryRun, result);
+        var reason = result.Failed > 0
+            ? $"PRIVACY_RETENTION_STEPS_FAILED: {result.Failed} ({string.Join(",", result.FailureTypes)})"
+            : result.Skipped > 0
+                ? $"PRIVACY_RETENTION_RECORDS_SKIPPED: {result.Skipped}"
+                : dryRunDue
+                    ? $"DRY_RUN_RECORDS_DUE: {result.Due}"
+                    : null;
+        if (reason is not null)
         {
-            throw new PrivacyRetentionCycleException(
-                $"PRIVACY_RETENTION_STEPS_FAILED: {result.Failed} ({string.Join(",", result.FailureTypes)})");
+            logger.LogWarning("Privacy retention cycle failed: {Reason}.", reason);
+            throw new PrivacyRetentionCycleException(reason);
         }
+    }
 
-        if (result.Skipped > 0)
+    /// <summary>
+    /// One line per step and rule with any count, in the order the steps run; a step that failed for an organization
+    /// counts one failure under each of its rules, as in <c>privacy.retention.records</c>.
+    /// </summary>
+    private void LogSteps(bool dryRun, PrivacyRetentionCycleResult result)
+    {
+        foreach (var step in cycle.Steps)
         {
-            throw new PrivacyRetentionCycleException($"PRIVACY_RETENTION_RECORDS_SKIPPED: {result.Skipped}");
-        }
+            result.FailedByStep.TryGetValue(step.Name, out var failed);
+            foreach (var rule in step.Rules)
+            {
+                var counts = result.Records.TryGetValue((step.Name, rule), out var recorded)
+                    ? recorded
+                    : PrivacyRetentionCounts.None;
+                if (counts.Due == 0 && counts.Upcoming == 0 && counts.Erased == 0 && counts.Skipped == 0 && failed == 0)
+                {
+                    continue;
+                }
 
-        if (dryRunDue)
-        {
-            throw new PrivacyRetentionCycleException($"DRY_RUN_RECORDS_DUE: {result.Due}");
+                logger.Log(
+                    counts.Skipped > 0 || failed > 0 || (dryRun && counts.Due > 0) ? LogLevel.Warning : LogLevel.Information,
+                    "Privacy retention step {Step} rule {Rule} (dry run {DryRun}): due {Due}, upcoming {Upcoming}, erased {Erased}, skipped {Skipped}, failed {Failed}.",
+                    step.Name,
+                    rule.ToLowerInvariant(),
+                    dryRun,
+                    counts.Due,
+                    counts.Upcoming,
+                    counts.Erased,
+                    counts.Skipped,
+                    failed);
+            }
         }
     }
 }
