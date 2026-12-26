@@ -80,6 +80,7 @@ public static class LocationEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
@@ -240,6 +241,12 @@ public static class LocationEndpoints
         {
             return NotFound();
         }
+        catch (LocationIdempotencyConflictException)
+        {
+            // CREATE-LOCATION-KEY-REUSE-2026-12-26: the uniform 409 of createOrder, without a code and without any
+            // request value.
+            return Conflict();
+        }
         catch (Exception exception) when (exception is LocationServiceUnavailableException or LocationPiiProtectionUnavailableException)
         {
             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Service unavailable.");
@@ -292,6 +299,7 @@ public static class LocationEndpoints
     private static IResult BadRequest() => Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid request.");
     private static IResult Forbidden() => Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "Forbidden.");
     private static IResult NotFound() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Not found.");
+    private static IResult Conflict() => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Conflict.");
 }
 
 public sealed record CreateLocationRequest(
