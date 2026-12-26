@@ -177,7 +177,11 @@ function PendingRow({
   );
 }
 
-function Financials({
+/**
+ * The order's financials and the "Registrar cobro" form. The reference's hint asks for no names, phones or health
+ * data.
+ */
+export function Financials({
   financials,
   state,
   controller,
@@ -251,8 +255,9 @@ function Financials({
             <p>El monto debe ser exactamente <Money cents={cod.expected_cents} />.</p>
             <label>Monto cobrado (MXN)<input name="amount" inputMode="decimal" required /></label>
             <label>Referencia (máximo 200 caracteres, sin espacios al inicio o al final)
-              <input name="reference" maxLength={200} required />
+              <input name="reference" maxLength={200} required aria-describedby="cod-reference-help" />
             </label>
+            <p id="cod-reference-help" className="fieldHint">No escribas nombres, teléfonos ni datos de salud.</p>
             <button className="btn btnPrimary" type="submit" disabled={state.busy}>Registrar cobro</button>
           </fieldset>
         </form>
