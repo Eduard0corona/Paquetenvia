@@ -111,8 +111,16 @@ entities:
     - NTF-RECIPIENT-NOTICES-2026-10-20 - email is optional and exists only on the destination location of a quote; the
       destination phone and e-mail are also sealed under the recipient-notice key (notice copies) so that the Worker can
       send recipient notices without the PII key (E4-P2); every copy is personal data in GATE-007 retention and ARCO
-    - a location row never changes after its quote, so the destination location is the recipient snapshot of its order;
-      erasing it erases every copy
+    - a location row never changes after its quote, except the single retention erasure below, so the destination
+      location is the recipient snapshot of its order; erasing it erases every copy
+    - RETENTION-DELETIONS-2026-12-26 - the contact data of a location (address with its references, contact name, phone,
+      e-mail, the notice copies and the point) are erased once, at the term of AI-24 privacy_retention -
+      address_ciphertext, contact_name_ciphertext, phone_ciphertext, email_ciphertext, notice_phone_ciphertext,
+      notice_email_ciphertext, notice_key_version and pii_key_version become null, address_summary becomes the fixed
+      text «Dirección borrada», point moves to ST_PointOnSurface of its operating zone, else of its service area, and
+      pii_erased_at records the time; city_id, service_area_id and operating_zone_id stay; an erased row never changes
+      again. address_ciphertext and pii_key_version stay required for every location that is not erased; AI-06 and the
+      required list above take that shape with the Locations lane step of AI-08 OPS-006
   TariffRule:
     required:
     - id
@@ -197,6 +205,10 @@ entities:
     - sha256
     - captured_at
     immutable: true
+    rules:
+    - RETENTION-DELETIONS-2026-12-26 - the proof row never changes; at the photo term of AI-24 privacy_retention its
+      stored object is deleted and the deletion is recorded once per proof in custody.proof_object_erasures
+      (append-only), so the row keeps the evidence that a photo existed, with its sha256, without the photo
   OrderEvent:
     required:
     - id
@@ -477,6 +489,15 @@ privacy_invariants:
   inbound WhatsApp reply is never stored; recipient notices are included in GATE-007 retention/ARCO
 - proof and audit records are append-only; privacy actions use access restriction, pseudonymization or cryptographic erasure
   under approved policy
+- RETENTION-DELETIONS-2026-12-26 - the terms of section 7 of the approved privacy notice are applied automatically (AI-24
+  privacy_retention, AI-08 OPS-006) - location contact data 90 days after the order's contact clock (an order that has
+  not ended counts from its last activity), 90 days after creation for a quote that never became an order and for a
+  location no quote or order references; the quote input hash with them; incident descriptions 90 days after resolved_at;
+  proof objects 330 days after the photo clock, so that the 30-day soft-deleted copy is gone within 12 months; quarantine
+  objects never accepted 7 days after upload. The only hold is an open claim (order status CLAIM_OPEN) or an open
+  incident (OPEN or INVESTIGATING) of the order; it delays an erasure and adds no time once it ends. Terms are constants,
+  never settings. Every erasure writes one audit row per order, quote or location and kind of erasure, without personal
+  data, in its own transaction; append-only rows are never changed
 outbox_invariants:
 - financial/custody/order events use platform.outbox_events with priority
 - GPS uses platform.location_outbox_events and may publish only significant/throttled positions
