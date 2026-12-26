@@ -169,7 +169,10 @@ public sealed class ProofObjectRetentionTests
 
         await harness.Processor.ProcessAvailableAsync(default);
 
-        Assert.Equal([day7.ObjectKey, day8.ObjectKey], harness.Storage.DeletedQuarantine.Order(StringComparer.Ordinal).ToArray());
+        // Which objects go matters, not in which order: the keys carry random identifiers, so both sides are sorted.
+        Assert.Equal(
+            new[] { day7.ObjectKey, day8.ObjectKey }.Order(StringComparer.Ordinal),
+            harness.Storage.DeletedQuarantine.Order(StringComparer.Ordinal));
         // The objects kept, the one without a modification time included, go on to the POD-001 validation.
         Assert.Equal(
             new[] { day6.ObjectKey, unknown.ObjectKey }.Order(StringComparer.Ordinal),
