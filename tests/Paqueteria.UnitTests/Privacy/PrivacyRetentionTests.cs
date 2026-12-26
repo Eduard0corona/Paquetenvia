@@ -7,12 +7,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Application.Scheduling;
 using Paqueteria.Infrastructure.Privacy.Retention;
+using Paqueteria.UnitTests.Operations;
 using Pricing.Infrastructure.Retention;
 
 namespace Paqueteria.UnitTests.Privacy;
@@ -380,6 +382,95 @@ public sealed class PrivacyRetentionTests
         Assert.Equal("PRIVACY_RETENTION_RECORDS_SKIPPED: 1", skipped.Message);
         Assert.Equal([("failed", 1L)], metrics.Cycles);
         Assert.Contains(("a_step", "unreferenced_location", "skipped", 1L), metrics.Records);
+    }
+
+    [Fact]
+    public async Task The_job_logs_the_totals_each_step_and_rule_with_a_count_and_the_reason_of_a_failed_cycle()
+    {
+        // AI-08 OPS-006 part E: the pilot exports no metric while the OBS-003 export is off, so the console log carries
+        // what the owner reviews in Log Analytics. Fixed step names, lower-case rule codes and counts only.
+        var organizations = Organizations(1);
+        using var metrics = new MetricCollector();
+        var logger = new CapturingLogger<PrivacyRetentionJob>();
+        var due = new FakeStep("a_step", 10, PrivacyRetentionRules.IncidentClosed, new PrivacyRetentionCounts(4, 1, 0, 0));
+        var idle = new FakeStep("b_step", 20, PrivacyRetentionRules.ShipmentEnded, PrivacyRetentionCounts.None);
+        var upcoming = new FakeStep("c_step", 30, PrivacyRetentionRules.UnreferencedLocation, new PrivacyRetentionCounts(0, 2, 0, 0));
+        var job = new PrivacyRetentionJob(
+            new PrivacyRetentionCycle(new FakeDiscovery(organizations), [upcoming, idle, due], new FixedTime(Now)),
+            Options.Create(new PrivacyRetentionOptions { DryRun = true }),
+            metrics.Telemetry,
+            logger);
+
+        var failure = await Assert.ThrowsAsync<PrivacyRetentionCycleException>(() => job.RunOnceAsync(CancellationToken.None));
+
+        Assert.Equal("DRY_RUN_RECORDS_DUE: 4", failure.Message);
+        Assert.Equal(
+            [
+                (LogLevel.Warning, "Privacy retention cycle failed (dry run True): due 4, upcoming 3, erased 0, skipped 0, failed 0 over 1 visited."),
+                (LogLevel.Warning, "Privacy retention step a_step rule incident_closed (dry run True): due 4, upcoming 1, erased 0, skipped 0, failed 0."),
+                (LogLevel.Information, "Privacy retention step c_step rule unreferenced_location (dry run True): due 0, upcoming 2, erased 0, skipped 0, failed 0."),
+                (LogLevel.Warning, "Privacy retention cycle failed: DRY_RUN_RECORDS_DUE: 4."),
+            ],
+            logger.Entries.Select(entry => (entry.Level, entry.Message)));
+        var step = logger.Entries.ElementAt(1).Values;
+        Assert.Equal(
+            ["DryRun", "Due", "Erased", "Failed", "Rule", "Skipped", "Step", "Upcoming", "{OriginalFormat}"],
+            step.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("a_step", step["Step"]);
+        Assert.Equal("incident_closed", step["Rule"]);
+        Assert.Equal(4, step["Due"]);
+        Assert.Equal("DRY_RUN_RECORDS_DUE: 4", logger.Entries.Last().Values["Reason"]);
+    }
+
+    [Fact]
+    public async Task The_job_logs_a_failed_step_under_each_rule_and_a_cycle_that_could_not_run_by_error_class()
+    {
+        var organizations = Organizations(1);
+        using var metrics = new MetricCollector();
+        var logger = new CapturingLogger<PrivacyRetentionJob>();
+        var failing = new FakeStep("a_step", 10, PrivacyRetentionRules.IncidentClosed, PrivacyRetentionCounts.None)
+        {
+            FailFor = organizations[0],
+        };
+        var failed = await Assert.ThrowsAsync<PrivacyRetentionCycleException>(() => new PrivacyRetentionJob(
+                new PrivacyRetentionCycle(new FakeDiscovery(organizations), [failing], new FixedTime(Now)),
+                Options.Create(new PrivacyRetentionOptions { DryRun = false }),
+                metrics.Telemetry,
+                logger)
+            .RunOnceAsync(CancellationToken.None));
+        Assert.Equal("PRIVACY_RETENTION_STEPS_FAILED: 1 (TimeoutException)", failed.Message);
+        Assert.Equal(
+            [
+                (LogLevel.Warning, "Privacy retention cycle failed (dry run False): due 0, upcoming 0, erased 0, skipped 0, failed 1 over 1 visited."),
+                (LogLevel.Warning, "Privacy retention step a_step rule incident_closed (dry run False): due 0, upcoming 0, erased 0, skipped 0, failed 1."),
+                (LogLevel.Warning, "Privacy retention cycle failed: PRIVACY_RETENTION_STEPS_FAILED: 1 (TimeoutException)."),
+            ],
+            logger.Entries.Select(entry => (entry.Level, entry.Message)));
+
+        // A discovery page out of contract: the cycle cannot run, so only the exception type is logged.
+        var unreachable = new CapturingLogger<PrivacyRetentionJob>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new PrivacyRetentionJob(
+                new PrivacyRetentionCycle(new FakeDiscovery(organizations) { Override = [Guid.Empty] }, [failing], new FixedTime(Now)),
+                Options.Create(new PrivacyRetentionOptions()),
+                metrics.Telemetry,
+                unreachable)
+            .RunOnceAsync(CancellationToken.None));
+        var entry = Assert.Single(unreachable.Entries);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Equal("Privacy retention cycle could not run: InvalidOperationException.", entry.Message);
+
+        // Nothing due, upcoming, erased, skipped or failed: no line at all.
+        var quiet = new CapturingLogger<PrivacyRetentionJob>();
+        await new PrivacyRetentionJob(
+                new PrivacyRetentionCycle(
+                    new FakeDiscovery(organizations),
+                    [new FakeStep("a_step", 10, PrivacyRetentionRules.IncidentClosed, PrivacyRetentionCounts.None)],
+                    new FixedTime(Now)),
+                Options.Create(new PrivacyRetentionOptions()),
+                metrics.Telemetry,
+                quiet)
+            .RunOnceAsync(CancellationToken.None);
+        Assert.Empty(quiet.Entries);
     }
 
     [Fact]

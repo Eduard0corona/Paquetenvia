@@ -533,6 +533,19 @@ var workerEnv = concat(productionEnv, proofStorageEnv, dataProtectionEnv, worker
     name: 'OperationalCleanup__BffSessions__Enabled'
     value: 'true'
   }
+  // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E; X9 "Primero solo contar"): the privacy.retention job and the
+  // quarantine rule run in count-only mode, with the code defaults (hourly, not overridden). Nothing is erased, audited
+  // or deleted; a cycle that counts a due record ends failed (DRY_RUN_RECORDS_DUE) so the job-failure alert shows it.
+  // Switching DryRun off is a later reviewed change, after the owner reviews the counts
+  // (docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md); guard P19 pins both values.
+  {
+    name: 'PrivacyRetention__Enabled'
+    value: 'true'
+  }
+  {
+    name: 'PrivacyRetention__DryRun'
+    value: 'true'
+  }
 ], businessSettings)
 
 var dotnetProbes = [

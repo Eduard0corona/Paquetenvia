@@ -79,6 +79,11 @@ public sealed partial class ObservabilityArchitectureTests
         "Erased",
         "Skipped",
         "Visited",
+        // AI-08 OPS-006 part E: the fixed AI-24 step key and the lower-case rule code of a per-step line, and the reason
+        // of a failed cycle (a fixed code with a count, or exception type names).
+        "Step",
+        "Rule",
+        "Reason",
     };
 
     /// <summary>
