@@ -25,7 +25,7 @@ public sealed partial class PricingPostgreSqlContractTests
     public async Task Same_key_and_body_after_the_idempotency_purge_creates_a_new_quote_with_new_locations()
     {
         var data = SyntheticPricingData.Create();
-        const string key = "prc001-def002-same-body-0001";
+        const string key = "prc001-def002-body-0001";
         await SeedAsync(data);
         await using var appDataSource = fixture.CreateAppDataSource(maxPoolSize: 8, applicationName: "PRC001.Def002.SameBody");
         try
@@ -74,7 +74,7 @@ public sealed partial class PricingPostgreSqlContractTests
     public async Task Same_key_with_another_address_after_the_purge_never_returns_the_old_locations()
     {
         var data = SyntheticPricingData.Create();
-        const string key = "prc001-def002-new-address-01";
+        const string key = "prc001-def002-addr-0001";
         await SeedAsync(data);
         var protector = new DeterministicMockLocationPiiProtector();
         using var noticeKey = RSA.Create(3072);
@@ -150,7 +150,7 @@ public sealed partial class PricingPostgreSqlContractTests
     public async Task Concurrent_same_key_after_the_purge_creates_one_quote_and_two_new_locations()
     {
         var data = SyntheticPricingData.Create();
-        const string key = "prc001-def002-concurrent-01";
+        const string key = "prc001-def002-race-0001";
         await SeedAsync(data);
         await using var appDataSource = fixture.CreateAppDataSource(maxPoolSize: 16, applicationName: "PRC001.Def002.Concurrent");
         try
@@ -205,7 +205,7 @@ public sealed partial class PricingPostgreSqlContractTests
     public async Task Finalization_fails_closed_when_the_reservation_changed_during_location_resolution()
     {
         var data = SyntheticPricingData.Create();
-        const string key = "prc001-def002-replaced-0001";
+        const string key = "prc001-def002-swap-0001";
         await SeedAsync(data);
         await using var appDataSource = fixture.CreateAppDataSource(maxPoolSize: 8, applicationName: "PRC001.Def002.Replaced");
         try
