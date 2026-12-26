@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using Identity.Infrastructure.Mock;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Paqueteria.IntegrationTests.Security;
 
@@ -21,9 +23,12 @@ public sealed class IncidentResolutionHttpFixture : IAsyncLifetime
 
     internal const string SeededDescription = "El destinatario no se encontraba en el domicilio.";
 
+    /// <summary>The synthetic key version the host's mock protector records beside the resolution reason.</summary>
+    internal const string PiiKeyVersion = "inc001-resolution-http-v1";
+
     private static readonly Guid CityId = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
-    internal PostgreSqlSecurityWebApplicationFactory Api { get; } = new();
+    internal PostgreSqlSecurityWebApplicationFactory Api { get; } = new IncidentResolutionApiFactory();
 
     internal Guid DispatcherUserId { get; } = Guid.NewGuid();
 
@@ -141,6 +146,29 @@ public sealed class IncidentResolutionHttpFixture : IAsyncLifetime
         return seeded;
     }
 
+    internal async Task<ResolutionEvidence> ReadResolutionEvidenceAsync(SeededIncident seeded)
+    {
+        await using var connection = new NpgsqlConnection(Api.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT i.resolution_reason_ciphertext,i.resolution_reason_pii_key_version,
+                   (SELECT a.payload_redacted::text FROM platform.audit_logs a
+                     WHERE a.entity_id=i.id
+                       AND a.action IN ('incidents.incident.resolved','incidents.incident.rejected'))
+            FROM incidents.incidents i
+            WHERE i.id=@incident
+            """,
+            connection);
+        command.Parameters.AddWithValue("incident", seeded.IncidentId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return new ResolutionEvidence(
+            reader.IsDBNull(0) ? null : reader.GetFieldValue<byte[]>(0),
+            reader.IsDBNull(1) ? null : reader.GetString(1),
+            reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
     internal async Task<IncidentSnapshot> ReadAsync(SeededIncident seeded)
     {
         await using var connection = new NpgsqlConnection(Api.AdminConnectionString);
@@ -210,6 +238,27 @@ public sealed class IncidentResolutionHttpFixture : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 }
+
+/// <summary>
+/// INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: closing an incident protects its reason, so the host runs the
+/// synthetic incident PII protector, as every host that opens incidents does.
+/// </summary>
+internal sealed class IncidentResolutionApiFactory : PostgreSqlSecurityWebApplicationFactory
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["Incidents:PiiProtector"] = "Mock",
+                ["Incidents:PiiKeyVersion"] = IncidentResolutionHttpFixture.PiiKeyVersion,
+            }));
+    }
+}
+
+/// <summary>The stored resolution reason, its key version and the resolution audit payload of one incident.</summary>
+internal sealed record ResolutionEvidence(byte[]? ReasonCiphertext, string? ReasonKeyVersion, string? AuditPayload);
 
 internal sealed record SeededIncident(Guid IncidentId, Guid OrderId, Guid ProofId);
 

@@ -244,7 +244,10 @@ public sealed class OrderTransitionGuardsHttpFixture : IAsyncLifetime
     }
 }
 
-/// <summary>The PostgreSQL security host with the Orders, Drivers and Dispatch providers switched on.</summary>
+/// <summary>
+/// The PostgreSQL security host with the Orders, Drivers and Dispatch providers switched on and the synthetic incident
+/// PII protector.
+/// </summary>
 internal sealed class OrderTransitionGuardsApiFactory : PostgreSqlSecurityWebApplicationFactory
 {
     /// <summary>
@@ -266,6 +269,9 @@ internal sealed class OrderTransitionGuardsApiFactory : PostgreSqlSecurityWebApp
                 ["Drivers:CommandTimeoutSeconds"] = "5",
                 ["Dispatch:Provider"] = "PostgreSql",
                 ["Dispatch:CommandTimeoutSeconds"] = "5",
+                // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: closing an incident protects its reason, so the guard
+                // tests that resolve one need the synthetic protector, as opening one always did.
+                ["Incidents:PiiProtector"] = "Mock",
             };
             configuration.AddInMemoryCollection(settings);
         });

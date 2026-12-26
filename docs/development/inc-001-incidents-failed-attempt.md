@@ -218,8 +218,9 @@ dos implementaciones, seleccionadas por `Incidents:PiiProtector`:
 
 La protección se ejecuta **antes** de abrir la transacción. Si no está disponible, la petición
 termina en 503 sin haber escrito incidencia, evidencia, reserva idempotente ni auditoría: cero
-efectos parciales. Un despliegue que no configure `Incidents:PiiProtector` no abre incidencias, que
-es el comportamiento cerrado deseado y el mismo que GEO-001 aplica a sus proveedores.
+efectos parciales. Un despliegue que no configure `Incidents:PiiProtector` no abre incidencias ni,
+desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26, las cierra, que es el comportamiento cerrado
+deseado y el mismo que GEO-001 aplica a sus proveedores.
 
 ## Integración con ORD-002
 
