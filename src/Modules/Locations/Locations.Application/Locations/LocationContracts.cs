@@ -145,3 +145,11 @@ public sealed class LocationServiceUnavailableException(string message, Exceptio
 
 public sealed class LocationResourceNotFoundException()
     : Exception("The geographic resource was not found.");
+
+/// <summary>
+/// CREATE-LOCATION-KEY-REUSE-2026-12-26: the Idempotency-Key of a createLocation request is already bound to another
+/// request. The endpoint answers the uniform 409 (AI-05 Conflict) and nothing is written. The message never carries a
+/// request value.
+/// </summary>
+public sealed class LocationIdempotencyConflictException()
+    : Exception("The Idempotency-Key is bound to another location request.");

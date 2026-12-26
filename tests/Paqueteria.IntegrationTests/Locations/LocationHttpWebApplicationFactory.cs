@@ -15,6 +15,9 @@ public sealed class LocationHttpWebApplicationFactory : WebApplicationFactory<Pr
     internal static readonly Guid ZoneId = Guid.Parse("30000000-0000-0000-0000-000000000001");
     internal static readonly Guid ForeignResourceId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
 
+    /// <summary>CREATE-LOCATION-KEY-REUSE-2026-12-26: the stub treats this Idempotency-Key as bound to another request.</summary>
+    internal const string ConflictingIdempotencyKey = "geo001-conflict-0001";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -78,10 +81,17 @@ public sealed class LocationHttpWebApplicationFactory : WebApplicationFactory<Pr
                     pair.Exact.Lat,
                     pair.Exact.Lng))]);
 
-        public Task<CreateLocationResult> CreateAsync(CreateLocationCommand command, CancellationToken cancellationToken) =>
-            Task.FromResult(command.ServiceAreaId == ForeignResourceId
+        public Task<CreateLocationResult> CreateAsync(CreateLocationCommand command, CancellationToken cancellationToken)
+        {
+            if (command.IdempotencyKey == ConflictingIdempotencyKey)
+            {
+                throw new LocationIdempotencyConflictException();
+            }
+
+            return Task.FromResult(command.ServiceAreaId == ForeignResourceId
                 ? new CreateLocationResult(ServiceabilityStatus.InaccessibleServiceArea, null)
                 : new CreateLocationResult(ServiceabilityStatus.Serviceable, Location()));
+        }
 
         private static LocationResult Location() => new(
             Guid.Parse("40000000-0000-0000-0000-000000000001"),
