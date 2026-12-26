@@ -22,10 +22,10 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 
 Reloj de contacto de una orden (X5, "Cuando ya no cambia"): el mayor de `updated_at`, `finalized_at` y las fechas de
 creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`) si está en `CLAIM_RESOLVED`, `RETURNED`,
-`CANCELLED`, o `CLOSED` con `finalized_at`; si no, cuenta como `NO_ACTIVITY` (X4: las órdenes atoradas también se borran
+`CANCELLED`, o `CLOSED` con `finalized_at`; si no, cuenta como `NO_ACTIVITY` (X6: las órdenes atoradas también se borran
 a los 90 días). El SQL compartido está en `PrivacyRetentionClockSql`.
 
-Retenciones (X6): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
+Retenciones (X4): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
 descripciones de sus incidencias y de sus ubicaciones. La retención solo retrasa: cuando termina, el siguiente ciclo
 borra lo que ya cumplió su plazo, sin sumar días. Resolver la reclamación o la incidencia cambia la orden, así que el
 reloj de contacto avanza con ella.
