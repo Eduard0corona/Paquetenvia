@@ -32,6 +32,8 @@ public sealed class DatabaseBaselineAssertions
         "paqueteria_auto_close_executor",
         // NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25: nor the receipt executor (AI-18 recipient notices step 3).
         "paqueteria_notification_receipt_executor",
+        // RETENTION-DELETIONS-2026-12-26: nor the retention executor (AI-08 OPS-006).
+        "paqueteria_retention_executor",
     ];
 
     /// <summary>
@@ -220,6 +222,18 @@ public sealed class DatabaseBaselineAssertions
     {
         "orders.orders.owner_org_id:SELECT",
         "orders.orders.status:SELECT",
+    });
+
+    /// <summary>RETENTION-DELETIONS-2026-12-26: the retention organization discovery function (AI-08 OPS-006).</summary>
+    public const string RetentionFunction = "security.list_retention_organizations(uuid,integer)";
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26: the retention executor's exact column grants (schema.table.column:privilege), as
+    /// AI-18 declares them and the Organizations lane verifies them.
+    /// </summary>
+    public static IReadOnlyList<string> RetentionExecutorGrants { get; } = Array.AsReadOnly(new[]
+    {
+        "organizations.organizations.id:SELECT",
     });
 
     /// <summary>DSP-OPERATOR-OWNER-OUTBOX-DEFINER-2026-10-03: the two operator outbox functions.</summary>
@@ -510,6 +524,7 @@ public sealed class DatabaseBaselineAssertions
         "master data executor and loader boundary (MDM-001-OPERATOR-LOADER)",
         "auto-close executor boundary (ORD-AUTO-CLOSE-2026-10-10)",
         "realtime dispatcher role boundary (RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12)",
+        "retention executor boundary (RETENTION-DELETIONS-2026-12-26)",
         "real default-privilege inheritance probes",
     });
 
@@ -660,7 +675,12 @@ public sealed class DatabaseBaselineAssertions
                 receipt_executor(name,bypass_rls) AS (
                   SELECT 'paqueteria_notification_receipt_executor',true
                   WHERE pg_catalog.to_regrole('paqueteria_notification_receipt_executor') IS NOT NULL
-                     OR pg_catalog.to_regprocedure('security.record_messaging_receipt(text,text,text,text,timestamp with time zone)') IS NOT NULL)
+                     OR pg_catalog.to_regprocedure('security.record_messaging_receipt(text,text,text,text,timestamp with time zone)') IS NOT NULL),
+                -- RETENTION-DELETIONS-2026-12-26: the same rule for installations that predate the retention executor.
+                retention(name,bypass_rls) AS (
+                  SELECT 'paqueteria_retention_executor',true
+                  WHERE pg_catalog.to_regrole('paqueteria_retention_executor') IS NOT NULL
+                     OR pg_catalog.to_regprocedure('security.list_retention_organizations(uuid,integer)') IS NOT NULL)
                 SELECT 'role ' || expected.name || ' flags differ from least-privilege NOLOGIN contract'
                 FROM (SELECT name,bypass_rls FROM expected UNION ALL SELECT name,bypass_rls FROM lifecycle
                       UNION ALL SELECT name,bypass_rls FROM cleanup
@@ -670,7 +690,8 @@ public sealed class DatabaseBaselineAssertions
                       UNION ALL SELECT name,bypass_rls FROM operator_outbox
                       UNION ALL SELECT name,bypass_rls FROM auto_close
                       UNION ALL SELECT name,bypass_rls FROM realtime_dispatcher
-                      UNION ALL SELECT name,bypass_rls FROM receipt_executor) expected
+                      UNION ALL SELECT name,bypass_rls FROM receipt_executor
+                      UNION ALL SELECT name,bypass_rls FROM retention) expected
                 LEFT JOIN pg_catalog.pg_roles r ON r.rolname=expected.name
                 WHERE r.oid IS NULL OR r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
                   OR r.rolbypassrls IS DISTINCT FROM expected.bypass_rls
@@ -726,6 +747,9 @@ public sealed class DatabaseBaselineAssertions
             await AssertInPersonDriverDocumentsAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
+            await AssertLocationPiiErasureAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
+            checks++;
+
             await AssertLifecycleExecutorBoundaryAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
@@ -745,6 +769,9 @@ public sealed class DatabaseBaselineAssertions
             checks++;
 
             await AssertAutoCloseExecutorBoundaryAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
+            checks++;
+
+            await AssertRetentionExecutorBoundaryAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
             await AssertRealtimeDispatcherBoundaryAsync(
@@ -929,6 +956,19 @@ public sealed class DatabaseBaselineAssertions
                 cancellationToken).ConfigureAwait(false);
             checks++;
 
+            // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D; AI-18 deployment assertion 45): once the Custody lane
+            // step installs the record of deleted proof objects, it keeps FORCE RLS, its one policy (owner or operator
+            // reads, the owner writes), its consistency and append-only triggers and its invoker trigger function that
+            // no role may call, and the runtime roles hold exactly SELECT and INSERT (paqueteria_worker) and SELECT
+            // (paqueteria_app) on it.
+            await AddRowsAsync(
+                violations,
+                connection,
+                activeTransaction,
+                ProofObjectErasuresAssertionSql,
+                cancellationToken).ConfigureAwait(false);
+            checks++;
+
             await ProbeDefaultPrivilegesAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
@@ -1096,6 +1136,10 @@ public sealed class DatabaseBaselineAssertions
                  OR to_regprocedure('security.request_recipient_auto_reply(uuid,text,bytea,integer,bytea[],bytea,text,timestamp with time zone)') IS NOT NULL
                  OR to_regprocedure('security.claim_recipient_auto_replies(integer,interval)') IS NOT NULL
                  OR to_regprocedure('security.settle_recipient_auto_reply(uuid,uuid,text,text,timestamp with time zone)') IS NOT NULL
+              UNION ALL
+              -- RETENTION-DELETIONS-2026-12-26: installed by the Organizations lane after the baseline.
+              SELECT 'security.list_retention_organizations(uuid,integer)','paqueteria_retention_executor'
+              WHERE to_regprocedure('security.list_retention_organizations(uuid,integer)') IS NOT NULL
             )
             SELECT 'function owner mismatch for ' || expected.signature || ', expected ' || expected.owner
             FROM expected
@@ -1111,7 +1155,7 @@ public sealed class DatabaseBaselineAssertions
                 'paqueteria_lifecycle_executor','paqueteria_cleanup_executor','paqueteria_registration_executor',
                 'paqueteria_session_executor','paqueteria_master_data_executor','paqueteria_master_data_loader',
                 'paqueteria_operator_outbox_executor','paqueteria_auto_close_executor','paqueteria_realtime',
-                'paqueteria_notification_receipt_executor')
+                'paqueteria_notification_receipt_executor','paqueteria_retention_executor')
               AND NOT EXISTS (SELECT 1 FROM expected WHERE pg_catalog.to_regprocedure(expected.signature)=p.oid AND expected.owner=owner.rolname)
             UNION ALL
             SELECT 'general function owner mismatch for ' || n.nspname || '.' || p.proname || ', actual ' || owner.rolname
@@ -1358,6 +1402,180 @@ public sealed class DatabaseBaselineAssertions
         {
             violations.Add(
                 "drivers.driver_documents in-person columns or checks differ from the DRV-DOC-001-IN-PERSON-2026-11-02 contract (AI-06).");
+        }
+    }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D; AI-06 and AI-18 declared contract): the shape of
+    /// <c>custody.proof_object_erasures</c> once the Custody lane step installed it. Nothing is checked while the table is
+    /// absent (a lane that has not reached the step); once present, its row security, policy, triggers, trigger function
+    /// and runtime privileges must be exactly the declared ones.
+    /// </summary>
+    public const string ProofObjectErasuresAssertionSql =
+        """
+        WITH erasure AS (SELECT pg_catalog.to_regclass('custody.proof_object_erasures') AS oid),
+        check_function AS (SELECT pg_catalog.to_regprocedure('custody.check_proof_object_erasure()') AS oid)
+        SELECT 'custody.proof_object_erasures is missing ENABLE/FORCE RLS'
+        FROM erasure JOIN pg_catalog.pg_class c ON c.oid=erasure.oid
+        WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+        UNION ALL
+        SELECT 'custody.proof_object_erasures does not have exactly its tenant policy'
+        FROM erasure
+        WHERE erasure.oid IS NOT NULL
+          AND ((SELECT count(*) FROM pg_catalog.pg_policy p
+                WHERE p.polrelid=erasure.oid AND p.polname='proof_object_erasures_tenant' AND p.polcmd='*'
+                  AND p.polpermissive AND p.polroles='{0}'::oid[]
+                  AND pg_catalog.pg_get_expr(p.polqual,p.polrelid)='(security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id))'
+                  AND pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)='security.app_allowed_org(owner_org_id)') <> 1
+               OR (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=erasure.oid) <> 1)
+        UNION ALL
+        SELECT 'append-only trigger missing or disabled: proof_object_erasures_append_only'
+        FROM erasure
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=erasure.oid AND t.tgname='proof_object_erasures_append_only'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D'
+                            AND t.tgfoid='platform.reject_runtime_mutation()'::regprocedure)
+        UNION ALL
+        SELECT 'consistency trigger missing or disabled: proof_object_erasures_match_proof'
+        FROM erasure CROSS JOIN check_function
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=erasure.oid AND t.tgname='proof_object_erasures_match_proof'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D' AND t.tgfoid=check_function.oid)
+        UNION ALL
+        SELECT 'custody.check_proof_object_erasure() differs from AI-06'
+        FROM erasure CROSS JOIN check_function
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc f
+                          WHERE f.oid=check_function.oid AND NOT f.prosecdef
+                            AND pg_catalog.pg_get_userbyid(f.proowner)='paqueteria_migrator'
+                            AND f.proconfig='{"search_path=pg_catalog, pg_temp"}'::text[]
+                            AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(f.proacl) acl
+                                            WHERE acl.grantee<>f.proowner))
+        UNION ALL
+        SELECT 'runtime role ' || role.name || ' privilege ' || privilege.name || ' on custody.proof_object_erasures differs from AI-18'
+        FROM erasure
+        CROSS JOIN unnest(ARRAY['paqueteria_app','paqueteria_worker','paqueteria_realtime','paqueteria_bootstrap']) role(name)
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) privilege(name)
+        WHERE erasure.oid IS NOT NULL
+          AND pg_catalog.to_regrole(role.name) IS NOT NULL
+          AND pg_catalog.has_table_privilege(role.name,erasure.oid,privilege.name)
+              IS DISTINCT FROM ((role.name='paqueteria_worker' AND privilege.name IN ('SELECT','INSERT'))
+                                OR (role.name='paqueteria_app' AND privilege.name='SELECT'))
+        """;
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C; AI-06 declared contract): the Locations lane step that makes
+    /// the address and its key version of <c>locations.locations</c> nullable and adds the erasure time, its check and the
+    /// index of the rows not erased. AI-06 carries the same DDL on fresh installations.
+    /// </summary>
+    public const string LocationPiiErasureMigrationId = "20261226000200_AddLocationPiiErasure";
+
+    /// <summary>The address, the erasure time and the key version as <c>name:type:nullable:default</c>, ordered by name.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureColumns { get; } = Array.AsReadOnly(new[]
+    {
+        "address_ciphertext:bytea:YES:",
+        "pii_erased_at:timestamp with time zone:YES:",
+        "pii_key_version:text:YES:",
+    });
+
+    /// <summary>The shape before the step: the address and its key version required and no erasure time.</summary>
+    public static IReadOnlyList<string> PreLocationPiiErasureColumns { get; } = Array.AsReadOnly(new[]
+    {
+        "address_ciphertext:bytea:NO:",
+        "pii_key_version:text:NO:",
+    });
+
+    /// <summary>The erasure check as <c>name:pg_get_constraintdef:validated</c>.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureChecks { get; } = Array.AsReadOnly(new[]
+    {
+        "locations_pii_erased_check:CHECK ((((pii_erased_at IS NULL) AND (address_ciphertext IS NOT NULL) AND (pii_key_version IS NOT NULL)) OR ((pii_erased_at IS NOT NULL) AND (address_ciphertext IS NULL) AND (pii_key_version IS NULL) AND (contact_name_ciphertext IS NULL) AND (phone_ciphertext IS NULL) AND (email_ciphertext IS NULL) AND (notice_phone_ciphertext IS NULL) AND (notice_email_ciphertext IS NULL) AND (notice_key_version IS NULL)))):true",
+    });
+
+    /// <summary>The index of the rows not erased as <c>pg_get_indexdef:valid</c>.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureIndexes { get; } = Array.AsReadOnly(new[]
+    {
+        "CREATE INDEX locations_owner_unerased_idx ON locations.locations USING btree (owner_org_id, created_at) WHERE (pii_erased_at IS NULL):true",
+    });
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26: <c>locations.locations</c> carries <see cref="LocationPiiErasureColumns"/>,
+    /// <see cref="LocationPiiErasureChecks"/> and <see cref="LocationPiiErasureIndexes"/> exactly. Recorded history decides,
+    /// as for the recipient contact columns: on a fresh baseline (no Locations lane history yet) and once
+    /// <see cref="LocationPiiErasureMigrationId"/> is recorded they must be present; while the Locations lane has not
+    /// recorded that step they must be either exactly present or exactly the earlier shape
+    /// (<see cref="PreLocationPiiErasureColumns"/>, no check, no index), never partial or different. The table keeps its
+    /// FORCE RLS policy and runtime privileges, checked elsewhere.
+    /// </summary>
+    private static async Task AssertLocationPiiErasureAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ICollection<string> violations,
+        CancellationToken cancellationToken)
+    {
+        var required = await ScalarAsync<bool>(
+            connection,
+            transaction,
+            """
+            SELECT pg_catalog.to_regclass('platform.__ef_migrations_history_locations') IS NULL
+            """,
+            cancellationToken).ConfigureAwait(false);
+        if (!required)
+        {
+            required = await ScalarAsync<bool>(
+                connection,
+                transaction,
+                """
+                SELECT EXISTS (
+                  SELECT 1 FROM platform.__ef_migrations_history_locations WHERE "MigrationId"=@migration_id)
+                """,
+                cancellationToken,
+                new NpgsqlParameter<string>("migration_id", LocationPiiErasureMigrationId)).ConfigureAwait(false);
+        }
+
+        var columns = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT column_name || ':' || data_type || ':' || is_nullable || ':' || COALESCE(column_default,'')
+            FROM information_schema.columns
+            WHERE table_schema='locations' AND table_name='locations'
+              AND column_name IN ('address_ciphertext','pii_erased_at','pii_key_version')
+            ORDER BY column_name
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var checks = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT conname || ':' || pg_catalog.pg_get_constraintdef(oid) || ':' || convalidated::text
+            FROM pg_catalog.pg_constraint
+            WHERE conrelid=pg_catalog.to_regclass('locations.locations') AND contype='c'
+              AND conname='locations_pii_erased_check'
+            ORDER BY conname
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var indexes = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT pg_catalog.pg_get_indexdef(i.indexrelid) || ':' || i.indisvalid::text
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
+            WHERE i.indrelid=pg_catalog.to_regclass('locations.locations') AND c.relname='locations_owner_unerased_idx'
+            ORDER BY 1
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var exact = columns.SequenceEqual(LocationPiiErasureColumns, StringComparer.Ordinal) &&
+            checks.SequenceEqual(LocationPiiErasureChecks, StringComparer.Ordinal) &&
+            indexes.SequenceEqual(LocationPiiErasureIndexes, StringComparer.Ordinal);
+        var earlier = columns.SequenceEqual(PreLocationPiiErasureColumns, StringComparer.Ordinal) &&
+            checks.Count == 0 && indexes.Count == 0;
+        if (required ? !exact : !(exact || earlier))
+        {
+            violations.Add(
+                "locations.locations erasure columns, check or index differ from the RETENTION-DELETIONS-2026-12-26 contract (AI-06).");
         }
     }
 
@@ -2327,6 +2545,150 @@ public sealed class DatabaseBaselineAssertions
             cancellationToken,
             new NpgsqlParameter<string[]>("grants", AutoCloseExecutorGrants.ToArray()),
             new NpgsqlParameter<string>("function", AutoCloseFunction),
+            new NpgsqlParameter<string[]>("schemas", DatabaseSchemaCatalog.ApplicationSchemas.ToArray())).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 lane contract (AI-08 OPS-006): after the Organizations lane (and after any E-002
+    /// temporary grant is revoked) the role and its function must exist and satisfy the exact executor boundary.
+    /// </summary>
+    public static async Task AssertRetentionExecutorInstalledAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        var violations = new List<string>();
+        await AddRowsAsync(
+            violations,
+            connection,
+            transaction,
+            """
+            SELECT 'retention executor role is missing'
+            WHERE pg_catalog.to_regrole('paqueteria_retention_executor') IS NULL
+            UNION ALL
+            SELECT 'retention discovery function is missing: security.list_retention_organizations(uuid,integer)'
+            WHERE pg_catalog.to_regprocedure('security.list_retention_organizations(uuid,integer)') IS NULL
+            """,
+            cancellationToken).ConfigureAwait(false);
+        await AssertRetentionExecutorBoundaryAsync(connection, transaction, violations, cancellationToken)
+            .ConfigureAwait(false);
+        if (violations.Count != 0)
+        {
+            throw new DatabaseAssertionException(violations.AsReadOnly());
+        }
+    }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26: once the retention executor exists it holds exactly USAGE on <c>organizations</c>
+    /// and SELECT(id) on <c>organizations.organizations</c>, not grantable, no table-wide grant and no CREATE anywhere;
+    /// it inherits nothing, no runtime or bootstrap role can reach it, and it owns no relation, schema or type and no
+    /// function but its own. That function is a STABLE SECURITY DEFINER with search_path=pg_catalog, organizations,
+    /// pg_temp, contains no dynamic SQL and no RETURNING, and its ACL is exactly the owner and <c>paqueteria_worker</c>.
+    /// Privileges are read from the catalog ACLs. The role may exist without the function (fresh AI-18 before the
+    /// lane, or after the lane is rolled back).
+    /// </summary>
+    private static async Task AssertRetentionExecutorBoundaryAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ICollection<string> violations,
+        CancellationToken cancellationToken)
+    {
+        await AddRowsAsync(
+            violations,
+            connection,
+            transaction,
+            """
+            WITH executor AS (
+              SELECT oid FROM pg_catalog.pg_roles WHERE rolname='paqueteria_retention_executor'
+            ),
+            expected AS (
+              SELECT split_part(grant_text, '.', 1) AS table_schema,
+                     split_part(grant_text, '.', 2) AS table_name,
+                     split_part(split_part(grant_text, '.', 3), ':', 1) AS column_name,
+                     split_part(grant_text, ':', 2) AS privilege_type
+              FROM unnest(@grants::text[]) grant_text),
+            actual AS (
+              SELECT n.nspname::text AS table_schema, c.relname::text AS table_name, att.attname::text AS column_name,
+                     acl.privilege_type, acl.is_grantable
+              FROM pg_catalog.pg_attribute att
+              JOIN pg_catalog.pg_class c ON c.oid=att.attrelid
+              JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+              CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) acl
+              WHERE att.attacl IS NOT NULL AND acl.grantee IN (SELECT oid FROM executor)),
+            installed AS (
+              SELECT p.oid,p.proowner,p.prosecdef,p.provolatile,p.proconfig,p.prosrc,
+                     (SELECT string_agg(entry, ',' ORDER BY entry COLLATE "C")
+                      FROM (SELECT CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END
+                                     || ':' || acl.privilege_type || ':' || acl.is_grantable::text AS entry
+                            FROM pg_catalog.aclexplode(p.proacl) acl) entries) AS acl
+              FROM pg_catalog.pg_proc p
+              WHERE p.oid=pg_catalog.to_regprocedure(@function))
+            SELECT 'missing retention executor column grant: ' || e.table_schema || '.' || e.table_name || '.' || e.column_name || ':' || e.privilege_type
+            FROM expected e CROSS JOIN executor
+            LEFT JOIN actual a USING(table_schema,table_name,column_name,privilege_type)
+            WHERE a.column_name IS NULL
+            UNION ALL
+            SELECT 'unexpected retention executor column grant: ' || a.table_schema || '.' || a.table_name || '.' || a.column_name || ':' || a.privilege_type
+            FROM actual a LEFT JOIN expected e USING(table_schema,table_name,column_name,privilege_type)
+            WHERE e.column_name IS NULL
+            UNION ALL
+            SELECT 'retention executor column grant is grantable: ' || a.table_schema || '.' || a.table_name || '.' || a.column_name
+            FROM actual a WHERE a.is_grantable
+            UNION ALL
+            SELECT 'unexpected retention executor table grant: ' || n.nspname || '.' || c.relname || ':' || acl.privilege_type
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) acl
+            WHERE c.relacl IS NOT NULL AND acl.grantee IN (SELECT oid FROM executor)
+            UNION ALL
+            SELECT 'retention executor schema privilege differs: ' || n.nspname
+            FROM pg_catalog.pg_namespace n CROSS JOIN executor
+            WHERE n.nspname=ANY(@schemas::text[])
+              AND (has_schema_privilege(executor.oid,n.oid,'CREATE')
+                OR has_schema_privilege(executor.oid,n.oid,'USAGE') IS DISTINCT FROM (n.nspname='organizations'))
+            UNION ALL
+            SELECT 'retention executor inherits role ' || pg_catalog.pg_get_userbyid(m.roleid)
+            FROM pg_catalog.pg_auth_members m WHERE m.member IN (SELECT oid FROM executor)
+            UNION ALL
+            SELECT 'retention executor is reachable from ' || member.rolname
+            FROM pg_catalog.pg_auth_members m
+            JOIN pg_catalog.pg_roles member ON member.oid=m.member
+            WHERE m.roleid IN (SELECT oid FROM executor)
+              AND member.rolname IN ('paqueteria_app','paqueteria_worker','paqueteria_bootstrap','paqueteria_realtime')
+            UNION ALL
+            SELECT 'retention executor owns a relation, schema or type'
+            FROM executor
+            WHERE EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE relowner=executor.oid)
+               OR EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspowner=executor.oid)
+               OR EXISTS (SELECT 1 FROM pg_catalog.pg_type WHERE typowner=executor.oid)
+            UNION ALL
+            SELECT 'retention executor owns another function: ' || p.oid::regprocedure::text
+            FROM pg_catalog.pg_proc p
+            WHERE p.proowner IN (SELECT oid FROM executor)
+              AND NOT EXISTS (SELECT 1 FROM installed WHERE installed.oid=p.oid)
+            UNION ALL
+            SELECT 'retention discovery function is unsafe: security.list_retention_organizations(uuid,integer)'
+            FROM installed
+            WHERE NOT installed.prosecdef
+               OR installed.provolatile <> 's'
+               OR installed.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, organizations, pg_temp']
+               OR installed.prosrc ~* '(^|[^a-z_])EXECUTE([^a-z_]|$)'
+               OR installed.prosrc ~* 'RETURNING'
+               OR installed.proowner IS DISTINCT FROM (SELECT oid FROM executor)
+            UNION ALL
+            SELECT 'retention discovery function ACL differs: ' || COALESCE(installed.acl, 'default')
+            FROM installed
+            WHERE installed.acl IS DISTINCT FROM
+              'paqueteria_retention_executor:EXECUTE:false,paqueteria_worker:EXECUTE:false'
+            UNION ALL
+            SELECT 'retention discovery function exists without the retention executor role'
+            FROM installed WHERE NOT EXISTS (SELECT 1 FROM executor)
+            """,
+            cancellationToken,
+            new NpgsqlParameter<string[]>("grants", RetentionExecutorGrants.ToArray()),
+            new NpgsqlParameter<string>("function", RetentionFunction),
             new NpgsqlParameter<string[]>("schemas", DatabaseSchemaCatalog.ApplicationSchemas.ToArray())).ConfigureAwait(false);
     }
 

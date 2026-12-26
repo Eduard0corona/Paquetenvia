@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Custody.Infrastructure;
+using Custody.Infrastructure.Retention;
 using Dispatch.Infrastructure.Lifecycle;
+using Incidents.Infrastructure;
 using Identity.Infrastructure.Notifications;
 using Locations.Infrastructure.RecipientNotices;
+using Locations.Infrastructure.Retention;
 using Notifications.Infrastructure;
 using Orders.Infrastructure;
 using Orders.Infrastructure.RecipientNotices;
@@ -13,7 +16,9 @@ using Paqueteria.Infrastructure.Cloud;
 using Paqueteria.Infrastructure.DataProtection;
 using Paqueteria.Infrastructure.Messaging;
 using Paqueteria.Infrastructure.Observability;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Hosting.Observability;
+using Pricing.Infrastructure.Retention;
 
 // OBS-003: before anything builds an HTTP handler, so no inbound or outbound trace header is ever honored or sent.
 TraceCorrelation.ConfigureProcess();
@@ -51,6 +56,15 @@ builder.Services.AddOrdersClaimWindowFinalization(builder.Configuration);
 builder.Services.AddOrdersAutoClose(builder.Configuration);
 builder.Services.AddDispatchAssignmentLifecycleWorker(builder.Configuration);
 builder.Services.AddCustodyOperationalCleanup(builder.Configuration);
+// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the privacy.retention job and its steps; off unless
+// PrivacyRetention:Enabled, and it only counts while PrivacyRetention:DryRun is on (the default).
+builder.Services.AddPrivacyRetention(builder.Configuration);
+builder.Services.AddIncidentsPrivacyRetention(builder.Configuration);
+builder.Services.AddLocationsPrivacyRetention(builder.Configuration);
+builder.Services.AddPricingPrivacyRetention(builder.Configuration);
+// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): proof photos 330 days after the photo clock; it reuses the
+// Custody composition above, whose validation pass also deletes quarantine objects at 7 days.
+builder.Services.AddCustodyPrivacyRetention(builder.Configuration);
 builder.Services
     .AddHealthChecks()
     .AddCheck("process", () => HealthCheckResult.Healthy(), tags: ["live"]);

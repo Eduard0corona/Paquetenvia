@@ -56,6 +56,8 @@ public sealed partial class Scl007PoolPerRoleArchitectureTests
                 "AddOrdersClaimWindowFinalization passes OrdersWorkerDataSource (the paqueteria_worker pool)",
             ["Orders.Infrastructure.Lifecycle.PostgreSqlOrderAutoCloseOwnerDiscovery"] =
                 "AddOrdersAutoClose passes OrdersWorkerDataSource (the paqueteria_worker pool)",
+            ["Paqueteria.Infrastructure.Privacy.Retention.PostgreSqlPrivacyRetentionOrganizationDiscovery"] =
+                "AddPrivacyRetention passes PrivacyRetentionWorkerDataSource (the paqueteria_worker pool)",
             ["Custody.Infrastructure.Cleanup.PostgreSqlOperationalCleanupGateway"] =
                 "AddCustodyOperationalCleanup passes the keyed paqueteria_worker pool",
             ["Paqueteria.Infrastructure.DataProtection.PostgreSqlXmlRepository"] =
@@ -136,7 +138,10 @@ public sealed partial class Scl007PoolPerRoleArchitectureTests
                 Assert.True(
                     argument.StartsWith("serviceProvider.GetRuntimeDataSource(", StringComparison.Ordinal) ||
                     argument is "serviceProvider.GetRequiredService<DispatchWorkerConnectionFactory>().DataSource" or
-                        "serviceProvider.GetRequiredService<OrdersWorkerDataSource>().DataSource",
+                        "serviceProvider.GetRequiredService<OrdersWorkerDataSource>().DataSource" or
+                        "serviceProvider.GetRequiredService<IncidentsWorkerDataSource>().DataSource" or
+                        "serviceProvider.GetRequiredService<LocationsWorkerDataSource>().DataSource" or
+                        "serviceProvider.GetRequiredService<PricingWorkerDataSource>().DataSource",
                     $"{relative}: UseNpgsql({argument}) must use the shared pool of its role (SCL-007).");
             }
         }

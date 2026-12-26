@@ -1,6 +1,7 @@
 using Incidents.Application.Incidents;
 using Incidents.Infrastructure.Incidents;
 using Incidents.Infrastructure.Persistence;
+using Incidents.Infrastructure.Retention;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Paqueteria.Application;
 using Paqueteria.Application.Auditing;
+using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Application.Security;
 using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Auditing;
@@ -103,8 +105,47 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the Worker's <c>incidents_descriptions</c> retention step, on the
+    /// Worker's own <c>paqueteria_worker</c> pool and tenant transactions. It never reads a description and needs no
+    /// PII protector; the <c>privacy.retention</c> job of <c>AddPrivacyRetention</c> runs it.
+    /// </summary>
+    public static IServiceCollection AddIncidentsPrivacyRetention(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        // SCL-007: the Worker's one paqueteria_worker pool, shared with every other Worker module.
+        services.AddRuntimeDataSource(configuration, RuntimeDatabaseRole.Worker);
+        services.TryAddSingleton<IncidentsWorkerDataSource>();
+        services.TryAddScoped<TenantDatabaseExecutionState>();
+        services.TryAddScoped<TenantTransactionGuardInterceptor>();
+        services.TryAddScoped<TenantSaveChangesGuardInterceptor>();
+        services.AddDbContext<IncidentsDbContext>((serviceProvider, options) =>
+        {
+            options.UseNpgsql(
+                    serviceProvider.GetRequiredService<IncidentsWorkerDataSource>().DataSource,
+                    postgres => postgres.EnableRetryOnFailure())
+                .AddInterceptors(
+                    serviceProvider.GetRequiredService<TenantTransactionGuardInterceptor>(),
+                    serviceProvider.GetRequiredService<TenantSaveChangesGuardInterceptor>());
+        });
+        services.TryAddScoped<WorkerTenantTransactionContext<IncidentsDbContext>>();
+        services.TryAddScoped<ITenantTransactionRunner<IncidentsDbContext>>(serviceProvider =>
+            serviceProvider.GetRequiredService<WorkerTenantTransactionContext<IncidentsDbContext>>());
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IAuditPayloadRedactor, AuditPayloadRedactor>();
+        services.TryAddScoped<IAppendOnlyAuditWriter, PostgreSqlAppendOnlyAuditWriter>();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IPrivacyRetentionStep, IncidentDescriptionRetentionStep>());
+        return services;
+    }
+
     private static bool IsMockProviderAllowed(IHostEnvironment environment) =>
         environment.IsDevelopment() ||
         environment.IsEnvironment("Testing") ||
         SyntheticEnvironmentPolicy.IsDevSynthetic(environment.EnvironmentName);
 }
+

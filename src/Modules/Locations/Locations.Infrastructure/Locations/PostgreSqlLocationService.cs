@@ -210,6 +210,14 @@ public sealed class PostgreSqlLocationService(
                         .SingleOrDefaultAsync(location => location.Id == locationId, token);
                     if (existing is not null)
                     {
+                        // RETENTION-DELETIONS-2026-12-26: an erased location is never handed to a new quote. Since
+                        // PRC-001-DEF-002 its subkey is bound to one idempotency reservation, which expires long before
+                        // the 90-day term, so this only fails closed if that ever stops holding.
+                        if (existing.IsErased)
+                        {
+                            throw new LocationServiceUnavailableException("The quote location is no longer available.");
+                        }
+
                         return new ResolveQuoteLocationResult(
                             QuoteLocationResolutionStatus.Resolved,
                             new QuoteLocationResult(existing.Id, existing.CityId, existing.ServiceAreaId!.Value, existing.OperatingZoneId));
@@ -349,7 +357,11 @@ public sealed class PostgreSqlLocationService(
         }
 
         var point = GeometryFactory.CreatePoint(new Coordinate(geocoded.Longitude, geocoded.Latitude));
-        var locationId = CreateIdempotentId(command.OrganizationId, command.IdempotencyKey);
+        // CREATE-LOCATION-KEY-REUSE-2026-12-26: the key is bound to this canonical request (after the phone
+        // normalization above), and the id of a new location is random, no longer derived from the organization and
+        // the key, so a key that OPS-003 purged creates a new location and never returns an earlier one.
+        var requestHash = LocationCreateIdempotency.ComputeRequestHash(command);
+        var locationId = Guid.NewGuid();
 
         // ADP-001: protection runs before the transaction opens, so an unavailable protector ends
         // in 503 with no location, idempotency lock or audit written, and no Key Vault call is made
@@ -368,10 +380,24 @@ public sealed class PostgreSqlLocationService(
                     await dbContext.Database.ExecuteSqlInterpolatedAsync(
                         $"SELECT pg_advisory_xact_lock(hashtextextended({command.OrganizationId:D} || ':' || {command.IdempotencyKey}, 0));",
                         token);
-                    var existing = await dbContext.Locations.AsNoTracking()
-                        .SingleOrDefaultAsync(location => location.Id == locationId, token);
-                    if (existing is not null)
+                    var connection = (NpgsqlConnection)dbContext.Database.GetDbConnection();
+                    var transaction = (NpgsqlTransaction)dbContext.Database.CurrentTransaction!.GetDbTransaction();
+
+                    // CREATE-LOCATION-KEY-REUSE-2026-12-26: the same key with the same request replays the location it
+                    // created; with another request it is the uniform 409 before coverage is evaluated, and nothing is
+                    // written.
+                    var boundLocationId = await LocationCreateIdempotency.FindBoundLocationAsync(
+                        connection,
+                        transaction,
+                        command.OrganizationId,
+                        command.IdempotencyKey,
+                        requestHash,
+                        token);
+                    if (boundLocationId is { } replayId)
                     {
+                        var existing = await dbContext.Locations.AsNoTracking()
+                            .SingleOrDefaultAsync(location => location.Id == replayId, token)
+                            ?? throw new LocationServiceUnavailableException("The location of an idempotent replay is missing.");
                         return new CreateLocationResult(ServiceabilityStatus.Serviceable, ToResult(existing));
                     }
 
@@ -387,6 +413,7 @@ public sealed class PostgreSqlLocationService(
                         return new CreateLocationResult(serviceability.Status, null);
                     }
 
+                    var createdAt = clock.UtcNow;
                     var entity = new DomainLocation(
                         locationId,
                         command.OrganizationId,
@@ -399,13 +426,11 @@ public sealed class PostgreSqlLocationService(
                         protectedPii.ContactNameCiphertext,
                         protectedPii.PhoneCiphertext,
                         protectedPii.KeyVersion,
-                        clock.UtcNow);
+                        createdAt);
 
                     dbContext.Locations.Add(entity);
                     await dbContext.SaveChangesAsync(token);
 
-                    var connection = (NpgsqlConnection)dbContext.Database.GetDbConnection();
-                    var transaction = (NpgsqlTransaction)dbContext.Database.CurrentTransaction!.GetDbTransaction();
                     await auditWriter.WriteAsync(
                         connection,
                         transaction,
@@ -421,6 +446,18 @@ public sealed class PostgreSqlLocationService(
                             clock.UtcNow),
                         token);
 
+                    // CREATE-LOCATION-KEY-REUSE-2026-12-26: the key is bound in the transaction that creates the
+                    // location, so location, audit and binding commit or roll back together.
+                    await LocationCreateIdempotency.BindAsync(
+                        connection,
+                        transaction,
+                        command.OrganizationId,
+                        command.IdempotencyKey,
+                        requestHash,
+                        locationId,
+                        createdAt,
+                        token);
+
                     return new CreateLocationResult(ServiceabilityStatus.Serviceable, ToResult(entity));
                 },
                 cancellationToken);
@@ -434,6 +471,10 @@ public sealed class PostgreSqlLocationService(
             throw;
         }
         catch (LocationServiceUnavailableException)
+        {
+            throw;
+        }
+        catch (LocationIdempotencyConflictException)
         {
             throw;
         }

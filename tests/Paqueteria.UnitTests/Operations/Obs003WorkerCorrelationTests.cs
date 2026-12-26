@@ -17,6 +17,7 @@ using Microsoft.Extensions.Options;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Observability;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Infrastructure.Tenancy;
 
 namespace Paqueteria.UnitTests.Operations;
@@ -181,7 +182,9 @@ public sealed class Obs003WorkerCorrelationTests
             new SystemClock(),
             telemetry,
             pseudonymizer,
-            lines.Factory.CreateLogger<ProofValidationProcessor>());
+            lines.Factory.CreateLogger<ProofValidationProcessor>(),
+            Options.Create(new PrivacyRetentionOptions()),
+            new PrivacyRetentionQuarantineTelemetry());
 
         string pollTraceId;
         using (var poll = TraceCorrelation.StartPollCycle(ProofValidationWorker.JobName))
@@ -288,6 +291,13 @@ public sealed class Obs003WorkerCorrelationTests
             throw Unexpected();
 
         public Task<string> CreateInternalDownloadUrlAsync(string objectKey, CancellationToken cancellationToken) =>
+            throw Unexpected();
+
+        public IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+            Guid ownerOrganizationId, Guid orderId, CancellationToken cancellationToken) => throw Unexpected();
+
+        public Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+            Guid ownerOrganizationId, Guid orderId, string objectKey, CancellationToken cancellationToken) =>
             throw Unexpected();
 
         private static InvalidOperationException Unexpected() => new("Unexpected proof storage call.");

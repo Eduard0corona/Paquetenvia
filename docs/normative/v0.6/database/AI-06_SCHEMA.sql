@@ -238,7 +238,8 @@ CREATE INDEX locations_owner_city_idx ON locations.locations(owner_org_id,city_i
 --     contact values the Worker can open. The API only wraps with that key and never opens a copy.
 --   Checks: notice_key_version is present exactly when a notice copy is present; notice_email_ciphertext implies
 --     email_ciphertext. Only destination locations carry an e-mail or a notice copy; none is ever returned, logged,
---     audited or published. Rows never change after the quote, so erasing a location erases every copy (GATE-007).
+--     audited or published. Rows never change after the quote, except the single RETENTION-DELETIONS-2026-12-26
+--     erasure below, so erasing a location erases every copy (GATE-007).
 ALTER TABLE locations.locations
   ADD COLUMN email_ciphertext bytea,
   ADD COLUMN notice_phone_ciphertext bytea,
@@ -248,6 +249,29 @@ ALTER TABLE locations.locations
     CHECK ((notice_key_version IS NULL) = (notice_phone_ciphertext IS NULL AND notice_email_ciphertext IS NULL)),
   ADD CONSTRAINT locations_notice_email_check
     CHECK (notice_email_ciphertext IS NULL OR email_ciphertext IS NOT NULL);
+-- RETENTION-DELETIONS-2026-12-26 (project owner: X3 to X15; X7 "Centro de la zona (Recommended)"; X15 "Dirección borrada
+-- (Recommended)"; docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md; AI-24 privacy_retention.steps.locations_contacts).
+-- Installed by AI-08 OPS-006 part C: the Locations lane step 20261226000200_AddLocationPiiErasure runs this same DDL on
+-- installations whose baseline predates it and adopts it here (the NTF-002 precedent above); the baseline assertions
+-- check the three columns, the check and the index.
+--   address_ciphertext and pii_key_version accept null only on an erased row; pii_erased_at timestamptz records when
+--     the Worker's retention step erased the row's contact data (address with its references, contact name, phone,
+--     e-mail, the notice copies and both key versions become null, address_summary becomes «Dirección borrada» and
+--     point moves to ST_PointOnSurface of its operating zone, else of its service area; city_id, service_area_id and
+--     operating_zone_id stay). An erased row never changes again.
+--   locations_pii_erased_check admits only a kept row (no erasure time, address and key version present) or an
+--     erased one (an erasure time and every contact value and key version null).
+--   locations_owner_unerased_idx reads the rows of one owner that still hold contact data.
+ALTER TABLE locations.locations
+  ALTER COLUMN address_ciphertext DROP NOT NULL,
+  ALTER COLUMN pii_key_version DROP NOT NULL,
+  ADD COLUMN pii_erased_at timestamptz,
+  ADD CONSTRAINT locations_pii_erased_check CHECK (
+    (pii_erased_at IS NULL AND address_ciphertext IS NOT NULL AND pii_key_version IS NOT NULL)
+    OR (pii_erased_at IS NOT NULL AND address_ciphertext IS NULL AND pii_key_version IS NULL
+      AND contact_name_ciphertext IS NULL AND phone_ciphertext IS NULL AND email_ciphertext IS NULL
+      AND notice_phone_ciphertext IS NULL AND notice_email_ciphertext IS NULL AND notice_key_version IS NULL));
+CREATE INDEX locations_owner_unerased_idx ON locations.locations(owner_org_id,created_at) WHERE pii_erased_at IS NULL;
 
 -- Clients and allies ------------------------------------------------------------
 CREATE TABLE clients.client_accounts (
@@ -665,6 +689,43 @@ CREATE TABLE custody.proofs (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX proofs_tenant_order_idx ON custody.proofs(owner_org_id,order_id,created_at);
+-- RETENTION-DELETIONS-2026-12-26 (project owner: X8 "Borrar a los 11 meses (Recommended)", X11 "Una línea por envío
+-- (Recommended)", X12 "Desde la entrega (Recommended)"; docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md; AI-24
+-- privacy_retention.steps.custody_proof_objects). The record of each proof whose stored object the Worker's retention
+-- step deleted: one row per proof, with the proof's order, owner and operator, the rule and the time; no key, name or
+-- photo. The proof row itself stays unchanged (append-only). Installed by the Custody lane step
+-- 20261226000300_AddProofObjectErasures of AI-08 OPS-006 part D, which holds the DDL (Up, Down and Up again tested on
+-- PostgreSQL; its Down refuses while any record exists and otherwise drops only the table and its trigger function):
+-- the owner or the operator reads a record, only the owner's context writes one, the BEFORE INSERT trigger refuses a
+-- record that does not match a proof the inserting role can see, and the append-only trigger refuses UPDATE and DELETE.
+-- AI-18 declares its privileges (retention deletions, Custody lane step) and deployment assertion 45.
+--   CREATE TABLE custody.proof_object_erasures (
+--     proof_id uuid PRIMARY KEY REFERENCES custody.proofs(id),
+--     order_id uuid NOT NULL REFERENCES orders.orders(id),
+--     owner_org_id uuid NOT NULL REFERENCES organizations.organizations(id),
+--     operator_org_id uuid REFERENCES organizations.organizations(id),
+--     rule text NOT NULL CONSTRAINT proof_object_erasures_rule_check CHECK (rule IN ('SHIPMENT_ENDED','NO_ACTIVITY')),
+--     erased_at timestamptz NOT NULL
+--   );
+--   ALTER TABLE custody.proof_object_erasures ENABLE ROW LEVEL SECURITY;
+--   ALTER TABLE custody.proof_object_erasures FORCE ROW LEVEL SECURITY;
+--   CREATE POLICY proof_object_erasures_tenant ON custody.proof_object_erasures USING (security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id)) WITH CHECK (security.app_allowed_org(owner_org_id));
+--   CREATE FUNCTION custody.check_proof_object_erasure() RETURNS trigger
+--   LANGUAGE plpgsql SET search_path=pg_catalog, pg_temp AS $$
+--   BEGIN
+--     IF NOT EXISTS (
+--       SELECT 1 FROM custody.proofs p
+--       WHERE p.id=NEW.proof_id AND p.order_id=NEW.order_id AND p.owner_org_id=NEW.owner_org_id
+--         AND p.operator_org_id IS NOT DISTINCT FROM NEW.operator_org_id) THEN
+--       RAISE EXCEPTION 'custody.proof_object_erasures row does not match a visible proof' USING ERRCODE='23514';
+--     END IF;
+--     RETURN NEW;
+--   END $$;
+--   REVOKE ALL ON FUNCTION custody.check_proof_object_erasure() FROM PUBLIC;
+--   CREATE TRIGGER proof_object_erasures_match_proof BEFORE INSERT ON custody.proof_object_erasures
+--     FOR EACH ROW EXECUTE FUNCTION custody.check_proof_object_erasure();
+--   CREATE TRIGGER proof_object_erasures_append_only BEFORE UPDATE OR DELETE ON custody.proof_object_erasures
+--     FOR EACH ROW EXECUTE FUNCTION platform.reject_runtime_mutation();
 
 CREATE TABLE incidents.incidents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

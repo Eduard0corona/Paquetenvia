@@ -8,6 +8,12 @@
 > (`deploy/azure/pilot`) al 2026-10-19; el borrado temporal de las fotografías se actualizó el 2026-10-20
 > (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20).
 
+> **Actualización 2026-12-26.** El aviso aprobado (`aviso-de-privacidad.md`, fila GATE-007-PRIVACY-NOTICE-2026-12-11)
+> fijó los plazos de su sección 7, y la fila RETENTION-DELETIONS-2026-12-26 decidió cómo se aplican en automático (AI-08
+> OPS-006, `docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`, AI-24 `privacy_retention`). Donde este borrador dice otra cosa,
+> mandan ellos; las notas "Decidido" de abajo lo señalan. El borrado automático se construye por partes y arranca solo
+> contando; mientras tanto los borrados siguen siendo manuales y la columna "Estado hoy" sigue vigente.
+
 Complementa el [aviso de privacidad integral](aviso-de-privacidad-integral-borrador.md).
 
 ## 1. Marco legal que orienta los plazos
@@ -55,7 +61,9 @@ Qué significa "borrado criptográfico" con este diseño:
    respaldos solo cuando pasan esos 14 días.
 4. **Restricción del esquema.** `locations.locations.address_ciphertext` y `point` no aceptan `NULL` (AI-06). Para
    borrar la dirección y la ubicación hay que cambiar el esquema (AI-06 y una migración) o reemplazarlas por un valor
-   neutro: un cifrado de texto vacío y un punto no identificable. **[PENDIENTE: decisión técnica del owner.]**
+   neutro: un cifrado de texto vacío y un punto no identificable. **Decidido (RETENTION-DELETIONS-2026-12-26, X7):**
+   cambia el esquema. Al borrar, la dirección y su versión de llave quedan en `NULL`, `pii_erased_at` marca el borrado,
+   el punto pasa al centro de la zona de operación (o del área de servicio) y la ciudad y la zona se conservan.
 
 Las fotografías **no** usan este sobre. Viven en Azure Blob Storage, cifradas en reposo con llaves administradas por
 Microsoft (`keySource: Microsoft.Storage`). Borrarlas es borrar el objeto. El almacenamiento del piloto guarda los
@@ -88,11 +96,12 @@ una solicitud de la persona desaparece del todo 30 días después.
 
 - Ningún proceso borra o anonimiza datos personales al terminar un envío. Las purgas de la sección 2.2 no tocan los
   datos de destinatarios, remitentes ni repartidores; la única que borra datos de contacto es la de sesiones (nombre y
-  correo del usuario dentro del ticket cifrado).
+  correo del usuario dentro del ticket cifrado). AI-08 OPS-006 (RETENTION-DELETIONS-2026-12-26) construye el borrado
+  automático; arranca solo contando.
 - `orders.orders.archived_at` no se usa: siempre se escribe `NULL` y nada lo cambia.
 - No hay herramientas para buscar, exportar, rectificar o borrar los datos de una persona (ARCO).
 - No hay política de ciclo de vida para las fotografías. Las rechazadas o nunca validadas se quedan en cuarentena sin
-  límite.
+  límite. **Decidido (X10):** OPS-006 las borrará 7 días después de subidas.
 - No se purgan: `locations.locations`, `drivers.driver_positions`, `organizations.pending_memberships` (las
   invitaciones vencidas se quedan inertes), `drivers.recipient_call_requests`, `identity.users` ni los registros de
   órdenes.
@@ -101,7 +110,10 @@ una solicitud de la persona desaparece del todo 30 días después.
 ## 3. Reglas propuestas por categoría
 
 **Fin del envío** es el primer momento en que la orden llega a `CLOSED`, `RETURNED` o `CANCELLED` y no tiene
-reclamación ni incidente abiertos. **[PENDIENTE: confirmar la definición.]**
+reclamación ni incidente abiertos. **Decidido (RETENTION-DELETIONS-2026-12-26, X5 y X6):** el envío termina cuando la
+orden ya no puede cambiar: `CLOSED` con el plazo de reclamación vencido (`finalized_at`), `CLAIM_RESOLVED`, `RETURNED`
+o `CANCELLED`. Con una reclamación o un incidente abiertos la cuenta no empieza. Una orden que nunca termina se cuenta
+desde su última actividad, y una cotización que no se volvió orden desde que se creó.
 
 ### 3.1 Destinatarios y contactos de recolección o devolución
 
@@ -111,8 +123,8 @@ reclamación ni incidente abiertos. **[PENDIENTE: confirmar la definición.]**
 | Correo del destinatario (opcional) **[PENDIENTE: GATE-007]** | `locations.locations.email_ciphertext` (llave de datos personales) | **90 días** después del fin del envío, como el teléfono | Igual que el teléfono: sirve para los avisos al destinatario mientras el envío está en curso (NTF-RECIPIENT-NOTICES-2026-10-20). La retención de las notificaciones debe cubrir el tiempo en que el enlace de baja del correo siga funcionando | Borrado criptográfico por valor: la columna a `NULL`, junto con sus copias de avisos | No implementado |
 | Copias de teléfono y correo para avisos **[PENDIENTE: GATE-007]** | `locations.locations.notice_phone_ciphertext`, `notice_email_ciphertext` y `notice_key_version` (llave de avisos `recipient-notice-kek`) | Igual que el correo y el teléfono | Las únicas copias que el proceso de avisos puede abrir (E4-P2). Hoy no se escriben: la llave de avisos no está configurada (`Locations__NoticeKeyProtector=Disabled`) | Las tres columnas a `NULL` al borrar el contacto; un borrado criptográfico de la ubicación cubre todas las copias | No implementado; hoy vacías |
 | Ubicación del domicilio | `locations.locations.point` | **90 días** después del fin del envío | Igual. Además está sin cifrar | Reemplazo por un punto no identificable, por ejemplo el centro de la zona; la columna no acepta `NULL` | No implementado |
-| Resumen de dirección | `locations.locations.address_summary` | Igual que la dirección | Las ubicaciones de la cotización guardan un texto fijo sin datos personales; solo `createLocation` guarda texto del cliente | Sobrescritura | No implementado |
-| Descripción de incidentes | `incidents.incidents.description_ciphertext` | **90 días** después del cierre del incidente y del fin del envío | Igual | Borrado criptográfico por valor | No implementado |
+| Resumen de dirección | `locations.locations.address_summary` | Igual que la dirección | Las ubicaciones de la cotización guardan un texto fijo sin datos personales; solo `createLocation` guarda texto del cliente | Sobrescritura con el texto fijo «Dirección borrada» (**decidido, X15**); las direcciones de `createLocation` que nada usa se borran 90 días después de creadas (X14) | No implementado |
+| Descripción de incidentes | `incidents.incidents.description_ciphertext` | **90 días** después del cierre del incidente y del fin del envío. **Decidido:** 90 días después de cerrar el incidente (`resolved_at`), como dice el aviso; una reclamación o un incidente abiertos de la orden detienen el borrado | Igual | Borrado criptográfico por valor | No implementado |
 | Teléfono del destinatario en Twilio | Registros de llamadas de Twilio | **[PENDIENTE]** | Twilio conserva sus registros (VOICE-001-PROVIDER-TWILIO-2026-10-11) | Configuración o borrado en Twilio | Puente apagado; nada enviado |
 | Datos de contacto en la app del repartidor | IndexedDB del teléfono | Mientras la parada esté asignada | Trabajo sin conexión | El navegador los borra al dejar de estar asignada la parada, al cerrar sesión o ante 401/403 | **Implementado** (UI-PHASE3-DRIVER-STOP-DETAILS-2026-10-11) |
 
@@ -122,12 +134,12 @@ reclamación ni incidente abiertos. **[PENDIENTE: confirmar la definición.]**
 | --- | --- | --- | --- | --- | --- |
 | Registro de la orden: guía, estados, fechas, montos, organización, ubicaciones referenciadas | `orders.orders`, `orders.package_items`, `pricing.quotes` | **10 años** desde el fin del envío, ya sin datos de contacto | Código de Comercio, artículos 38, 46 y 1047; CFF, artículo 30 (5 años) como mínimo fiscal | Se conserva; los datos de contacto ya se borraron según la sección 3.1 | Se conserva sin límite |
 | Descripción del paquete | `pricing.quotes.package_snapshot`, `orders.orders.package_snapshot`, `orders.package_items.description` y la respuesta guardada en `platform.idempotency_keys` | Igual que la orden | Describe la mercancía. No debería contener datos personales | Si los contiene y procede una cancelación: sobrescritura por el migrador (estas tablas no son de solo inserción) | Texto en claro, con filtro automático de correos, teléfonos y direcciones |
-| Huella SHA-256 de la solicitud de cotización (incluye nombre, teléfono y dirección) | `pricing.quotes.input_hash`, `platform.idempotency_keys.request_hash` | Igual que la orden | Detecta reintentos | **[PENDIENTE: técnico. Es una huella sin llave; con los datos casi completos se podría verificar una conjetura. Opciones: aceptarla como dato seudonimizado o cambiarla a HMAC con llave.]** | En `pricing.quotes` sin límite; en idempotencia, purgada (sección 2.2) |
+| Huella SHA-256 de la solicitud de cotización (incluye nombre, teléfono y dirección) | `pricing.quotes.input_hash`, `platform.idempotency_keys.request_hash` | Igual que la orden | Detecta reintentos | **Decidido (X13):** la de `pricing.quotes` se reemplaza por un valor fijo cuando se borra el contacto de la cotización; la de idempotencia ya se purga | En `pricing.quotes` sin límite; en idempotencia, purgada (sección 2.2) |
 | Historial de la orden | `orders.order_events` (solo inserción) | Igual que la orden | Evidencia de cada cambio de estado | No se borra. No tiene datos de contacto; el motivo escrito pasa por el filtro automático. La persona que hizo el cambio queda seudonimizada con la regla de la sección 3.4 | Se conserva sin límite |
 | Aceptación de términos y aviso | `orders.order_acceptances` (solo inserción) | Igual que la orden | Evidencia legal de la aceptación | No se borra. Contiene versiones, fechas, canal, usuario que la registró y huella; no guarda IP ni datos del cliente | Se conserva sin límite |
 | Enlace de seguimiento | `orders.public_tracking_tokens` (solo la huella del token) | Igual que la orden | El enlace deja de funcionar 24 horas después del estado final | No requiere borrado: la huella no identifica a nadie | Implementado el fin del enlace |
-| Fotografías de recolección, entrega e intento fallido | Azure Blob `proofs/{organización}/{orden}/{sesión}` | **12 meses** después del fin del envío, o hasta resolver la reclamación o el incidente, lo que ocurra después | Evidencia ante reclamaciones. El plazo de prescripción comercial (10 años) es mucho mayor; el abogado decide si las fotos deben vivir tanto | Borrado del objeto (30 días de borrado temporal). La fila de `custody.proofs` se conserva (sección 4) | No implementado; sin política de ciclo de vida |
-| Fotografías rechazadas o huérfanas en cuarentena | Azure Blob `quarantine/…` | **30 días** | No sirven como evidencia | Borrado del objeto | No implementado: se quedan sin límite (riesgo residual de ADP-001) |
+| Fotografías de recolección, entrega e intento fallido | Azure Blob `proofs/{organización}/{orden}/{sesión}` | **12 meses** después del fin del envío, o hasta resolver la reclamación o el incidente, lo que ocurra después. **Decidido (X8, X12):** se borran 330 días después de la entrega (al vencer el plazo para reclamar), de la cancelación o de la devolución, para que la copia de 30 días desaparezca antes de los 12 meses; una reclamación o un incidente abiertos solo detienen el borrado | Evidencia ante reclamaciones. El plazo de prescripción comercial (10 años) es mucho mayor; el abogado decide si las fotos deben vivir tanto | Borrado del objeto (30 días de borrado temporal). La fila de `custody.proofs` se conserva (sección 4) | No implementado; sin política de ciclo de vida |
+| Fotografías rechazadas o huérfanas en cuarentena | Azure Blob `quarantine/…` | **30 días**. **Decidido (X10):** 7 días después de subidas | No sirven como evidencia | Borrado del objeto | No implementado: se quedan sin límite (riesgo residual de ADP-001) |
 | Metadatos de las fotos | `custody.proofs` (solo inserción) y `custody.proof_upload_sessions` | Igual que la orden | Liga la evidencia con la orden | Ver sección 4 | Se conservan sin límite |
 | Cobros contra entrega | `finance.cod_transactions` | **10 años** | CFF, artículo 30; Código de Comercio, artículos 38 y 46 | Se conservan; no tienen datos de contacto | Se conservan sin límite |
 
@@ -202,9 +214,10 @@ Requiere un ADR, una decisión del owner y pruebas; no es una tarea operativa.
 Cada punto necesita su propia tarea y, cuando cambie contratos o invariantes, su decisión del owner:
 
 1. Un job que, al fin del envío más el plazo aprobado, borre los datos de contacto de `locations.locations` e
-   `incidents.incidents` (y defina el valor neutro de la dirección y el punto, o cambie AI-06).
+   `incidents.incidents` (y defina el valor neutro de la dirección y el punto, o cambie AI-06). En curso: AI-08 OPS-006.
 2. Usar `orders.orders.archived_at`, o decidir eliminarlo, como marca de que una orden ya no tiene datos de contacto.
-3. Una política de ciclo de vida o un job para las fotografías en `proofs/` y `quarantine/`.
+3. Una política de ciclo de vida o un job para las fotografías en `proofs/` y `quarantine/`. En curso: AI-08 OPS-006
+   (un job).
 4. La purga de `drivers.driver_positions` (SCL-006), si se habilita la ubicación.
 5. La purga de `organizations.pending_memberships` y de `drivers.recipient_call_requests`.
 6. Baja de usuario y de repartidor, con seudonimización de `identity_subject` y borrado del celular.
@@ -218,7 +231,7 @@ Cada punto necesita su propia tarea y, cuando cambie contratos o invariantes, su
 - Aprobar o cambiar cada plazo propuesto: 90 días para datos de contacto, 12 meses para fotos, 30 días para posiciones,
   10 años para registros comerciales, entre otros.
 - Definir el "fin del envío" y qué pasa con las órdenes que nunca terminan, por ejemplo una que se queda en
-  `FAILED_ATTEMPT`.
+  `FAILED_ATTEMPT`. Decidido: X5 y X6 de RETENTION-DELETIONS-2026-12-26.
 - Plazo de bloqueo según la prescripción aplicable a cada relación: remitente, destinatario y repartidor.
 - Si las fotos de entrega se tratan como evidencia de larga duración o como dato operativo de corta duración.
 - Retención en los proveedores (Twilio, Meta, Google, Microsoft) y en AuthCenter.

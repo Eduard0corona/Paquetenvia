@@ -683,12 +683,34 @@ public sealed class BffSessionStorePostgreSqlContractTests(PostgreSqlContractFix
                     })
                     .Options,
                 new TenantDatabaseExecutionState());
-            var blocked = await Assert.ThrowsAnyAsync<Exception>(() =>
-                context.GetService<IMigrator>().MigrateAsync(AddOperationalCleanupExecutor.MigrationId));
-            Assert.Equal("OPS003_BFF_SESSION_PURGE_DOWNGRADE_NOT_SUPPORTED", FindPostgresException(blocked).MessageText);
+            var lane = context.GetService<IMigrator>();
+            try
+            {
+                // EF Core applies each migration in its own transaction, so the later OPS-006 step (no record exists in
+                // the shared fixture between tests) is rolled back first on its own; the BFF purge step then refuses.
+                await lane.MigrateAsync(AddBffSessionPurge.MigrationId);
+                var blocked = await Assert.ThrowsAnyAsync<Exception>(() =>
+                    lane.MigrateAsync(AddOperationalCleanupExecutor.MigrationId));
+                Assert.Equal("OPS003_BFF_SESSION_PURGE_DOWNGRADE_NOT_SUPPORTED", FindPostgresException(blocked).MessageText);
+            }
+            finally
+            {
+                await lane.MigrateAsync();
+            }
         }
 
         Assert.True(await E002BffSessionStateReader.IsPurgeAppliedAsync(connection));
+        await using (var later = new NpgsqlCommand(
+                         $"""
+                         SELECT to_regclass('custody.proof_object_erasures') IS NOT NULL
+                           AND EXISTS (SELECT 1 FROM platform."__ef_migrations_history_custody"
+                                       WHERE "MigrationId"='{AddProofObjectErasures.MigrationId}')
+                         """,
+                         connection))
+        {
+            Assert.Equal(true, await later.ExecuteScalarAsync());
+        }
+
         Assert.Equal(definitions, await FunctionDefinitionsAsync(connection, null, CleanupExecutor));
         await using (var rollback = await connection.BeginTransactionAsync())
         {
@@ -720,7 +742,10 @@ public sealed class BffSessionStorePostgreSqlContractTests(PostgreSqlContractFix
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};
                 DELETE FROM platform."__ef_migrations_history_identity" WHERE "MigrationId"='{AddBffSessionStore.MigrationId}';
-                DELETE FROM platform."__ef_migrations_history_custody" WHERE "MigrationId"='{AddBffSessionPurge.MigrationId}';
+                DROP TABLE custody.proof_object_erasures;
+                DROP FUNCTION {AddProofObjectErasures.CheckFunctionSignature};
+                DELETE FROM platform."__ef_migrations_history_custody"
+                  WHERE "MigrationId" IN ('{AddBffSessionPurge.MigrationId}','{AddProofObjectErasures.MigrationId}');
                 """);
             await using (var connection = await fixture.AdminDataSource.OpenConnectionAsync())
             {
@@ -741,7 +766,7 @@ public sealed class BffSessionStorePostgreSqlContractTests(PostgreSqlContractFix
                 await new DatabaseBaselineAssertions().AssertAsync(connection);
                 var semantic = await new E002SemanticAssertions().AssertAsync(
                     connection, await E002NotificationStateReader.ReadAsync(connection));
-                Assert.EndsWith("_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1", semantic.RoutineMap, StringComparison.Ordinal);
+                Assert.EndsWith("_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1", semantic.RoutineMap, StringComparison.Ordinal);
                 Assert.Equal("paqueteria_migrator", await ScalarAsync<string>(
                     "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='identity.bff_sessions'::regclass"));
             }
@@ -785,7 +810,7 @@ public sealed class BffSessionStorePostgreSqlContractTests(PostgreSqlContractFix
         Assert.Equal(["paqueteria_worker"], purge.Grantees);
         var semantic = await new E002SemanticAssertions().AssertAsync(
             connection, await E002NotificationStateReader.ReadAsync(connection));
-        Assert.EndsWith("_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1", semantic.RoutineMap, StringComparison.Ordinal);
+        Assert.EndsWith("_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1", semantic.RoutineMap, StringComparison.Ordinal);
     }
 
     [PostgreSqlContractFact]

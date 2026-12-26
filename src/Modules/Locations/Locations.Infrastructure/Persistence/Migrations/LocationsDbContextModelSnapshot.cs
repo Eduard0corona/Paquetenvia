@@ -71,7 +71,6 @@ namespace Locations.Infrastructure.Persistence.Migrations
                         .HasColumnName("id");
 
                     b.Property<byte[]>("AddressCiphertext")
-                        .IsRequired()
                         .HasColumnType("bytea")
                         .HasColumnName("address_ciphertext");
 
@@ -120,8 +119,11 @@ namespace Locations.Infrastructure.Persistence.Migrations
                         .HasColumnType("bytea")
                         .HasColumnName("phone_ciphertext");
 
+                    b.Property<DateTimeOffset?>("PiiErasedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("pii_erased_at");
+
                     b.Property<string>("PiiKeyVersion")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("pii_key_version");
 
@@ -149,6 +151,10 @@ namespace Locations.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OwnerOrganizationId", "CityId")
                         .HasDatabaseName("locations_owner_city_idx");
+
+                    b.HasIndex("OwnerOrganizationId", "CreatedAt")
+                        .HasDatabaseName("locations_owner_unerased_idx")
+                        .HasFilter("pii_erased_at IS NULL");
 
                     b.ToTable("locations", "locations");
                 });

@@ -200,7 +200,7 @@ A view on every instrument sets `TagKeys` to `TelemetryExportPolicy.MetricTagKey
 
 - **Application tags:** `lane`, `mode`, `outcome`, `error_class`, `job`, `audience`, `event_type`, `event.type`,
   `policy`, `provider`, `proof_type`, `reason_code`, `auth.kind`, `hub`, `category`, `stage`, `publication_decision`,
-  `rejection_code`.
+  `rejection_code`, `step`, `rule` (the last two from `privacy.retention.records`, RETENTION-DELETIONS-2026-12-26).
 - **ASP.NET Core tags:**
   - hosting: `http.request.method`, `http.response.status_code`, `http.route`, `url.scheme`,
     `network.protocol.version`, `error.type`, `aspnetcore.request.is_unhandled`;

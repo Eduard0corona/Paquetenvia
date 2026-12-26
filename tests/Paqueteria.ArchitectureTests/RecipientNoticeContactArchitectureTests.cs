@@ -164,7 +164,12 @@ public sealed class RecipientNoticeContactArchitectureTests
     {
         var schema = File.ReadAllText(TestRepository.GetPath("docs/normative/v0.6/database/AI-06_SCHEMA.sql"));
         Assert.Equal(1, Count(schema, AddRecipientNoticeContact.CanonicalDdl));
-        Assert.Equal(1, Count(schema, "ALTER TABLE locations.locations"));
+        // RETENTION-DELETIONS-2026-12-26 adds the second ALTER (the erasure step), after this one because its check names
+        // these columns (LocationPiiErasureArchitectureTests).
+        Assert.Equal(2, Count(schema, "ALTER TABLE locations.locations"));
+        Assert.Equal(
+            schema.IndexOf("ALTER TABLE locations.locations", StringComparison.Ordinal),
+            schema.IndexOf(AddRecipientNoticeContact.CanonicalDdl, StringComparison.Ordinal));
         // The DDL follows the CREATE TABLE and its indexes, before the row level security loop.
         Assert.True(schema.IndexOf("CREATE INDEX locations_owner_city_idx", StringComparison.Ordinal) <
             schema.IndexOf(AddRecipientNoticeContact.CanonicalDdl, StringComparison.Ordinal));

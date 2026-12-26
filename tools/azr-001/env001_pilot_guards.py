@@ -216,6 +216,9 @@ PLATFORM_MANAGED_PREFIXES = (
     "Incidents__",
     "OutboxRetention__",
     "OperationalCleanup__",
+    # RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E): the privacy.retention job runs on the Worker in count-only
+    # mode (P19); switching DryRun off is a reviewed apps.bicep change, never a free-form setting.
+    "PrivacyRetention__",
     # VOICE-001-PROVIDER-TWILIO-2026-10-11: the masked call bridge stays Disabled in the pilot until the owner
     # delivers the Twilio account, number and Key Vault secrets and a GATE-007 row of a privacy-notice version that
     # covers the bridge is registered; enabling it is an apps.bicep change under review, never a free-form setting.
@@ -762,6 +765,28 @@ def _proof_soft_delete_failures(service_properties: dict[str, Any]) -> list[str]
     return failures
 
 
+# RETENTION-DELETIONS-2026-12-26 (X8 "Borrar a los 11 meses (Recommended)"; AI-24 privacy_retention.photo_term_guard):
+# the Worker deletes a proof photo 330 days after its photo clock and the storage keeps a recoverable copy for its soft
+# delete days, so the photo term plus those days plus 5 days of margin must fit in the 365 days of the privacy notice's
+# 12 months. The terms are constants of the code (PrivacyRetentionTerms), never settings; a test keeps them equal here.
+PRIVACY_RETENTION_PHOTO_DAYS = 330
+PRIVACY_RETENTION_PHOTO_MARGIN_DAYS = 5
+PRIVACY_NOTICE_PHOTO_LIMIT_DAYS = 365
+
+
+def _photo_term_failures(service_properties: dict[str, Any]) -> list[str]:
+    failures = []
+    for policy in PROOF_SOFT_DELETE_POLICIES:
+        days = (service_properties.get(policy) or {}).get("days")
+        if type(days) is not int or (
+            PRIVACY_RETENTION_PHOTO_DAYS + days + PRIVACY_RETENTION_PHOTO_MARGIN_DAYS > PRIVACY_NOTICE_PHOTO_LIMIT_DAYS
+        ):
+            failures.append(f"photo term {PRIVACY_RETENTION_PHOTO_DAYS} d + blob service {policy} {days} d + "
+                            f"{PRIVACY_RETENTION_PHOTO_MARGIN_DAYS} d must be at most {PRIVACY_NOTICE_PHOTO_LIMIT_DAYS} d "
+                            "(RETENTION-DELETIONS-2026-12-26 photo_term_guard)")
+    return failures
+
+
 def guard_12_storage(ctx: Context) -> GuardResult:
     failures = []
     accounts = ctx.resources("Microsoft.Storage/storageAccounts")
@@ -779,6 +804,7 @@ def guard_12_storage(ctx: Context) -> GuardResult:
         if service_properties.get("isVersioningEnabled") is not False:
             failures.append("blob versioning must be off (ADP-001)")
         failures.extend(_proof_soft_delete_failures(service_properties))
+        failures.extend(_photo_term_failures(service_properties))
     containers = ctx.resources("Microsoft.Storage/storageAccounts/blobServices/containers")
     if not containers or any((c.get("properties", {}) or {}).get("publicAccess") != "None" for _, c in containers):
         failures.append("every blob container (proofs, master-data) must be private")
@@ -794,7 +820,8 @@ def guard_12_storage(ctx: Context) -> GuardResult:
         if settings.get("isEnabled") is not True or ((settings.get("malwareScanning", {}) or {}).get("onUpload", {}) or {}).get("isEnabled") is not True:
             failures.append("Defender for Storage on-upload malware scanning must be enabled")
     return _result(12, "proof storage private, Entra-only, malware scanned, 30-day soft delete", failures,
-                   f"no anonymous or shared-key access, Defender on upload, blob and container soft delete {PROOF_SOFT_DELETE_DAYS} days")
+                   f"no anonymous or shared-key access, Defender on upload, blob and container soft delete {PROOF_SOFT_DELETE_DAYS} days, "
+                   f"photo term {PRIVACY_RETENTION_PHOTO_DAYS} days within {PRIVACY_NOTICE_PHOTO_LIMIT_DAYS}")
 
 
 def guard_13_key_vault(ctx: Context) -> GuardResult:
@@ -915,8 +942,20 @@ def guard_16_adp_contract(ctx: Context) -> GuardResult:
     return _result(16, "ADP-001 configuration contract wired", failures, "PII, proof storage and Data Protection KEK settings present")
 
 
+# RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E; X9 "Primero solo contar (Recommended)"): the pilot Worker runs
+# privacy.retention in count-only mode with the code defaults. Switching DryRun off (the later change, after the owner
+# reviews the counts) or pausing the job changes these values and this guard in the same reviewed change.
+PRIVACY_RETENTION_PILOT_SETTINGS = {
+    "PrivacyRetention__Enabled": "true",
+    "PrivacyRetention__DryRun": "true",
+}
+
+
 def guard_19_cleanups_enabled(ctx: Context) -> GuardResult:
-    """PILOT-CLEANUPS-ENABLED: OPS-004 retention and OPS-003 cleanup run on the Worker with the contract values."""
+    """PILOT-CLEANUPS-ENABLED: OPS-004 retention and OPS-003 cleanup run on the Worker with the contract values.
+
+    RETENTION-DELETIONS-2026-12-26: the privacy.retention job runs on the Worker only, enabled and in count-only mode,
+    with no other PrivacyRetention__ setting (the batch, page and interval defaults of the code hold)."""
     failures = []
     worker = ctx.workload(WORKER_APP)
     expected = {
@@ -927,7 +966,7 @@ def guard_19_cleanups_enabled(ctx: Context) -> GuardResult:
         "OperationalCleanup__ProofUploadSessions__Enabled": "true",
         "OperationalCleanup__BffSessions__Enabled": "true",
     }
-    for key, value in expected.items():
+    for key, value in {**expected, **PRIVACY_RETENTION_PILOT_SETTINGS}.items():
         if worker.value(key) != value:
             failures.append(f"worker must set {key}={value} (found {worker.value(key)})")
     for workload in ctx.workloads:
@@ -936,7 +975,15 @@ def guard_19_cleanups_enabled(ctx: Context) -> GuardResult:
                 failures.append(f"{workload.name} overrides contract cleanup value {key}; keep the OPS-003/OPS-004 defaults")
             if workload.name != WORKER_APP and key in expected:
                 failures.append(f"{workload.name} must not run cleanup jobs ({key}); they belong to the Worker")
-    return _result(19, "PILOT-CLEANUPS-ENABLED with contract values", failures, "OPS-004 retention and OPS-003 cleanup enabled on the Worker")
+            # .NET binds configuration names ignoring case, with `:` or `__` between sections.
+            if key.casefold().replace(":", "__").startswith("privacyretention__"):
+                if key not in PRIVACY_RETENTION_PILOT_SETTINGS:
+                    failures.append(f"{workload.name} sets {key}; the pilot keeps the privacy.retention defaults of the code "
+                                    "and sets only PrivacyRetention__Enabled and PrivacyRetention__DryRun")
+                elif workload.name != WORKER_APP:
+                    failures.append(f"{workload.name} must not run the privacy.retention job ({key}); it belongs to the Worker")
+    return _result(19, "PILOT-CLEANUPS-ENABLED with contract values; privacy retention counts only", failures,
+                   "OPS-004 retention and OPS-003 cleanup enabled on the Worker; privacy.retention enabled in count-only mode")
 
 
 def guard_17_business_settings(ctx: Context) -> GuardResult:

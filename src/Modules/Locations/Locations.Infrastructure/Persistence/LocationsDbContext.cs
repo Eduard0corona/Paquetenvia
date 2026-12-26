@@ -73,22 +73,28 @@ public sealed class LocationsDbContext(
         location.Property(entity => entity.ServiceAreaId).HasColumnName("service_area_id");
         location.Property(entity => entity.OperatingZoneId).HasColumnName("operating_zone_id");
         location.Property(entity => entity.Point).HasColumnName("point").HasColumnType("geometry(Point,4326)").IsRequired();
-        location.Property(entity => entity.AddressCiphertext).HasColumnName("address_ciphertext").HasColumnType("bytea").IsRequired();
+        // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006, Locations lane 20261226000200_AddLocationPiiErasure): the address
+        // and its key version are null only on an erased row (locations_pii_erased_check).
+        location.Property(entity => entity.AddressCiphertext).HasColumnName("address_ciphertext").HasColumnType("bytea");
         location.Property(entity => entity.AddressSummary).HasColumnName("address_summary").HasColumnType("text").IsRequired();
         location.Property(entity => entity.ContactNameCiphertext).HasColumnName("contact_name_ciphertext").HasColumnType("bytea");
         location.Property(entity => entity.PhoneCiphertext).HasColumnName("phone_ciphertext").HasColumnType("bytea");
-        location.Property(entity => entity.PiiKeyVersion).HasColumnName("pii_key_version").HasColumnType("text").IsRequired();
+        location.Property(entity => entity.PiiKeyVersion).HasColumnName("pii_key_version").HasColumnType("text");
         location.Property(entity => entity.CreatedAt).HasColumnName("created_at").HasColumnType("timestamp with time zone").ValueGeneratedNever();
         // NTF-RECIPIENT-NOTICES-2026-10-20 (AI-08 NTF-002, Locations lane 20261020000100_AddRecipientNoticeContact).
         location.Property(entity => entity.EmailCiphertext).HasColumnName("email_ciphertext").HasColumnType("bytea");
         location.Property(entity => entity.NoticePhoneCiphertext).HasColumnName("notice_phone_ciphertext").HasColumnType("bytea");
         location.Property(entity => entity.NoticeEmailCiphertext).HasColumnName("notice_email_ciphertext").HasColumnType("bytea");
         location.Property(entity => entity.NoticeKeyVersion).HasColumnName("notice_key_version").HasColumnType("text");
+        location.Property(entity => entity.PiiErasedAt).HasColumnName("pii_erased_at").HasColumnType("timestamp with time zone");
         location.HasOne<City>().WithMany().HasForeignKey(entity => entity.CityId).OnDelete(DeleteBehavior.NoAction);
         location.HasOne<ServiceArea>().WithMany().HasForeignKey(entity => entity.ServiceAreaId).OnDelete(DeleteBehavior.NoAction);
         location.HasOne<OperatingZone>().WithMany().HasForeignKey(entity => entity.OperatingZoneId).OnDelete(DeleteBehavior.NoAction);
         location.HasIndex(entity => entity.Point).HasMethod("gist").HasDatabaseName("locations_point_gix");
         location.HasIndex(entity => new { entity.OwnerOrganizationId, entity.CityId }).HasDatabaseName("locations_owner_city_idx");
+        location.HasIndex(entity => new { entity.OwnerOrganizationId, entity.CreatedAt })
+            .HasDatabaseName("locations_owner_unerased_idx")
+            .HasFilter("pii_erased_at IS NULL");
         location.HasQueryFilter(entity => tenantState.OrganizationIds.Contains(entity.OwnerOrganizationId));
     }
 

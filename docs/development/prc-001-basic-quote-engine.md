@@ -19,7 +19,7 @@ La unica dependencia productiva hacia GEO-001 es `Pricing.Infrastructure -> Loca
 
 Origen y destino requieren latitud y longitud; no existe geocodificacion de red. Locations usa los modos manual/mock de GEO-001, valida coordenadas, resuelve ciudad, service area y operating zone con PostGIS, da precedencia a zonas `EXCLUDED`, rechaza cobertura ausente o ambigua y protege la PII antes de persistir. El modo productivo permanece fail-closed cuando el protector autorizado no esta disponible.
 
-Se crean o reutilizan dos ubicaciones tenant-scoped. Cada subclave es un SHA-256 estable de organizacion, clave de cotizacion y discriminador `ORIGIN`/`DESTINATION`, codificado sin PII y acotado a 71 caracteres. Un replay reutiliza las ubicaciones; los dos roles producen IDs distintos.
+Se crean o reutilizan dos ubicaciones tenant-scoped. Cada subclave es un SHA-256 estable de organizacion, clave de cotizacion, discriminador `ORIGIN`/`DESTINATION` y `created_at` de la reserva idempotente (correccion `PRC-001-DEF-002`), codificado sin PII y acotado a 71 caracteres. La reanudacion de una reserva pendiente reutiliza sus ubicaciones; los dos roles producen IDs distintos. Una reserva creada bajo la misma clave despues de la purga de OPS-003 recibe ubicaciones propias, con el mismo body o con otro, de modo que una clave reutilizada nunca adopta la direccion, el contacto ni las copias para avisos de una cotizacion anterior.
 
 PRC-001 exige que ambos puntos pertenezcan a la misma ciudad. Si comparten service area, esta se persiste; si no, `service_area_id` queda `NULL` y solo puede aplicar una tarifa de ciudad. Una regla de operating zone solo aplica cuando ambos puntos comparten la misma zona, y una regla de service area solo cuando comparten la misma area. Nunca se toma arbitrariamente la geografia de uno de los extremos. Esta convencion same-city es reversible, local a PRC-001 y no normativa; no calcula distancia, ruta ni ETA.
 
@@ -89,11 +89,11 @@ POST usa `platform.idempotency_keys` con scope `PRC-001:CREATE_QUOTE`. Desde la 
 5. una respuesta completada con el mismo hash se reproduce sin invocar Locations;
 6. una reserva pendiente con el mismo hash permite reanudar y reutilizar las subclaves deterministas de Locations.
 
-La reserva no contiene request original, direccion, referencias, contacto, telefono ni paquetes. Un fallo de cobertura, tarifa, tax mode, cancelacion u otra validacion posterior puede dejar la reserva incompleta; no se elimina ni cambia su hash. Esto impide que otro body adopte las ubicaciones creadas por el primer intento.
+La reserva no contiene request original, direccion, referencias, contacto, telefono ni paquetes. Un fallo de cobertura, tarifa, tax mode, cancelacion u otra validacion posterior puede dejar la reserva incompleta; la aplicacion no la elimina ni cambia su hash; solo la purga de OPS-003 la borra, ya vencida y con mas de 72 horas. Esto impide que otro body adopte las ubicaciones creadas por el primer intento: mientras la reserva existe solo el mismo body llega a Locations, y una reserva creada despues de la purga usa otras subclaves (`PRC-001-DEF-002`). Si la reserva leida antes de resolver Locations ya no es la guardada al finalizar, la cotizacion falla cerrada con 503 y no se escribe.
 
 Despues de resolver Locations, la transaccion final vuelve a adquirir el mismo advisory lock, exige la reserva, compara otra vez el hash y vuelve a comprobar si otro intento ya la completo. Si sigue pendiente, evalua la tarifa, inserta la quote y completa la misma fila mediante un `UPDATE` que debe afectar exactamente una fila. Quote y finalizacion confirman o revierten juntas. El `UPDATE` establece status 201, response seguro, `resource_id` y `expires_at = quote.expires_at`; nunca inserta una segunda fila.
 
-La expiracion inicial es la vigencia configurada de quote mas un buffer derivado de tres command timeouts. Es posterior al instante de reserva y cubre la vigencia maxima esperada del flujo acotado. Al completar, se reemplaza por la expiracion efectiva de la quote. No existe purga ni politica general de reutilizacion de claves expiradas.
+La expiracion inicial es la vigencia configurada de quote mas un buffer derivado de tres command timeouts. Es posterior al instante de reserva y cubre la vigencia maxima esperada del flujo acotado. Al completar, se reemplaza por la expiracion efectiva de la quote. Mientras la fila existe, aunque haya vencido, la clave sigue vinculada a su hash. OPS-003 (`security.purge_expired_idempotency_keys`, Worker `OperationalCleanup:IdempotencyKeys`) purga las filas de todos los scopes, este incluido, completas o incompletas, cuando ya vencieron y tienen mas de 72 horas; desde entonces la misma clave crea una cotizacion nueva con ubicaciones propias (`PRC-001-DEF-002`).
 
 Concurrencia del mismo hash genera una quote, dos ubicaciones y una fila. Con hashes distintos, el primer hash confirmado gana y los demas fallan antes de Locations. La clave puede repetirse en tenants diferentes porque la PK y el advisory lock incluyen organizacion; RLS impide replay cross-tenant.
 
@@ -152,13 +152,13 @@ La matriz completa tambien ejecuta Release con `CI=true`, cada suite por separad
 
 ## Riesgos y rollback
 
-Riesgos residuales: cobertura y tarifas son sinteticas; no existe proveedor geografico real; la proteccion PII productiva debe configurarse; no hay politica fiscal aprobada; no existe seleccion por volumen, pricing inter-city, expirador ni reutilizacion de reservas vencidas. Una operacion que exceda el buffer configurado puede dejar una reserva con `expires_at` pasado, pero su hash sigue siendo inmutable y no se reutiliza para otro body. Los gates GATE-003, GATE-007, GATE-010, GATE-011, GATE-014 y GATE-017 permanecen abiertos.
+Riesgos residuales: cobertura y tarifas son sinteticas; no existe proveedor geografico real; la proteccion PII productiva debe configurarse; no hay politica fiscal aprobada; no existe seleccion por volumen, pricing inter-city ni expirador. Una operacion que exceda el buffer configurado puede dejar una reserva con `expires_at` pasado; su hash sigue siendo inmutable mientras la fila exista, y despues de la purga de OPS-003 la clave puede crear otra cotizacion, siempre con ubicaciones propias (`PRC-001-DEF-002`). Los gates GATE-003, GATE-007, GATE-010, GATE-011, GATE-014 y GATE-017 permanecen abiertos.
 
 Rollback operativo:
 
 1. cambiar `Pricing:Provider` a `Disabled` para detener nuevas cotizaciones de forma fail-closed;
 2. revertir el commit correctivo y, si se requiere retirar PRC-001 completo, sus commits originales;
 3. no ejecutar DDL inverso: la migracion de adopcion tiene `Down` intencionalmente vacio y no es propietaria del baseline; el `Down` de `VersionPricingPolicyPerOrganization` solo procede mientras ninguna regla tenga `policy_version`;
-4. conservar quotes, ubicaciones, reservas idempotentes y auditoria existentes para investigacion y retencion conforme a politica; no borrar automaticamente reservas incompletas.
+4. conservar quotes, ubicaciones, reservas idempotentes y auditoria existentes para investigacion y retencion conforme a politica; la aplicacion no borra reservas incompletas y solo la purga de OPS-003 elimina las vencidas con mas de 72 horas.
 
 No se debe borrar ni alterar manualmente el baseline AI-06/AI-18.

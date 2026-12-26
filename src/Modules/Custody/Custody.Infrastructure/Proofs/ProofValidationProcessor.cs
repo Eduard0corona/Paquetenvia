@@ -14,7 +14,9 @@ using NpgsqlTypes;
 using Paqueteria.Application;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Tenancy;
+using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Infrastructure.Observability;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Infrastructure.Tenancy;
 
 namespace Custody.Infrastructure.Proofs;
@@ -33,6 +35,15 @@ namespace Custody.Infrastructure.Proofs;
 /// so each one gets its own DI scope and with it its own Worker tenant transaction context, Custody DbContext, tenant
 /// execution state and audit writer. Sharing the pass's scoped DbContext made every claim after the first fail, and
 /// with it the whole pass.
+/// RETENTION-DELETIONS-2026-12-26 (project owner: X10 "A los 7 días (Recommended)"; AI-24
+/// <c>privacy_retention.quarantine</c>): while <c>PrivacyRetention:Enabled</c>, every listed quarantine object whose
+/// last modification is at least <see cref="PrivacyRetentionTerms.QuarantineDays"/> days old is counted and, unless
+/// <c>PrivacyRetention:DryRun</c>, deleted before its signed metadata is read: no upload session outlives a day
+/// (<see cref="ProofStorageOptions.SessionLifetimeMinutes"/>), so such an object was rejected, abandoned half uploaded
+/// or left by an interrupted cleanup, and the pass would otherwise re-read it for ever. An object without a
+/// modification time is never deleted. Telemetry only (<see cref="PrivacyRetentionQuarantineTelemetry"/>): no audit row,
+/// no key and no organization. A failed deletion fails the pass, like any other storage failure, and the next pass
+/// retries it. In a dry run the pass goes on unchanged.
 /// </summary>
 public sealed class ProofValidationProcessor(
     IServiceScopeFactory scopes,
@@ -43,28 +54,101 @@ public sealed class ProofValidationProcessor(
     IClock clock,
     IProofTelemetry telemetry,
     IOrganizationPseudonymizer pseudonymizer,
-    ILogger<ProofValidationProcessor> logger) : IProofValidationProcessor
+    ILogger<ProofValidationProcessor> logger,
+    IOptions<PrivacyRetentionOptions> retentionOptions,
+    PrivacyRetentionQuarantineTelemetry quarantineTelemetry) : IProofValidationProcessor
 {
     public async Task ProcessAvailableAsync(CancellationToken cancellationToken)
     {
-        if (!storage.IsEnabled || !threatScanner.IsEnabled)
+        var retention = retentionOptions.Value;
+        var validate = threatScanner.IsEnabled;
+        if (!storage.IsEnabled || (!validate && !retention.Enabled))
         {
             return;
         }
 
+        // The pass's own clock, once: an object is due when it was last modified at or before this cutoff.
+        var quarantineCutoff = clock.UtcNow.AddDays(-PrivacyRetentionTerms.QuarantineDays);
+        var sweepFailed = false;
         using var concurrency = new SemaphoreSlim(options.Value.MaximumConcurrency);
         var tasks = new List<Task<bool>>();
         await foreach (var descriptor in storage.ListQuarantineAsync(cancellationToken))
         {
+            if (retention.Enabled)
+            {
+                var sweep = await SweepQuarantineAsync(descriptor, quarantineCutoff, retention.DryRun, cancellationToken);
+                if (sweep is QuarantineSweep.Deleted or QuarantineSweep.Failed)
+                {
+                    sweepFailed |= sweep == QuarantineSweep.Failed;
+                    continue;
+                }
+            }
+
+            if (!validate)
+            {
+                continue;
+            }
+
             telemetry.ObjectDiscovered();
             await concurrency.WaitAsync(cancellationToken);
             tasks.Add(ProcessWithReleaseAsync(descriptor, concurrency, cancellationToken));
         }
 
-        if ((await Task.WhenAll(tasks)).Any(failed => failed))
+        if ((await Task.WhenAll(tasks)).Any(failed => failed) || sweepFailed)
         {
             throw new ProofStorageUnavailableException();
         }
+    }
+
+    /// <summary>
+    /// The AI-24 quarantine rule for one listed object. It never reads the object or its metadata and never logs the key.
+    /// </summary>
+    private async Task<QuarantineSweep> SweepQuarantineAsync(
+        ProofObjectDescriptor descriptor,
+        DateTimeOffset cutoff,
+        bool dryRun,
+        CancellationToken cancellationToken)
+    {
+        if (descriptor.LastModified is not { } lastModified)
+        {
+            quarantineTelemetry.Record(PrivacyRetentionQuarantineTelemetry.AgeUnknown);
+            return QuarantineSweep.Kept;
+        }
+
+        if (lastModified > cutoff)
+        {
+            return QuarantineSweep.Kept;
+        }
+
+        quarantineTelemetry.Record(PrivacyRetentionQuarantineTelemetry.Due);
+        if (dryRun)
+        {
+            return QuarantineSweep.Kept;
+        }
+
+        try
+        {
+            await storage.DeleteQuarantineAsync(descriptor.ObjectKey, descriptor.VersionId, cancellationToken);
+            quarantineTelemetry.Record(PrivacyRetentionQuarantineTelemetry.Deleted);
+            return QuarantineSweep.Deleted;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            quarantineTelemetry.Record(PrivacyRetentionQuarantineTelemetry.Failed);
+            logger.LogError("A quarantine object past its retention could not be deleted.");
+            return QuarantineSweep.Failed;
+        }
+    }
+
+    private enum QuarantineSweep
+    {
+        Kept,
+        Deleted,
+        Failed,
     }
 
     private async Task<bool> ProcessWithReleaseAsync(

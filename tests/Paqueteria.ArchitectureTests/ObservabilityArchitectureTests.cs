@@ -27,6 +27,12 @@ public sealed partial class ObservabilityArchitectureTests
         "src/Modules/Realtime/Realtime.Infrastructure/Dispatching",
         "src/Modules/Custody/Custody.Infrastructure/Cleanup",
         "src/Modules/Orders/Orders.Infrastructure/Lifecycle",
+        // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the privacy.retention job and its steps.
+        "src/BuildingBlocks/Paqueteria.Infrastructure/Privacy",
+        "src/Modules/Incidents/Incidents.Infrastructure/Retention",
+        "src/Modules/Locations/Locations.Infrastructure/Retention",
+        "src/Modules/Pricing/Pricing.Infrastructure/Retention",
+        "src/Modules/Custody/Custody.Infrastructure/Retention",
         "src/Paqueteria.Worker",
     ];
 
@@ -66,6 +72,18 @@ public sealed partial class ObservabilityArchitectureTests
         "Superseded",
         "Failed",
         "Attempted",
+        // RETENTION-DELETIONS-2026-12-26: per-cycle record counts of the privacy.retention job and the organizations it
+        // visited, never an identifier.
+        "Due",
+        "Upcoming",
+        "Erased",
+        "Skipped",
+        "Visited",
+        // AI-08 OPS-006 part E: the fixed AI-24 step key and the lower-case rule code of a per-step line, and the reason
+        // of a failed cycle (a fixed code with a count, or exception type names).
+        "Step",
+        "Rule",
+        "Reason",
     };
 
     /// <summary>
@@ -94,6 +112,9 @@ public sealed partial class ObservabilityArchitectureTests
         "stage",
         "publication_decision",
         "rejection_code",
+        // RETENTION-DELETIONS-2026-12-26: privacy.retention.records by the fixed AI-24 step key and lower-case rule code.
+        "step",
+        "rule",
     };
 
     /// <summary>

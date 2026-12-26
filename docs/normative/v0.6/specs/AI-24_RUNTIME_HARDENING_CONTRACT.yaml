@@ -968,3 +968,124 @@ privacy_notice_coverage:
     NEW_NOTICE_VERSION_REQUIRED and lists them in ignored_gate_007_rows; release_gates still reads GATE-007 as RESOLVED
     by GATE-007-PRIVACY-NOTICE-2026-12-11 (GATE-007-DRIVER-PROFILES-2026-12-24)
   unchanged: no gate changes state, no setting is configured and every switch stays off
+privacy_retention:
+  decision: RETENTION-DELETIONS-2026-12-26
+  backlog: AI-08 OPS-006 (docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md)
+  status: declared contract; each part of AI-08 OPS-006 implements its own steps; the job is off by default, and the
+    pilot part turns it on in the pilot in dry run only, so until a later change switches dry run off nothing is erased
+    automatically and the deletions stay manual, as GATE-007-PRIVACY-NOTICE-2026-12-11 says
+  notice: section 7 of docs/legal/aviso-de-privacidad.md (GATE-007-PRIVACY-NOTICE-2026-12-11), unchanged; no term below
+    is longer than the notice and no setting can lengthen one
+  host: Paqueteria.Worker job privacy.retention behind IJobScheduler (ADR-034 periodic BackgroundService)
+  settings:
+    enabled: PrivacyRetention:Enabled, false by default; true requires ConnectionStrings:PaqueteriaWorker
+    dry_run: PrivacyRetention:DryRun, true by default; one switch for every step and for the quarantine rule
+    interval: PrivacyRetention:PollIntervalSeconds, default 3600, 60..3600
+    organization_page: PrivacyRetention:OrganizationPageSize, default 100, 1..1000 organizations per discovery call
+    batch: PrivacyRetention:BatchSize, default 200, 1..1000 per transaction (locations, quotes, or the orders whose
+      incident descriptions are erased, so that one audit row covers each order)
+    photo_batch: PrivacyRetention:PhotoBatchSize, default 20, 1..100 orders per photo batch
+    batches_per_organization: PrivacyRetention:MaxBatchesPerOrganization, default 10, 1..100 per step and cycle
+    switches: there is no switch per step; Enabled covers the job and the quarantine rule
+  terms:
+    contact_days: 90
+    incident_description_days: 90
+    photo_days: 330
+    quarantine_days: 7
+    rule: the terms are constants in the code, never settings
+  discovery: security.list_retention_organizations(uuid,integer), owned by paqueteria_retention_executor NOLOGIN
+    BYPASSRLS, executable only by paqueteria_worker; STABLE SECURITY DEFINER with search_path=pg_catalog, organizations,
+    pg_temp, no dynamic SQL and no write; with USAGE on schema organizations and SELECT(id) on organizations.organizations
+    and nothing else it returns only organization identifiers, whatever their status, ascending and strictly after a
+    cursor, limit 1..1000 (22023 otherwise); no tenant context, no row of another table and no guard input; the
+    Organizations lane step of AI-08 OPS-006 installs it with its AI-18 grants and assertions
+  tenant_transactions: per organization and step, an explicit Worker tenant transaction of the step's module (BEGIN, then
+    set_config(..., true) with only that organization in app.current_org_ids as uuid[], then SET LOCAL ROLE
+    paqueteria_worker) reads the candidates of that owner organization; a step writes only its own module schema and
+    platform.audit_logs; other modules are only read, and the order rows of the candidates are held FOR SHARE in their
+    own statement before the write checks the candidate predicate again; no atomic flow of AI-13 section 4 is added
+  clocks:
+    ended: status CLAIM_RESOLVED, RETURNED or CANCELLED, or CLOSED with finalized_at set (LIF-001 sets it once
+      claim_window_ends_at has passed; CLAIM_RESOLVED sets it at the resolution)
+    contact_clock: GREATEST(updated_at, finalized_at, the latest created_at or resolved_at of the order's incidents); for
+      an order that has not ended (DRAFT, DELIVERED, FAILED_ATTEMPT, RESCHEDULED, CLOSED without finalized_at and the
+      other statuses that are not final) the same value is its last activity; only status transitions write updated_at
+    photo_clock: for an ended order, claim_window_ends_at when its status is CLAIM_RESOLVED and GREATEST(updated_at,
+      finalized_at) otherwise, so a claim or an incident only holds; for an order that has not ended, its last activity
+      (contact_clock); a CLAIM_RESOLVED order without claim_window_ends_at (ORD-002 opens no claim without one) takes
+      GREATEST(updated_at, finalized_at), so no photo is ever kept without a clock (OPS-006 part D)
+    unused_quote: a quote that no order references (orders.orders.quote_id); its clock is the quote created_at
+    unreferenced_location: a location that no quote and no order references (rows created by createLocation); its clock
+      is the location created_at
+  holds:
+    open_claim: the order status is CLAIM_OPEN
+    open_incident: an incident of the order is OPEN or INVESTIGATING
+    rule: while an order is held its data stay unused; a hold only delays the erasure, which runs at the first cycle
+      where the term has passed and no hold exists, and adds no time once it ends; there is no hidden-but-kept state and
+      no second timer
+  steps:
+    incidents_descriptions: an incident RESOLVED or REJECTED whose resolved_at is at least 90 days old and whose order
+      is not held loses description_ciphertext and pii_key_version (both become null); no schema change
+    locations_contacts: a location is due when it is not erased and either every record that references it (an order,
+      or a quote that never became an order) is due and none is held, or no record references it and it is at least 90
+      days old; an order is due 90 days after its contact clock and an unused quote 90 days after its created_at. The
+      erasure sets address_ciphertext, contact_name_ciphertext, phone_ciphertext, email_ciphertext,
+      notice_phone_ciphertext, notice_email_ciphertext, notice_key_version and pii_key_version to null, address_summary
+      to «Dirección borrada» and point to ST_PointOnSurface of its operating zone, else of its service area, and records
+      pii_erased_at; city_id, service_area_id and operating_zone_id stay; an erased row never changes again; a row with
+      neither operating zone nor service area is skipped and fails the cycle
+    pricing_quote_fingerprints: pricing.quotes.input_hash, an unkeyed SHA-256 of the quote request that includes the
+      name, phone, e-mail and address, is replaced by a fixed 32-byte value once both locations of its quote are erased;
+      nothing reads it after the quote is created; it is counted under the rule of the quote's record (SHIPMENT_ENDED or
+      NO_ACTIVITY of its order, else UNUSED_QUOTE) and writes no audit row of its own, because the contact_erased row of
+      that order or quote already records the contact the value derives from (X11, one line per shipment)
+    custody_proof_objects: every stored object of the proofs of an order that is not held (custody.proofs.object_key,
+      only under proofs/{owner}/{order}/, and any leftover under quarantine/{owner}/{order}/) is deleted 330 days after
+      its photo clock; the proof row stays (append-only) and each deletion is recorded once in
+      custody.proof_object_erasures (append-only, row security by owner or operator); per order, one tenant transaction
+      takes a per-order advisory lock and holds the order FOR SHARE, checks the predicate again, deletes the objects,
+      inserts the records with ON CONFLICT DO NOTHING and writes the audit row; a record is never written without a
+      delete, so with proof storage disabled the step writes nothing
+    custody_proof_objects_order: (OPS-006 part D) the store is outside the transaction, so the objects are deleted first
+      and recorded after; a deletion, the audit writer or the commit failing rolls back every record of the order and
+      the next cycle deletes again, where an object already absent counts as deleted, and records it then; the listing
+      of the two prefixes fails when the store cannot be read, so a missing container never reads as nothing left; with
+      proof storage disabled the due proofs are counted skipped; a proof whose object_key is not the one POD-001 derives
+      from its owner, order and upload session is never deleted and its order is counted skipped (the cycle then ends
+      failed); the API's internal download treats a recorded proof as missing (uniform not-found), while the proof row
+      and its listing metadata stay
+  photo_term_guard: photo_days plus the 30 days of blob soft delete (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guard
+    P12) plus 5 days of margin is at most 365, so the recoverable copy of a deleted photo is gone within 12 months of
+    the photo clock; a calendar term of 11 months fails it for some start dates, hence 330 days
+  quarantine: in the Worker validation pass, before the signed metadata is read, a quarantine object whose last
+    modification is at least 7 days old is counted and, unless dry run is on, deleted; an object without that time is
+    never deleted; telemetry only, no audit row; this meets the OPS-003 criterion that quarantined objects follow the
+    retention policy; it runs whenever proof storage and the job are enabled, even with the threat scanner disabled; in a
+    dry run the object is only counted and the validation pass goes on unchanged; a failed deletion fails that pass and
+    the next pass retries it (OPS-006 part D)
+  audit: one platform.audit_logs row per order, quote or location and kind of erasure (privacy.retention.contact_erased,
+    privacy.retention.incident_descriptions_erased and privacy.retention.photos_erased), with actor_id null and a
+    payload of the decision id, the rule (SHIPMENT_ENDED, NO_ACTIVITY, UNUSED_QUOTE, UNREFERENCED_LOCATION or
+    INCIDENT_CLOSED), the term, the clock and the codes of what was erased, never a value, a text, an object key or a
+    personal datum, written in the transaction of the erasure; a dry run writes none
+  dry_run: the same candidate queries count, in a transaction that changes nothing, what is due now and what comes due
+    within 14 days; nothing is changed, audited or deleted; while dry run is on, a due contact, quote, incident or photo
+    record ends the cycle failed with reason DRY_RUN_RECORDS_DUE (OBS-002 job-failure alert); quarantine counts do not
+  idempotency: every erasure is conditional on the data still being present, so a second run or a second Worker changes
+    and audits nothing twice; a point-in-time restore of the database brings erased values back and the next cycle
+    erases them again
+  failure_handling: a failing organization or step is rolled back and the others continue; the cycle then ends failed
+    (OBS-002 job-failure alert) and the work is retried on a later cycle
+  telemetry: meter Paquetenvia.Privacy.Retention, privacy.retention.cycles (outcome drained, capped or failed),
+    privacy.retention.records (step, rule and outcome due, upcoming_14d, erased, skipped or failed) and
+    privacy.retention.quarantine (outcome due, deleted, age_unknown or failed); counts only, never an identifier or a
+    personal datum; the Worker console log carries one line per cycle with its totals, one line per step and rule with
+    a count, the reason of a failed cycle (the same text the job raises) and the error class of a cycle that could not
+    run, so a dry run can be read where no metric is exported (the pilot while the OBS-003 export is off)
+  rollback: PrivacyRetention:Enabled=false; REVOKE EXECUTE on the discovery function from paqueteria_worker; erased data
+    stay erased
+  pilot: the pilot part of AI-08 OPS-006 sets PrivacyRetention__Enabled=true and PrivacyRetention__DryRun=true on the
+    Worker only (platform-managed, guard P19) and nothing else under PrivacyRetention__; a later change switches DryRun
+    off after the counts are reviewed with the owner, and it is deployed before the contact term of the first real
+    record runs out (90 days after the first real quote or shipment); the owner and operator runbook is
+    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md

@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -2334,6 +2335,49 @@ class ServerNameSettingTests(unittest.TestCase):
             self.assertEqual(1, found.count(required), required)
 
 
+class PrivacyRetentionPilotSourceTests(unittest.TestCase):
+    """RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E): source checks that need no Bicep CLI."""
+
+    def test_photo_term_constants_match_the_code_and_the_contract(self):
+        code = (REPO_ROOT / "src/BuildingBlocks/Paqueteria.Application/Privacy/Retention/PrivacyRetention.cs").read_text(encoding="utf-8")
+
+        def constant(name: str) -> int:
+            match = re.search(rf"public const int {name} = (\d+);", code)
+            self.assertIsNotNone(match, name)
+            return int(match.group(1))
+
+        self.assertEqual(guards.PRIVACY_RETENTION_PHOTO_DAYS, constant("PhotoDays"))
+        self.assertEqual(guards.PRIVACY_RETENTION_PHOTO_MARGIN_DAYS, constant("PhotoTermMarginDays"))
+        self.assertEqual(guards.PROOF_SOFT_DELETE_DAYS, constant("PhotoSoftDeleteDays"))
+        contract = guards.yaml.safe_load(
+            (REPO_ROOT / "docs/normative/v0.6/specs/AI-24_RUNTIME_HARDENING_CONTRACT.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(guards.PRIVACY_RETENTION_PHOTO_DAYS, contract["privacy_retention"]["terms"]["photo_days"])
+        self.assertLessEqual(
+            guards.PRIVACY_RETENTION_PHOTO_DAYS + guards.PROOF_SOFT_DELETE_DAYS + guards.PRIVACY_RETENTION_PHOTO_MARGIN_DAYS,
+            guards.PRIVACY_NOTICE_PHOTO_LIMIT_DAYS)
+
+    def test_only_apps_bicep_sets_privacy_retention_and_only_in_count_only_mode(self):
+        """No deployment, workflow, compose or appsettings file can switch the pilot's dry run off: apps.bicep sets
+        exactly Enabled=true and DryRun=true on the Worker, and nothing else in those files names the section."""
+        apps = (REPO_ROOT / guards.PILOT_DIR / "apps.bicep").read_text(encoding="utf-8")
+        entries = dict(re.findall(r"name: '((?i:PrivacyRetention)[^']*)'\n\s*value: '([^']*)'", apps))
+        self.assertEqual(guards.PRIVACY_RETENTION_PILOT_SETTINGS, entries)
+        self.assertEqual(2, len(re.findall(r"(?i)privacyretention", apps)))
+        worker_env = re.search(r"^var workerEnv = concat\(.*?\n\], businessSettings\)", apps, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(worker_env)
+        self.assertEqual(2, len(re.findall(r"(?i)privacyretention", worker_env.group(0))))
+
+        sources = [path for root in ("deploy", ".github") for path in (REPO_ROOT / root).rglob("*") if path.is_file()]
+        sources += list((REPO_ROOT / "src").glob("*/appsettings*.json"))
+        self.assertIn(REPO_ROOT / "deploy/docker-compose.yml", sources)
+        self.assertIn(REPO_ROOT / "src/Paqueteria.Worker/appsettings.json", sources)
+        named = sorted(
+            str(path.relative_to(REPO_ROOT)) for path in sources
+            if path != REPO_ROOT / guards.PILOT_DIR / "apps.bicep"
+            and re.search(r"(?i)privacy_?retention", path.read_text(encoding="utf-8", errors="replace")))
+        self.assertEqual([], named)
+
+
 @unittest.skipUnless(_bicep(), "pinned Bicep CLI not available (set BICEP_BIN); the azr-static CI job installs it")
 class TemplateGuardTests(unittest.TestCase):
     @classmethod
@@ -2597,6 +2641,84 @@ class TemplateGuardTests(unittest.TestCase):
             t["apps"] = json.loads(raw)
         self.assert_fails(19, self.context(shorten), "OutboxRetention__Business__DeadRetention")
         self.assertTrue(guards.validate_settings([{"name": "OutboxRetention__DryRun", "value": "true"}], allow_sentinel=False))
+
+    def test_privacy_retention_runs_on_the_worker_in_count_only_mode(self):
+        """RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E, X9): the pilot Worker runs privacy.retention enabled and in
+        count-only mode with the code defaults; switching DryRun off is a later reviewed change of apps.bicep and P19."""
+        worker = self.context().workload(guards.WORKER_APP)
+        self.assertEqual("true", worker.value("PrivacyRetention__Enabled"))
+        self.assertEqual("true", worker.value("PrivacyRetention__DryRun"))
+        self.assertEqual(guards.PRIVACY_RETENTION_PILOT_SETTINGS,
+                         {key: worker.value(key) for key in worker.env if key.casefold().startswith("privacyretention__")})
+
+        enabled = "createObject('name', 'PrivacyRetention__Enabled', 'value', 'true')"
+        dry_run = "createObject('name', 'PrivacyRetention__DryRun', 'value', 'true')"
+
+        def replace(old, new):
+            def mutate(t):
+                raw = json.dumps(t["apps"])
+                self.assertEqual(1, raw.count(old))
+                t["apps"] = json.loads(raw.replace(old, new))
+            return mutate
+
+        mutations = {
+            "dry run off": (replace(dry_run, dry_run.replace("'true'", "'false'")), "PrivacyRetention__DryRun=true (found false)"),
+            "dry run removed": (replace(", " + dry_run, ""), "PrivacyRetention__DryRun=true (found None)"),
+            "job disabled": (replace(enabled, enabled.replace("'true'", "'false'")), "PrivacyRetention__Enabled=true (found false)"),
+            "job removed": (replace(enabled + ", ", ""), "PrivacyRetention__Enabled=true (found None)"),
+            "batch override": (replace(dry_run, dry_run + ", createObject('name', 'PrivacyRetention__BatchSize', 'value', '1000')"),
+                               "sets PrivacyRetention__BatchSize"),
+            "interval override": (replace(dry_run, dry_run + ", createObject('name', 'PrivacyRetention__PollIntervalSeconds', 'value', '60')"),
+                                  "sets PrivacyRetention__PollIntervalSeconds"),
+            "dry run off in another casing": (replace(dry_run, dry_run + ", createObject('name', 'privacyretention__dryrun', 'value', 'false')"),
+                                              "sets privacyretention__dryrun"),
+            "dry run off with a colon": (replace(dry_run, dry_run + ", createObject('name', 'PrivacyRetention:DryRun', 'value', 'false')"),
+                                         "sets PrivacyRetention:DryRun"),
+        }
+        for name, (mutate, expected) in mutations.items():
+            with self.subTest(name=name):
+                self.assert_fails(19, self.context(mutate), expected)
+
+        def on_the_api(t):
+            container = self.resource(t, "apps", "Microsoft.App/containerApps", "ca-pv-pilot-api")["properties"]["template"]["containers"][0]
+            self.assertEqual(1, container["env"].count("createObject('name', 'AZURE_CLIENT_ID'"))
+            container["env"] = container["env"].replace(
+                "createObject('name', 'AZURE_CLIENT_ID'", "createObject('name', 'PrivacyRetention__Enabled', 'value', 'true'), "
+                "createObject('name', 'AZURE_CLIENT_ID'", 1)
+        self.assert_fails(19, self.context(on_the_api), "ca-pv-pilot-api must not run the privacy.retention job (PrivacyRetention__Enabled)")
+
+        # apps.settings.json can neither turn dry run off nor tune the job: the prefix is platform-managed (P17).
+        for name in ("PrivacyRetention__DryRun", "privacyretention__enabled", "PrivacyRetention__BatchSize"):
+            with self.subTest(setting=name):
+                self.assertIn(f"{name} is platform-managed by apps.bicep and cannot be overridden",
+                              " ".join(guards.validate_settings([{"name": name, "value": "false"}], allow_sentinel=False)))
+
+    def test_photo_term_fits_the_proof_soft_delete(self):
+        """RETENTION-DELETIONS-2026-12-26 (AI-24 privacy_retention.photo_term_guard): 330 days + the blob soft delete days
+        + 5 days is at most 365, read from the compiled blob service whatever P12's own soft-delete constant says."""
+        def service(t):
+            return self.resource(t, "platform", "Microsoft.Storage/storageAccounts/blobServices")["properties"]
+
+        self.assertEqual([], guards._photo_term_failures(service(self.compiled)))
+        fragment = "must be at most 365 d (RETENTION-DELETIONS-2026-12-26 photo_term_guard)"
+        mutations = {
+            "blob soft delete 31 days": lambda t: service(t)["deleteRetentionPolicy"].update(days=31),
+            "container soft delete 31 days": lambda t: service(t)["containerDeleteRetentionPolicy"].update(days=31),
+            "blob days as text": lambda t: service(t)["deleteRetentionPolicy"].update(days="30"),
+            "blob policy removed": lambda t: service(t).pop("deleteRetentionPolicy"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(name=name):
+                self.assert_fails(12, self.context(mutate), fragment)
+
+        # Even if a later owner decision raised P12's soft delete constant and the template together, the photo term
+        # still fails: 330 + 31 + 5 = 366.
+        with mock.patch.object(guards, "PROOF_SOFT_DELETE_DAYS", 31):
+            ctx = self.context(lambda t: [service(t)[policy].update(days=31) for policy in guards.PROOF_SOFT_DELETE_POLICIES])
+            failing = {r.number: r.detail for r in guards.run_guards(ctx) if not r.passed}
+            self.assertEqual([12], sorted(failing))
+            self.assertIn("photo term 330 d + blob service deleteRetentionPolicy 31 d + 5 d", failing[12])
+            self.assertNotIn("must be enabled for exactly", failing[12])
 
     def test_adp_contract_is_wired(self):
         def drop(t):

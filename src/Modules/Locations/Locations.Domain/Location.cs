@@ -4,6 +4,12 @@ namespace Locations.Domain;
 
 public sealed class Location
 {
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (X15 "Dirección borrada (Recommended)"): the fixed <see cref="AddressSummary"/> of
+    /// an erased location, the only text anyone sees in place of its address from then on.
+    /// </summary>
+    public const string ErasedAddressSummary = "Dirección borrada";
+
     private Location()
     {
     }
@@ -58,14 +64,25 @@ public sealed class Location
     public Guid? ServiceAreaId { get; private set; }
     public Guid? OperatingZoneId { get; private set; }
     public Point Point { get; private set; } = null!;
-    public byte[] AddressCiphertext { get; private set; } = [];
+    /// <summary>Present on every location that is not erased; null once <see cref="PiiErasedAt"/> is set.</summary>
+    public byte[]? AddressCiphertext { get; private set; }
     public string AddressSummary { get; private set; } = string.Empty;
     public byte[]? ContactNameCiphertext { get; private set; }
     public byte[]? PhoneCiphertext { get; private set; }
-    public string PiiKeyVersion { get; private set; } = string.Empty;
+    /// <summary>Present on every location that is not erased; null once <see cref="PiiErasedAt"/> is set.</summary>
+    public string? PiiKeyVersion { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public byte[]? EmailCiphertext { get; private set; }
     public byte[]? NoticePhoneCiphertext { get; private set; }
     public byte[]? NoticeEmailCiphertext { get; private set; }
     public string? NoticeKeyVersion { get; private set; }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-24 <c>privacy_retention.steps.locations_contacts</c>): when the Worker erased
+    /// the contact data of this location, or null while they are kept. Only the retention step sets it, once; an erased
+    /// row never changes again, so no constructor or method of this type sets it.
+    /// </summary>
+    public DateTimeOffset? PiiErasedAt { get; private set; }
+
+    public bool IsErased => PiiErasedAt is not null;
 }

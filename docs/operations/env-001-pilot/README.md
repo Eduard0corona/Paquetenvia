@@ -140,6 +140,15 @@ Otherwise the deploy job stops before logging in to Azure.
   `E002_ROUTINE_MAP_STATE_UNRESOLVED`, as before this change (the pilot database has not been deployed). The role is
   never granted to the API, the Worker, the realtime login or an operator login. Its webhooks stay off (uniform 404)
   until the gate-closing change.
+- RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): on a pilot database whose baseline predates the retention executor,
+  the Organizations lane `20261226000100_AddPrivacyRetentionDiscovery` stops in its E-002 bridge with
+  `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles=paqueteria_retention_executor; STOP_FOR_CONTRACT_REVIEW` until an Azure
+  administrator has created `paqueteria_retention_executor NOLOGIN BYPASSRLS` with SET for the deployment role (like
+  the auto-close executor); nothing is written before that check. On a clean baseline AI-18 creates the role. The role
+  is never granted to the API, the Worker, the realtime login or an operator login. The Worker job `privacy.retention`
+  runs in count-only mode (`PrivacyRetention__Enabled=true`, `PrivacyRetention__DryRun=true`, AI-08 OPS-006 part E,
+  §4); on, its `privacy_retention` readiness check requires that the Worker can execute the discovery function, so the
+  Worker is ready only once the lane above has run.
 - NTF-006 configuration (key names only; values come from Key Vault or the environment, never from this guide):
   `Messaging:WhatsApp:Webhook` (`Enabled`, `NumberSealer`, `AppSecret`, `PreviousAppSecret`, `VerifyToken`,
   `PreviousVerifyToken`, `PhoneNumberId`), `Messaging:Email:Events` (`Enabled`, `SourceResourceId`, `Secret`,
@@ -518,6 +527,19 @@ runtime setting `PAQUETERIA_PRIVACY_NOTICE_URL`, read on every request, so chang
 These are platform-managed. `apps.settings.json` cannot override them, and guard P19 rejects any
 retention or batch override, so the contract defaults hold. To pause a job, set its `Enabled` to
 `false` in `apps.bicep` and redeploy. The ops-003/ops-004 runbooks describe dry-run measurement.
+
+**Privacy retention in count-only mode (RETENTION-DELETIONS-2026-12-26, AI-08 OPS-006 part E, X9).** The Worker sets
+`PrivacyRetention__Enabled=true` and `PrivacyRetention__DryRun=true` and nothing else under `PrivacyRetention__`, so the
+code defaults hold (hourly). Every cycle counts, per step and rule, what is due and what comes due within 14 days, and
+the proof validation pass counts the quarantine objects at least 7 days old; nothing is erased, audited or deleted, and
+the deletions of the privacy notice stay manual (GATE-007). A cycle that counts a due record ends failed
+(`DRY_RUN_RECORDS_DUE: n`), which fires `sqr-pv-pilot-job-failure` (§10). The prefix is platform-managed (P17), and
+guard P19 pins both values and refuses them on any other workload. Switching dry run off is a later reviewed change of
+`apps.bicep` and P19, after the owner reviews the counts; it must be deployed before 90 days have passed since the first
+real quote or shipment. Pausing the job, likewise, changes `apps.bicep` and P19 together. The owner and operator
+runbook, in Spanish, says where to read the counts (the pilot's console logs: the metrics stay in the Worker while the
+OBS-003 export is off), what each failure reason means, what the owner reviews before the switch, and how to stop the
+job: `borrados-automaticos-modo-conteo.md`.
 
 ## 5. Cost estimate (PILOT-BUDGET-100USD)
 
@@ -935,11 +957,17 @@ have their own protection (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, owner: "Bor
   - changes to a blob's metadata or properties.
 - **When the 30 days start:** Azure fixes the expiry when an object is deleted or overwritten. Photos deleted
   before the deployment that raised the period from 7 to 30 days keep their 7 days.
-- **Which names matter:** the app never deletes or overwrites a promoted photo. The Worker copies each validated
+- **Which names matter:** the app never overwrites a promoted photo. The Worker copies each validated
   upload once to `proofs/<owner organization id>/<order id>/<upload session id>` in the container `proofs`, only if
   that name is still free, and then deletes the upload copy under `quarantine/`. Soft-deleted `quarantine/` blobs are
-  therefore normal; restore only names under `proofs/`. The database row keeps pointing at the same name, so a
-  restored photo needs no other change.
+  therefore normal; restore only names under `proofs/`. The database row keeps pointing at the same name.
+- **Photos the retention job deleted (RETENTION-DELETIONS-2026-12-26, AI-08 OPS-006 part D):** once
+  `PrivacyRetention:Enabled` is on and `PrivacyRetention:DryRun` is off, the Worker deletes a promoted photo 330 days
+  after its order's photo clock, which leaves its 30 recoverable days inside the 12 months the privacy notice
+  promises, and deletes `quarantine/` blobs 7 days after their last change. Each deleted photo is recorded in
+  `custody.proof_object_erasures`, and the internal download then treats it as missing. Do not restore such a photo:
+  its deletion is the notice being kept, and the record would keep hiding it anyway. Restore only a photo lost by
+  mistake that has no record there.
 - **Who can restore:** shared keys are disabled, so use your Microsoft Entra sign-in. You need *Storage Blob Data
   Contributor* on the account or the container `proofs`, the least-privileged built-in role for Undelete Blob and
   Restore Container. The templates never assign it to a person: grant it temporarily and remove it afterwards, as
@@ -1412,16 +1440,19 @@ script:
     allowlist, in a VNet-injected Consumption environment.
   - Storage flags and Defender scanning are set. Blob versioning is off, and blob and container soft delete are on
     for exactly 30 days with no permanent delete (P12, ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20). The blob containers
-    are exactly `proofs` and `master-data`, both private.
+    are exactly `proofs` and `master-data`, both private. P12 also checks the photo term of RETENTION-DELETIONS-2026-12-26
+    against the compiled soft delete: 330 days plus the soft delete days plus 5 days is at most 365.
   - Key Vault denies public traffic (only the Container Apps subnet, no bypass, no standing IP rule) and has RBAC, purge protection and wrap-only RSA keys of at least 3072 bits.
 - **RBAC:** role assignments stay within the allowlist.
 - **Cost:** the 100 USD budget exists and the log cap is set.
 - **ADP-001 and web:**
   - The ADP-001 configuration contract is wired.
-  - Business settings cannot override platform settings (P17; `TelemetryExport__` and `TelemetryPseudonym__` are
-    platform-managed). Driver eligibility entries follow the API's start rules (P17), and `settings-check` also
-    requires them for every vehicle type (§4).
+  - Business settings cannot override platform settings (P17; `TelemetryExport__`, `TelemetryPseudonym__` and
+    `PrivacyRetention__` are platform-managed). Driver eligibility entries follow the API's start rules (P17), and
+    `settings-check` also requires them for every vehicle type (§4).
   - The web image is a BFF build.
+  - The Worker runs the OPS-003/OPS-004 cleanups with the contract values and `privacy.retention` enabled in
+    count-only mode, with no other `PrivacyRetention__` setting and none on another workload (P19).
 - **Observability (P21, OBS-002):**
   - exactly the five alert rules, every 5–15 minutes, costing at most 5 USD per month;
   - stateful rules on the pilot workspace;
@@ -1653,6 +1684,12 @@ The AZR-001 guards only glob `deploy/azure/*` and never read `deploy/azure/pilot
   - ARM acceptance of the workspace-based component;
   - that the exporter reaches the Mexico Central ingestion endpoint from inside the VNet, and the real volume
     against the 0.3 GB/day cap once the export is on.
+- RETENTION-DELETIONS-2026-12-26 count-only mode (AI-08 OPS-006 part E): the job, its log lines and the guards were
+  tested here (unit, PostgreSQL contract and guard tests on the compiled templates), never against Azure:
+  - the Log Analytics queries of `borrados-automaticos-modo-conteo.md` against real `ContainerAppConsoleLogs_CL` rows
+    (they read the same JSON console fields as the OBS-002 rules);
+  - the quarantine count with `az storage blob list` and the emergency stop with `az containerapp update
+    --set-env-vars` in that runbook.
 
 ## 10. Observability (OBS-002)
 
@@ -1685,6 +1722,9 @@ Details, event schema, thresholds and tests: `docs/development/obs-002-pilot-obs
   exact backlog gauge would need a new maintenance function and a normative change.
 - **Workbook:** *Paquetenvia pilot operations (OBS-002)*. It shows API responses by status class,
   Worker job outcomes, outbox lanes, and probe failures and restarts.
+- **Privacy retention (count-only, AI-08 OPS-006 part E):** its `privacy.retention` cycles are ADR-034 cycles (4602),
+  so a failed cycle, a dry run that counts a due record included, fires `sqr-pv-pilot-job-failure`. Its counts per step
+  and rule are console lines of the Worker; the Spanish runbook `borrados-automaticos-modo-conteo.md` has the queries.
 
 ### 10.1 Application Insights (OBS-003)
 

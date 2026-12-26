@@ -54,6 +54,45 @@ public sealed class LocationHttpSuccessTests : IClassFixture<LocationHttpWebAppl
     }
 
     /// <summary>
+    /// CREATE-LOCATION-KEY-REUSE-2026-12-26: a key bound to another request is the uniform 409 of createOrder - the
+    /// problem without a code, with the request's trace id and none of the request's values.
+    /// </summary>
+    [Fact]
+    public async Task POST_location_with_a_key_bound_to_another_request_is_the_uniform_409()
+    {
+        const string address = "Synthetic private address never echoed";
+        using var request = Authenticated(HttpMethod.Post, "/api/v1/locations");
+        request.Headers.Add("Idempotency-Key", LocationHttpWebApplicationFactory.ConflictingIdempotencyKey);
+        request.Content = JsonContent.Create(new
+        {
+            city_id = LocationHttpWebApplicationFactory.CityId,
+            service_area_id = LocationHttpWebApplicationFactory.ServiceAreaId,
+            address_text = address,
+            address_summary = "Synthetic summary",
+            contact_name = "Synthetic contact",
+            phone = "+526141234567",
+            lat = 28.61,
+            lng = -106.09,
+        });
+
+        using var response = await client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(body);
+        Assert.Equal("https://tools.ietf.org/html/rfc9110#section-15.5.10", problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal("Conflict.", problem.RootElement.GetProperty("title").GetString());
+        Assert.Equal(409, problem.RootElement.GetProperty("status").GetInt32());
+        Assert.Matches("^[0-9a-f]{32}$", problem.RootElement.GetProperty("traceId").GetString());
+        Assert.False(problem.RootElement.TryGetProperty("code", out _));
+        Assert.DoesNotContain(address, body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Synthetic", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("6141234567", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(LocationHttpWebApplicationFactory.ConflictingIdempotencyKey, body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// AI05-REMOVE-PII-KEY-VERSION: the request no longer carries a key version. A client that still sends
     /// one is not rejected, and the value never reaches the service: the server protector chooses it.
     /// </summary>

@@ -549,6 +549,31 @@ public sealed class DriverVoiceBridgePostgreSqlContractTests(PostgreSqlContractF
     }
 
     [PostgreSqlContractFact]
+    public async Task An_erased_recipient_location_is_refused_as_recipient_phone_unavailable_and_nothing_is_written()
+    {
+        // RETENTION-DELETIONS-2026-12-26: a stuck order whose destination was erased comes back to DELIVERING.
+        var vault = new Adp001FakeKeyVault();
+        await using var scenario = await VoiceScenario.CreateAsync(fixture, vault);
+        var provider = new FakeVoiceProvider(_ => throw new InvalidOperationException("The provider must not be called."));
+        await using var services = CreateServices(VoiceBridgeMode.Live, vault, provider);
+        await services.Phones.RegisterAsync(Register(scenario, DriverDigits), default);
+        Assert.Equal(
+            RecipientCallAvailabilityResult.Yes,
+            await services.Calls.GetAvailabilityAsync(scenario.DriverUserId, scenario.OrganizationId, scenario.OrderId, default));
+
+        await scenario.EraseRecipientLocationAsync();
+        Assert.Equal(
+            RecipientCallAvailabilityResult.No(RecipientCallReasons.RecipientPhoneUnavailable),
+            await services.Calls.GetAvailabilityAsync(scenario.DriverUserId, scenario.OrganizationId, scenario.OrderId, default));
+        Assert.Equal(
+            RecipientCallConflictCodes.RecipientPhoneUnavailable,
+            (await Assert.ThrowsAsync<RecipientCallConflictException>(() =>
+                services.Calls.RequestAsync(Call(scenario, "voice-001-idem-key-erased"), default))).Code);
+        Assert.Empty(provider.Calls);
+        Assert.Equal(0L, await ScalarAdminAsync("SELECT count(*) FROM drivers.recipient_call_requests WHERE org_id=@org", scenario.OrganizationId));
+    }
+
+    [PostgreSqlContractFact]
     public async Task Rate_limits_count_calls_that_may_ring_and_a_failed_call_releases_its_key()
     {
         var vault = new Adp001FakeKeyVault();
@@ -1593,6 +1618,9 @@ public sealed class DriverVoiceBridgePostgreSqlContractTests(PostgreSqlContractF
                 SyntheticOrderScenario.P("version", protectedValues.KeyVersion),
                 SyntheticOrderScenario.P("destination", _order.DestinationLocationId));
         }
+
+        public Task EraseRecipientLocationAsync() =>
+            _order.ExecuteAdminAsync(SyntheticLocationErasure.Sql, SyntheticLocationErasure.Location(_order.DestinationLocationId));
 
         public Task ClearRecipientPhoneAsync() =>
             _order.ExecuteAdminAsync(

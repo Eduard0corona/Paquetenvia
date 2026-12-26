@@ -16,7 +16,17 @@ El modulo modela `City`, `ServiceArea`, `OperatingZone` y `Location`. Expone:
 
 Todos requieren identidad activa y `X-Organization-Id`. El POST tambien exige
 `Idempotency-Key`, con un unico valor de 16 a 128 caracteres, sin espacios
-iniciales ni finales. La seleccion tenant reutiliza TEN-001/TEN-002: abre una
+iniciales ni finales. Desde `CREATE-LOCATION-KEY-REUSE-2026-12-26`, la clave queda
+vinculada a la solicitud canonica: en la transaccion que crea la ubicacion se
+escribe una fila de `platform.idempotency_keys` (scope `GEO-001:CREATE_LOCATION`)
+con el SHA-256 de organizacion, ciudad, area y zona indicadas, direccion, resumen,
+contacto, telefono normalizado y coordenadas, y el id de la ubicacion, sin cuerpo
+de respuesta. La misma clave con la misma solicitud devuelve 201 con la misma
+ubicacion; con otra solicitud responde el 409 uniforme, antes de evaluar
+cobertura, y no escribe nada. Una solicitud que no crea ubicacion deja la clave
+libre. El id de una ubicacion nueva es aleatorio; cuando OPS-003 purga la fila
+(vencida a las 24 horas y con mas de 72 horas), la misma clave crea una ubicacion
+nueva y nunca devuelve la anterior. La seleccion tenant reutiliza TEN-001/TEN-002: abre una
 transaccion, configura usuario y organizaciones con parametros tipados y usa
 `SET LOCAL ROLE paqueteria_app`. Los registros de otro tenant no son visibles.
 
@@ -89,8 +99,10 @@ no se cargan poligonos reales y no se modifica la base persistente de FND-002.
 Riesgos residuales: no existe proveedor geografico ni protector PII productivo,
 las zonas y ciudades operativas reales siguen bloqueadas por gates, y la
 topologia final de base de datos no esta resuelta. El idempotency lock serializa
-creaciones concurrentes por tenant y clave, pero no sustituye un contrato
-productivo de retencion de claves que debera definirse en una tarea posterior.
+creaciones concurrentes por tenant y clave, y la fila de idempotencia decide
+replay o conflicto mientras exista; despues de la purga de OPS-003 un replay
+verdadero crea una segunda ubicacion, igual que `createQuote` desde
+`PRC-001-DEF-002`.
 
 ## Validacion
 

@@ -3284,6 +3284,17 @@ paths:
       tags:
       - Locations
       operationId: createLocation
+      description: >-
+        CREATE-LOCATION-KEY-REUSE-2026-12-26. The Idempotency-Key is bound to the canonical request: in the
+        transaction that creates the location the API writes one platform.idempotency_keys row (scope
+        GEO-001:CREATE_LOCATION) with the SHA-256 of the organization, city_id, service_area_id, operating_zone_id,
+        address_text, address_summary, contact_name, the normalized phone, lat and lng, and the location id. The same
+        key with the same request returns 201 with the location it created and writes nothing else; the same key
+        with another request is the uniform 409, decided before coverage is evaluated, and nothing is written. A
+        request that creates no location (400, 403, 404, 429 or 503) writes no row, so its key stays free. The row
+        keeps no response body, so no address, contact or coordinate is copied into it. OPS-003 purges it like any
+        other (expired and older than 72 hours); after that the same key creates a new location, whatever the
+        request, and never returns the earlier one.
       parameters:
       - $ref: '#/components/parameters/OrganizationContext'
       - $ref: '#/components/parameters/IdempotencyKey'
@@ -3308,6 +3319,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/UniformNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
@@ -9682,3 +9695,22 @@ x-pilot-contract-deltas:
       PAQUETERIA_DEPLOYMENT_CLASS=PILOT_REAL_PEOPLE, requires Drivers:Documents:Gate007DecisionId naming the decision-log
       row that resolves GATE-007 (the Voice:Twilio:Gate007DecisionId precedent), never a row in
       AI-24 privacy_notice_coverage.rows_that_leave_the_features_out
+  - id: LOC-CREATE-KEY-REUSE
+    status: DECIDED
+    decision: CREATE-LOCATION-KEY-REUSE-2026-12-26 (project owner, 2026-12-26)
+    literal: '"Cuando alguien guarda una dirección directamente por la API, sin cotización, y repite la misma clave de
+      reintento con otra dirección, hoy recibe la dirección anterior como si hubiera guardado la nueva. No afecta
+      envíos, porque cada cotización crea sus propias direcciones, ni muestra nada que esa organización no pueda ver
+      ya. ¿Qué hago?" - Rechazarlo en otro PR (Recommended)'
+    option: 'Responder 409 de conflicto, como las demás operaciones. Cambia el contrato de la API y lleva su fila de
+      decisión. Va en un PR aparte, después del arreglo de cotizaciones.'
+    not_chosen: 'Rechazarlo en el mismo PR; Dejarlo así'
+    implementation: shipped by fix/create-location-key-reuse together with its code and tests - the
+      GEO-001:CREATE_LOCATION idempotency row written by PostgreSqlLocationService.CreateAsync
+      (LocationCreateIdempotency), LocationIdempotencyConflictException and the createLocation 409
+    delta: createLocation gains 409 Conflict (the uniform Problem without a code, as createOrder answers) for an
+      Idempotency-Key reused with another request while its platform.idempotency_keys row exists; a true replay keeps
+      201 with the same location; the location id is a new random UUID instead of one derived from the organization
+      and the key, so after OPS-003 purges the row the key creates a new location, as createQuote does after
+      PRC-001-DEF-002; no path, schema, member, capability, rate limit, table, index, role, grant or migration change,
+      and a client that never reuses a key with another request sees no change

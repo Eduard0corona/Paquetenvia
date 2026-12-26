@@ -400,11 +400,11 @@ public sealed class Adp001AzureBlobDefenderPipelineTests :
             return Task.CompletedTask;
         }
 
-        public Task DeleteAsync(string name, CancellationToken cancellationToken)
+        public Task<bool> DeleteAsync(string name, CancellationToken cancellationToken)
         {
-            _blobs.TryRemove(name, out _);
+            var removed = _blobs.TryRemove(name, out _);
             _tags.TryRemove(name, out _);
-            return Task.CompletedTask;
+            return Task.FromResult(removed);
         }
 
         public Task<bool> CanReadTagsAsync(CancellationToken cancellationToken) => Task.FromResult(true);

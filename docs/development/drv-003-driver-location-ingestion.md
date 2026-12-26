@@ -147,8 +147,10 @@ selected points. Publication is a reversible configuration policy, not an SLA
 or commercial promise. `publish_realtime=true` has a one-to-one relationship
 with a dedicated `platform.location_outbox_events` row in the same transaction.
 The separate outbox is not the business outbox. There is no direct SignalR
-publication and no public location data. Retention remains deferred by
-GATE-007.
+publication and no public location data. Retention remains deferred: GATE-007
+is resolved (`GATE-007-PRIVACY-NOTICE-2026-12-11`), but that notice leaves
+driver location out, so the new privacy-notice version that covers it must set
+retention (`PRIVACY-NOTICE-VERSION-GUARD-2026-12-25`).
 
 Synthetic defaults:
 

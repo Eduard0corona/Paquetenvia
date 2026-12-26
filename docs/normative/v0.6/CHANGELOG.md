@@ -1,5 +1,123 @@
 # Changelog
 
+## Borrado automático por plazo de retención, piloto en modo conteo (RETENTION-DELETIONS-2026-12-26, parte E) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X9 «Primero solo
+  contar (Recommended)»); no hay pregunta nueva.
+- El piloto enciende el trabajo `privacy.retention` en modo conteo: `apps.bicep` le da al Worker
+  `PrivacyRetention__Enabled=true` y `PrivacyRetention__DryRun=true`, y ningún otro ajuste de la sección. Nada se borra,
+  cambia ni audita; un ciclo que cuenta un registro vencido termina como fallo y dispara la alerta de jobs.
+- `tools/azr-001/env001_pilot_guards.py`: el prefijo `PrivacyRetention__` es de plataforma (P17); P19 exige los dos
+  valores solo en el Worker y rechaza cualquier otro ajuste de la sección; P12 comprueba la regla de las fotos
+  `330 + borrado temporal + 5 <= 365` con los días compilados. Una prueba exige que ningún otro archivo de despliegue,
+  workflow, compose o `appsettings` nombre la sección.
+- AI-24 `privacy_retention`: `status` dice que el piloto corre solo en modo conteo y que los borrados siguen manuales
+  hasta el cambio posterior; `telemetry` añade las líneas de log de consola que el piloto puede leer sin exportar
+  métricas (totales del ciclo, una por paso y regla, el motivo de un ciclo fallido y la clase del error de un ciclo que
+  no pudo correr); `pilot` dice que el cambio posterior se despliega antes de que venza el plazo de contacto del primer
+  registro real y nombra el runbook.
+- Nuevo runbook en español para el owner y el operador: `docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md`.
+
+## Borrado automático por plazo de retención, fotos de evidencia y cuarentena (RETENTION-DELETIONS-2026-12-26, parte D) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
+- AI-06 declara, como comentario, la tabla append-only `custody.proof_object_erasures`: una fila por evidencia cuyo
+  archivo borró el Worker, con la orden, el dueño, el operador, la regla y la hora, sin llave de objeto ni foto. Tiene
+  `FORCE ROW LEVEL SECURITY` (la lee el dueño o el operador y solo el dueño la escribe), un disparador que rechaza una
+  fila que no coincide con su evidencia y el disparador append-only. La instala el paso del carril Custody
+  `20261226000300_AddProofObjectErasures`, que guarda el DDL; su rollback se niega mientras haya una fila
+  (`OPS006_PROOF_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`). La fila de `custody.proofs` no cambia.
+- AI-18 declara los permisos exactos del paso (`SELECT` e `INSERT` para `paqueteria_worker`, `SELECT` para
+  `paqueteria_app`) y la aserción de despliegue 45.
+- AI-24: `photo_clock` dice qué reloj toma una orden CLAIM_RESOLVED sin `claim_window_ends_at`;
+  `custody_proof_objects_order` fija el orden «primero borrar, después registrar», cuenta un objeto que ya no está como
+  borrado, omite una evidencia cuya llave no es la que POD-001 deriva y trata como inexistente una evidencia borrada en
+  la descarga interna; `quarantine` dice que corre aunque el escáner esté apagado y que en modo conteo la pasada sigue
+  igual.
+- El Worker gana el paso `custody_proof_objects` (fotos a los 330 días del reloj de la foto, X8 y X12) y el borrado de
+  la cuarentena a los 7 días dentro de la pasada de validación (X10). El borrado temporal de Blob del piloto sigue en 30
+  días; una prueba fija ese valor contra la regla 330 + 30 + 5 ≤ 365. Ningún ajuste del piloto cambia.
+
+## Borrado automático por plazo de retención, direcciones, contactos y huella de la cotización (RETENTION-DELETIONS-2026-12-26, parte C) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
+- AI-06: `locations.locations.address_ciphertext` y `pii_key_version` admiten `NULL` solo en una ubicación borrada. Se
+  añaden la columna `pii_erased_at`, el check `locations_pii_erased_check` (una fila sin borrar tiene dirección y versión
+  de llave; una borrada no tiene ningún valor de contacto ni versión de llave) y el índice parcial
+  `locations_owner_unerased_idx`. Los instala el paso del carril Locations `20261226000200_AddLocationPiiErasure`: adopta
+  la forma en una instalación nueva, la crea en una anterior sin reescribir filas y rechaza la deriva. Su rollback se
+  niega mientras haya una ubicación borrada (`OPS006_LOCATION_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`). El comentario
+  de NTF-002 nombra este borrado como el único cambio de una ubicación después de la cotización.
+- AI-04 `Location`: `address_ciphertext` y `pii_key_version` salen de `required`; la regla dice que son obligatorias en
+  toda ubicación sin borrar y nulas en una borrada.
+- AI-24 `steps.pricing_quote_fingerprints`: la huella se cuenta bajo la regla del registro de su cotización y no escribe
+  auditoría propia, porque la fila `privacy.retention.contact_erased` de esa orden o cotización ya registra el contacto
+  del que se deriva (X11).
+- El Worker gana dos pasos. `locations_contacts` borra los contactos y la dirección de las órdenes, de las cotizaciones
+  sin orden y de las ubicaciones guardadas por la API: deja «Dirección borrada» y el punto en la zona o, si no hay, en
+  el área de servicio. `pricing_quote_fingerprints` reemplaza la huella de la cotización. Una ubicación vencida sin zona
+  ni área se cuenta como omitida y el ciclo termina como fallo (`PRIVACY_RETENTION_RECORDS_SKIPPED`). Ningún ajuste del
+  piloto cambia; las fotos llegan en la parte siguiente de AI-08 OPS-006.
+
+## Borrado automático por plazo de retención, descubrimiento y descripciones de incidentes (RETENTION-DELETIONS-2026-12-26, parte B) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
+- AI-18 declara `paqueteria_retention_executor NOLOGIN BYPASSRLS`, lo revoca de `paqueteria_app`, `paqueteria_worker` y
+  `paqueteria_realtime` y le concede solo `USAGE` en `organizations` y `SELECT (id)` en `organizations.organizations`;
+  añade las aserciones de despliegue 42 a 44. El paso del carril Organizations
+  `20261226000100_AddPrivacyRetentionDiscovery` instala `security.list_retention_organizations(uuid, integer)`, de ese
+  rol y ejecutable solo por `paqueteria_worker`: devuelve solo identificadores de organización. Su rollback borra solo
+  la función.
+- AI-03 §25.2 y `CANONICAL_SOURCE_OF_TRUTH.md` nombran el rol; `tools/validate_contracts.py` comprueba sus permisos
+  exactos.
+- AI-24 `privacy_retention.settings.batch`: para los incidentes, `BatchSize` cuenta las órdenes de cada transacción, para
+  que una sola línea de auditoría cubra cada orden.
+- El Worker gana el trabajo `privacy.retention` (apagado y en modo conteo por omisión) y su primer paso, las
+  descripciones de incidentes. Ningún ajuste del piloto cambia; las ubicaciones, la huella de la cotización y las fotos
+  llegan en las partes siguientes de AI-08 OPS-006.
+
+## createLocation responde 409 si la clave se reutiliza con otra dirección (CREATE-LOCATION-KEY-REUSE-2026-12-26) — 2026-12-26
+
+- Respuesta literal del project owner (X17, hecha y contestada el 2026-12-26 con AskUserQuestion), registrada en
+  `decision-log.md` con el contexto, la pregunta, las opciones, la respuesta "Rechazarlo en otro PR (Recommended)" y el
+  texto de la opción elegida. Tipo `Security decision`.
+- `createLocation` vincula su `Idempotency-Key` a la solicitud canónica con una fila de `platform.idempotency_keys`
+  (scope `GEO-001:CREATE_LOCATION`), escrita en la misma transacción que crea la ubicación. La misma clave con la misma
+  solicitud devuelve 201 con la misma ubicación; con otra solicitud responde el 409 uniforme de `createOrder`, sin
+  código, y no escribe nada. Una solicitud que no crea ubicación deja la clave libre.
+- El identificador de una ubicación nueva es aleatorio. Cuando OPS-003 purga la fila (vencida y con más de 72 horas), la
+  misma clave crea una ubicación nueva y nunca devuelve la anterior, como `createQuote` desde PRC-001-DEF-002.
+- Redacción: AI-05 (descripción y respuesta 409 de `createLocation`, entrada `LOC-CREATE-KEY-REUSE` de
+  `x-pilot-contract-deltas`). Ninguna tabla, rol, permiso ni migración cambia; ninguna compuerta cambia de estado.
+
+## Borrado automático por plazo de retención, contratos (RETENTION-DELETIONS-2026-12-26) — 2026-12-26
+
+- Respuestas literales del project owner (X3 y las rondas de diseño X4-X7, X8-X11 y X12-X15, hechas y contestadas el
+  2026-12-26 con AskUserQuestion), registradas en `decision-log.md` con cada contexto, pregunta, opción y respuesta.
+  Tipo `Security decision`. X12 reemplaza la frase sobre el reloj de las fotos del final de X8-X11.
+- Los plazos de la sección 7 del aviso aprobado (GATE-007-PRIVACY-NOTICE-2026-12-11), que hoy se aplican a mano, se
+  aplicarán en automático (AI-08 OPS-006, `docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`):
+  - el contacto de las ubicaciones (también el de recolección) a los 90 días del fin del envío o de la última actividad
+    de una orden que no termina; el de una cotización sin orden y el de una dirección que nada usa a los 90 días de
+    creadas; queda el texto «Dirección borrada» y el punto pasa al centro de la zona; la huella de la cotización se
+    reemplaza con él;
+  - la descripción de un incidente a los 90 días de cerrarlo;
+  - las fotos a los 330 días de la entrega (o de la cancelación o devolución), para que su copia recuperable de 30 días
+    desaparezca antes de los 12 meses;
+  - las fotos nunca aceptadas de la cuarentena a los 7 días de subidas.
+- Una reclamación o un incidente abiertos solo detienen el borrado. Los plazos son constantes, no ajustes. Cada borrado
+  deja una línea de auditoría por envío sin datos personales, en la misma transacción.
+- Redacción: AI-04 (reglas de `Location` y `Proof`, `privacy_invariants`), AI-24 (sección nueva `privacy_retention`:
+  ajustes, descubrimiento, relojes, bloqueos, pasos, guarda del plazo de las fotos, auditoría, modo conteo, telemetría y
+  rollback) y AI-08 (ítem nuevo OPS-006 y una nota en OPS-003 sobre la cuarentena). AI-06 y AI-18 cambian con las
+  migraciones de OPS-006. Fuera de los contratos se corrigen `docs/legal/reglas-de-retencion-borrador.md` y
+  `docs/development/ops-003-operational-cleanup.md`, que decía que el bucket tenía una política de retención.
+- Ninguna compuerta cambia de estado. No se construye ni se configura nada: el borrado llegará en modo conteo y otro
+  cambio lo encenderá después de revisar los números con el owner. El texto del aviso de privacidad no cambia.
+
 ## Las validaciones rechazan la fila del aviso del 2026-12-11 para lo que deja fuera (PRIVACY-NOTICE-VERSION-GUARD-2026-12-25) — 2026-12-25
 
 - Respuesta literal del project owner (ronda Y, pregunta Y1, hecha y contestada el 2026-12-25 con AskUserQuestion),

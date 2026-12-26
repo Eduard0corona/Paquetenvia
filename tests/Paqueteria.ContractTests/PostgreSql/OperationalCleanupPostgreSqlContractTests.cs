@@ -599,13 +599,17 @@ public sealed class OperationalCleanupPostgreSqlContractTests(PostgreSqlContract
         try
         {
             // Roll this database back to an installation provisioned before AI-18 knew the cleanup
-            // executor: no role, no functions (the BFF session purge included), Custody history at POD-001.
+            // executor: no role, no functions (the BFF session purge included), no OPS-006 proof erasure
+            // record, Custody history at POD-001.
             await ExecuteAdminAsync(
                 $"""
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};
+                DROP TABLE custody.proof_object_erasures;
+                DROP FUNCTION {AddProofObjectErasures.CheckFunctionSignature};
                 DELETE FROM platform."__ef_migrations_history_custody"
-                WHERE "MigrationId" IN ('{AddOperationalCleanupExecutor.MigrationId}','{AddBffSessionPurge.MigrationId}');
+                WHERE "MigrationId" IN ('{AddOperationalCleanupExecutor.MigrationId}','{AddBffSessionPurge.MigrationId}',
+                  '{AddProofObjectErasures.MigrationId}');
                 """);
             await using (var connection = await fixture.AdminDataSource.OpenConnectionAsync())
             {
