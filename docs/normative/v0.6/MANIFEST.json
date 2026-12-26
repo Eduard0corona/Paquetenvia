@@ -34,13 +34,13 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 325718,
-      "sha256": "c390b8cb215bcc91a7fca8a58bb3ab916dfd02cfc9bd95d56ace6756c85ab5a6"
+      "bytes": 325758,
+      "sha256": "de68fe6fae695abe4b2740e23401d1dcf32cb334faded431e01d597591b993dc"
     },
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "22186ba6e49777984d569e11498415b7f3d06b4c2749d60cc977742ea197c893"
+      "sha256": "f6fa51ae5ed15f076267f94e63934feec9fe4c8a0d364c3481b9222ff8f5bf5c"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",

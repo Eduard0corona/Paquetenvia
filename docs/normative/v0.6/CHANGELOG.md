@@ -2,7 +2,8 @@
 
 ## Borrado automático por plazo de retención, descubrimiento y descripciones de incidentes (RETENTION-DELETIONS-2026-12-26, parte B) — 2026-12-26
 
-- Misma decisión del project owner que la entrada siguiente (X3 y las rondas X4-X15); no hay pregunta nueva.
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
 - AI-18 declara `paqueteria_retention_executor NOLOGIN BYPASSRLS`, lo revoca de `paqueteria_app`, `paqueteria_worker` y
   `paqueteria_realtime` y le concede solo `USAGE` en `organizations` y `SELECT (id)` en `organizations.organizations`;
   añade las aserciones de despliegue 42 a 44. El paso del carril Organizations
