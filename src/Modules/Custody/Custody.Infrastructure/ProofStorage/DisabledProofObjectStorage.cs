@@ -44,4 +44,19 @@ public sealed class DisabledProofObjectStorage : IProofObjectStorage
 
     public Task<string> CreateInternalDownloadUrlAsync(string objectKey, CancellationToken cancellationToken) =>
         Task.FromException<string>(new ProofStorageUnavailableException());
+
+    /// <summary>Nothing can be listed without a store; the retention step never calls this while storage is disabled.</summary>
+    public IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        CancellationToken cancellationToken) =>
+        throw new ProofStorageUnavailableException();
+
+    /// <summary>Nothing can be deleted without a store, so nothing is ever reported deleted or absent.</summary>
+    public Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        string objectKey,
+        CancellationToken cancellationToken) =>
+        Task.FromException<ProofObjectDeletion>(new ProofStorageUnavailableException());
 }

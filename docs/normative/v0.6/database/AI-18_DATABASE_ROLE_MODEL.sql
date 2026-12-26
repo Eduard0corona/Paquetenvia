@@ -614,6 +614,18 @@ REVOKE paqueteria_notification_receipt_executor FROM paqueteria_app, paqueteria_
 REVOKE paqueteria_retention_executor FROM paqueteria_app, paqueteria_worker, paqueteria_realtime;
 GRANT USAGE ON SCHEMA organizations TO paqueteria_retention_executor;
 GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executor;
+-- Custody lane step 20261226000300_AddProofObjectErasures of AI-08 OPS-006 part D (installed; RETENTION-DELETIONS-2026-12-26,
+-- project owner: X8 "Borrar a los 11 meses (Recommended)" and X11 "Una línea por envío (Recommended)"): the Worker's
+-- custody_proof_objects step deletes a proof's stored objects first and then records the proof in
+-- custody.proof_object_erasures, in the owner's tenant transaction (FORCE ROW LEVEL SECURITY; the owner or the operator
+-- reads a record, only the owner writes one); the API's internal download reads it to treat an erased proof as missing.
+-- The step replaces the default module privileges with exactly these, so no role can UPDATE, DELETE or TRUNCATE a record
+-- and the trigger function custody.check_proof_object_erasure() (SECURITY INVOKER) is executable by no other role:
+--      REVOKE ALL ON custody.proof_object_erasures FROM PUBLIC,paqueteria_app,paqueteria_worker;
+--      GRANT SELECT,INSERT ON custody.proof_object_erasures TO paqueteria_worker;
+--      GRANT SELECT ON custody.proof_object_erasures TO paqueteria_app;
+--    The audit row privacy.retention.photos_erased uses the existing INSERT on platform.audit_logs; no role, definer
+--    routine or cross-tenant step is added.
 
 -- Mandatory deployment assertions:
 -- 1. API login SET ROLE paqueteria_app; Worker login SET ROLE paqueteria_worker. The API's realtime dispatcher login
@@ -661,3 +673,4 @@ GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executo
 -- 42. paqueteria_retention_executor is NOLOGIN BYPASSRLS, inherits no role, is granted to no runtime or bootstrap role and, once the Organizations RETENTION-DELETIONS lane step 20261226000100_AddPrivacyRetentionDiscovery is recorded, owns only security.list_retention_organizations(uuid,integer). The role and its grants persist after that step is rolled back: AI-18 declares them, and without the function they are inert.
 -- 43. paqueteria_retention_executor holds only USAGE on schema organizations and SELECT(id) on organizations.organizations, not grantable: no table-wide grant, no INSERT, UPDATE or DELETE, no CREATE, no other table, no outbox, bootstrap, lifecycle, cleanup, registration, session, master data, auto-close or purge privilege.
 -- 44. security.list_retention_organizations(uuid,integer) is STABLE SECURITY DEFINER with search_path=pg_catalog, organizations, pg_temp, contains no dynamic SQL and no RETURNING, accepts only a bounded limit, returns only organization identifiers, and only paqueteria_worker may EXECUTE it; PUBLIC, paqueteria_app, paqueteria_realtime and paqueteria_bootstrap may not.
+-- 45. once the Custody lane step 20261226000300_AddProofObjectErasures (RETENTION-DELETIONS-2026-12-26) is recorded, custody.proof_object_erasures is owned by paqueteria_migrator, has ENABLE and FORCE ROW LEVEL SECURITY with exactly its tenant policy proof_object_erasures_tenant (USING security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id), WITH CHECK security.app_allowed_org(owner_org_id)), the consistency trigger proof_object_erasures_match_proof on custody.check_proof_object_erasure() (SECURITY INVOKER, search_path=pg_catalog, pg_temp, executable by no other role) and the append-only trigger proof_object_erasures_append_only; paqueteria_worker holds exactly SELECT and INSERT and paqueteria_app exactly SELECT on it, and paqueteria_realtime and paqueteria_bootstrap hold nothing; no runtime role can UPDATE, DELETE or TRUNCATE a record. Its rollback refuses while any record exists.

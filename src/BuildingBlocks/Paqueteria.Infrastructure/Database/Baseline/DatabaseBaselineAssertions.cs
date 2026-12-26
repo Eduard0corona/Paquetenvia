@@ -956,6 +956,19 @@ public sealed class DatabaseBaselineAssertions
                 cancellationToken).ConfigureAwait(false);
             checks++;
 
+            // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D; AI-18 deployment assertion 45): once the Custody lane
+            // step installs the record of deleted proof objects, it keeps FORCE RLS, its one policy (owner or operator
+            // reads, the owner writes), its consistency and append-only triggers and its invoker trigger function that
+            // no role may call, and the runtime roles hold exactly SELECT and INSERT (paqueteria_worker) and SELECT
+            // (paqueteria_app) on it.
+            await AddRowsAsync(
+                violations,
+                connection,
+                activeTransaction,
+                ProofObjectErasuresAssertionSql,
+                cancellationToken).ConfigureAwait(false);
+            checks++;
+
             await ProbeDefaultPrivilegesAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
@@ -1391,6 +1404,66 @@ public sealed class DatabaseBaselineAssertions
                 "drivers.driver_documents in-person columns or checks differ from the DRV-DOC-001-IN-PERSON-2026-11-02 contract (AI-06).");
         }
     }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D; AI-06 and AI-18 declared contract): the shape of
+    /// <c>custody.proof_object_erasures</c> once the Custody lane step installed it. Nothing is checked while the table is
+    /// absent (a lane that has not reached the step); once present, its row security, policy, triggers, trigger function
+    /// and runtime privileges must be exactly the declared ones.
+    /// </summary>
+    public const string ProofObjectErasuresAssertionSql =
+        """
+        WITH erasure AS (SELECT pg_catalog.to_regclass('custody.proof_object_erasures') AS oid),
+        check_function AS (SELECT pg_catalog.to_regprocedure('custody.check_proof_object_erasure()') AS oid)
+        SELECT 'custody.proof_object_erasures is missing ENABLE/FORCE RLS'
+        FROM erasure JOIN pg_catalog.pg_class c ON c.oid=erasure.oid
+        WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+        UNION ALL
+        SELECT 'custody.proof_object_erasures does not have exactly its tenant policy'
+        FROM erasure
+        WHERE erasure.oid IS NOT NULL
+          AND ((SELECT count(*) FROM pg_catalog.pg_policy p
+                WHERE p.polrelid=erasure.oid AND p.polname='proof_object_erasures_tenant' AND p.polcmd='*'
+                  AND p.polpermissive AND p.polroles='{0}'::oid[]
+                  AND pg_catalog.pg_get_expr(p.polqual,p.polrelid)='(security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id))'
+                  AND pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)='security.app_allowed_org(owner_org_id)') <> 1
+               OR (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=erasure.oid) <> 1)
+        UNION ALL
+        SELECT 'append-only trigger missing or disabled: proof_object_erasures_append_only'
+        FROM erasure
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=erasure.oid AND t.tgname='proof_object_erasures_append_only'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D'
+                            AND t.tgfoid='platform.reject_runtime_mutation()'::regprocedure)
+        UNION ALL
+        SELECT 'consistency trigger missing or disabled: proof_object_erasures_match_proof'
+        FROM erasure CROSS JOIN check_function
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=erasure.oid AND t.tgname='proof_object_erasures_match_proof'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D' AND t.tgfoid=check_function.oid)
+        UNION ALL
+        SELECT 'custody.check_proof_object_erasure() differs from AI-06'
+        FROM erasure CROSS JOIN check_function
+        WHERE erasure.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc f
+                          WHERE f.oid=check_function.oid AND NOT f.prosecdef
+                            AND pg_catalog.pg_get_userbyid(f.proowner)='paqueteria_migrator'
+                            AND f.proconfig='{"search_path=pg_catalog, pg_temp"}'::text[]
+                            AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(f.proacl) acl
+                                            WHERE acl.grantee<>f.proowner))
+        UNION ALL
+        SELECT 'runtime role ' || role.name || ' privilege ' || privilege.name || ' on custody.proof_object_erasures differs from AI-18'
+        FROM erasure
+        CROSS JOIN unnest(ARRAY['paqueteria_app','paqueteria_worker','paqueteria_realtime','paqueteria_bootstrap']) role(name)
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) privilege(name)
+        WHERE erasure.oid IS NOT NULL
+          AND pg_catalog.to_regrole(role.name) IS NOT NULL
+          AND pg_catalog.has_table_privilege(role.name,erasure.oid,privilege.name)
+              IS DISTINCT FROM ((role.name='paqueteria_worker' AND privilege.name IN ('SELECT','INSERT'))
+                                OR (role.name='paqueteria_app' AND privilege.name='SELECT'))
+        """;
 
     /// <summary>
     /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C; AI-06 declared contract): the Locations lane step that makes

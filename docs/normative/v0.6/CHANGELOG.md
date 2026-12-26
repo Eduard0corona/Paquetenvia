@@ -1,5 +1,26 @@
 # Changelog
 
+## Borrado automático por plazo de retención, fotos de evidencia y cuarentena (RETENTION-DELETIONS-2026-12-26, parte D) — 2026-12-26
+
+- Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas
+  X4-X15); no hay pregunta nueva.
+- AI-06 declara, como comentario, la tabla append-only `custody.proof_object_erasures`: una fila por evidencia cuyo
+  archivo borró el Worker, con la orden, el dueño, el operador, la regla y la hora, sin llave de objeto ni foto. Tiene
+  `FORCE ROW LEVEL SECURITY` (la lee el dueño o el operador y solo el dueño la escribe), un disparador que rechaza una
+  fila que no coincide con su evidencia y el disparador append-only. La instala el paso del carril Custody
+  `20261226000300_AddProofObjectErasures`, que guarda el DDL; su rollback se niega mientras haya una fila
+  (`OPS006_PROOF_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`). La fila de `custody.proofs` no cambia.
+- AI-18 declara los permisos exactos del paso (`SELECT` e `INSERT` para `paqueteria_worker`, `SELECT` para
+  `paqueteria_app`) y la aserción de despliegue 45.
+- AI-24: `photo_clock` dice qué reloj toma una orden CLAIM_RESOLVED sin `claim_window_ends_at`;
+  `custody_proof_objects_order` fija el orden «primero borrar, después registrar», cuenta un objeto que ya no está como
+  borrado, omite una evidencia cuya llave no es la que POD-001 deriva y trata como inexistente una evidencia borrada en
+  la descarga interna; `quarantine` dice que corre aunque el escáner esté apagado y que en modo conteo la pasada sigue
+  igual.
+- El Worker gana el paso `custody_proof_objects` (fotos a los 330 días del reloj de la foto, X8 y X12) y el borrado de
+  la cuarentena a los 7 días dentro de la pasada de validación (X10). El borrado temporal de Blob del piloto sigue en 30
+  días; una prueba fija ese valor contra la regla 330 + 30 + 5 ≤ 365. Ningún ajuste del piloto cambia.
+
 ## Borrado automático por plazo de retención, direcciones, contactos y huella de la cotización (RETENTION-DELETIONS-2026-12-26, parte C) — 2026-12-26
 
 - Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X3 y las rondas

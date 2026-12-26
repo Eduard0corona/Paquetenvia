@@ -50,28 +50,30 @@ public sealed class BootstrapContractTests(PostgreSqlContractFixture fixture)
         // SET-001 Finance history lane, the platform evolution history lane of the 2026-09-27 pilot
         // contract deltas, the Pricing lane's MDM-001 operator reference table, the Drivers lane's VOICE-001
         // recipient call requests, the Notifications lane's NTF-RECIPIENT-NOTICES-2026-10-20 opt-out store and AI-08 NTF-006
-        // automatic-reply store, and the Orders lane's AI-08 NTF-004 WhatsApp consent record.
-        Assert.Equal(62, await ScalarAsync<int>("""
+        // automatic-reply store, the Orders lane's AI-08 NTF-004 WhatsApp consent record, and the Custody lane's AI-08
+        // OPS-006 part D record of deleted proof objects (RETENTION-DELETIONS-2026-12-26).
+        Assert.Equal(63, await ScalarAsync<int>("""
             SELECT count(*)::integer
             FROM pg_class c
             JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname = ANY(@schemas) AND c.relkind IN ('r','p')
             """, new NpgsqlParameter<string[]>("schemas", ExpectedSchemas.Where(name => name != "extensions").ToArray())));
 
-        // 42 tenant tables with a policy (organizations.pending_memberships, VOICE-001's
-        // drivers.recipient_call_requests and NTF-004's orders.recipient_notice_consents included), the two pre-tenant BFF
+        // 43 tenant tables with a policy (organizations.pending_memberships, VOICE-001's
+        // drivers.recipient_call_requests, NTF-004's orders.recipient_notice_consents and OPS-006's
+        // custody.proof_object_erasures included), the two pre-tenant BFF
         // tables, the platform-wide
         // NTF-RECIPIENT-NOTICES-2026-10-20 opt-out store and the AI-08 NTF-006 automatic-reply store forced without any
         // policy, and MDM-001's deployment marker and operator reference table, each forced with one policy that admits
         // only paqueteria_migrator.
-        Assert.Equal(48, await ScalarAsync<int>("""
+        Assert.Equal(49, await ScalarAsync<int>("""
             SELECT count(*)::integer
             FROM pg_class c
             JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname = ANY(@schemas) AND c.relkind IN ('r','p')
               AND c.relrowsecurity AND c.relforcerowsecurity
             """, new NpgsqlParameter<string[]>("schemas", ExpectedSchemas)));
-        Assert.Equal(44, await ScalarAsync<int>("SELECT count(*)::integer FROM pg_policy"));
+        Assert.Equal(45, await ScalarAsync<int>("SELECT count(*)::integer FROM pg_policy"));
 
         var lifecycle = await QueryStringsAsync(
             "SELECT proname FROM pg_proc JOIN pg_namespace n ON n.oid=pronamespace WHERE n.nspname='security' AND proname=ANY(@names) ORDER BY proname",
@@ -89,8 +91,10 @@ public sealed class BootstrapContractTests(PostgreSqlContractFixture fixture)
                 "data_protection_keys_append_only",
                 // AI-08 NTF-004 (NTF-RECIPIENT-NOTICES-2026-10-20): the WhatsApp consent record.
                 "recipient_notice_consents_append_only",
+                // AI-08 OPS-006 part D (RETENTION-DELETIONS-2026-12-26): the record of deleted proof objects.
+                "proof_object_erasures_append_only",
             ]));
-        Assert.Equal(8, appendOnlyTriggers.Count);
+        Assert.Equal(9, appendOnlyTriggers.Count);
     }
 
     [PostgreSqlContractFact]

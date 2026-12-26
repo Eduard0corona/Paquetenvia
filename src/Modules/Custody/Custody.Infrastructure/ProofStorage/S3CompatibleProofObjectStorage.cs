@@ -244,7 +244,8 @@ public sealed class S3CompatibleProofObjectStorage : IProofObjectStorage, IDispo
                 response.Headers.ContentType ?? string.Empty,
                 response.ETag,
                 response.VersionId,
-                metadata);
+                metadata,
+                ToUtc(response.LastModified));
         }
         catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound)
         {
@@ -262,6 +263,58 @@ public sealed class S3CompatibleProofObjectStorage : IProofObjectStorage, IDispo
             Key = objectKey,
             VersionId = versionId,
         }, cancellationToken);
+
+    public async IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var prefix in ProofObjectKeys.OrderPrefixes(ownerOrganizationId, orderId))
+        {
+            string? continuationToken = null;
+            do
+            {
+                var response = await storageClient.ListObjectsV2Async(new ListObjectsV2Request
+                {
+                    BucketName = options.Bucket,
+                    Prefix = prefix,
+                    ContinuationToken = continuationToken,
+                }, cancellationToken);
+                foreach (var item in response.S3Objects ?? [])
+                {
+                    if (ProofObjectKeys.IsOrderObject(ownerOrganizationId, orderId, item.Key))
+                    {
+                        yield return item.Key;
+                    }
+                }
+
+                continuationToken = response.IsTruncated == true ? response.NextContinuationToken : null;
+            }
+            while (continuationToken is not null);
+        }
+    }
+
+    public async Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        string objectKey,
+        CancellationToken cancellationToken)
+    {
+        if (!ProofObjectKeys.IsOrderObject(ownerOrganizationId, orderId, objectKey))
+        {
+            throw new ProofConflictException("NOT_AN_ORDER_OBJECT");
+        }
+
+        // S3 answers a delete the same whether the object existed or not, so the head says which it was; the retention
+        // step lists the order's prefixes first, which fails on a missing bucket.
+        var existing = await HeadAsync(objectKey, cancellationToken);
+        await storageClient.DeleteObjectAsync(new DeleteObjectRequest
+        {
+            BucketName = options.Bucket,
+            Key = objectKey,
+        }, cancellationToken);
+        return existing is null ? ProofObjectDeletion.AlreadyAbsent : ProofObjectDeletion.Deleted;
+    }
 
     public async Task<string> CreateInternalDownloadUrlAsync(
         string objectKey,
@@ -292,6 +345,14 @@ public sealed class S3CompatibleProofObjectStorage : IProofObjectStorage, IDispo
         UseHttp = new Uri(serviceUrl).Scheme == Uri.UriSchemeHttp,
         ForcePathStyle = options.ForcePathStyle,
         AuthenticationRegion = options.Region,
+    };
+
+    /// <summary>The S3 time as UTC; an unspecified kind is read as UTC, the zone S3 reports in.</summary>
+    private static DateTimeOffset? ToUtc(DateTime? value) => value switch
+    {
+        null => null,
+        { Kind: DateTimeKind.Local } local => new DateTimeOffset(local.ToUniversalTime(), TimeSpan.Zero),
+        { } other => new DateTimeOffset(DateTime.SpecifyKind(other, DateTimeKind.Utc), TimeSpan.Zero),
     };
 
     private static string NormalizeMetadataName(string name) =>

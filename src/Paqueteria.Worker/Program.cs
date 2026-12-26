@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Custody.Infrastructure;
+using Custody.Infrastructure.Retention;
 using Dispatch.Infrastructure.Lifecycle;
 using Incidents.Infrastructure;
 using Identity.Infrastructure.Notifications;
@@ -61,6 +62,9 @@ builder.Services.AddPrivacyRetention(builder.Configuration);
 builder.Services.AddIncidentsPrivacyRetention(builder.Configuration);
 builder.Services.AddLocationsPrivacyRetention(builder.Configuration);
 builder.Services.AddPricingPrivacyRetention(builder.Configuration);
+// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): proof photos 330 days after the photo clock; it reuses the
+// Custody composition above, whose validation pass also deletes quarantine objects at 7 days.
+builder.Services.AddCustodyPrivacyRetention(builder.Configuration);
 builder.Services
     .AddHealthChecks()
     .AddCheck("process", () => HealthCheckResult.Healthy(), tags: ["live"]);

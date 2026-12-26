@@ -194,4 +194,24 @@ public static class ProofObjectKeys
 
     public static string Final(Guid ownerOrganizationId, Guid orderId, Guid sessionId) =>
         $"proofs/{ownerOrganizationId:D}/{orderId:D}/{sessionId:D}";
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-24 <c>privacy_retention.steps.custody_proof_objects</c>): the two prefixes that
+    /// hold every stored object of one order, the promoted proofs first and then any quarantine leftover. Each ends with
+    /// a slash, so a prefix never matches another order whose identifier starts the same way.
+    /// </summary>
+    public static IReadOnlyList<string> OrderPrefixes(Guid ownerOrganizationId, Guid orderId) =>
+        Array.AsReadOnly(new[]
+        {
+            $"proofs/{ownerOrganizationId:D}/{orderId:D}/",
+            $"quarantine/{ownerOrganizationId:D}/{orderId:D}/",
+        });
+
+    /// <summary>True when <paramref name="objectKey"/> names one object directly under one of the order's two prefixes.</summary>
+    public static bool IsOrderObject(Guid ownerOrganizationId, Guid orderId, string? objectKey) =>
+        objectKey is not null &&
+        OrderPrefixes(ownerOrganizationId, orderId).Any(prefix =>
+            objectKey.Length > prefix.Length &&
+            objectKey.StartsWith(prefix, StringComparison.Ordinal) &&
+            objectKey.IndexOf('/', prefix.Length) < 0);
 }

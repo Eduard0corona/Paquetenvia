@@ -943,11 +943,17 @@ have their own protection (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, owner: "Bor
   - changes to a blob's metadata or properties.
 - **When the 30 days start:** Azure fixes the expiry when an object is deleted or overwritten. Photos deleted
   before the deployment that raised the period from 7 to 30 days keep their 7 days.
-- **Which names matter:** the app never deletes or overwrites a promoted photo. The Worker copies each validated
+- **Which names matter:** the app never overwrites a promoted photo. The Worker copies each validated
   upload once to `proofs/<owner organization id>/<order id>/<upload session id>` in the container `proofs`, only if
   that name is still free, and then deletes the upload copy under `quarantine/`. Soft-deleted `quarantine/` blobs are
-  therefore normal; restore only names under `proofs/`. The database row keeps pointing at the same name, so a
-  restored photo needs no other change.
+  therefore normal; restore only names under `proofs/`. The database row keeps pointing at the same name.
+- **Photos the retention job deleted (RETENTION-DELETIONS-2026-12-26, AI-08 OPS-006 part D):** once
+  `PrivacyRetention:Enabled` is on and `PrivacyRetention:DryRun` is off, the Worker deletes a promoted photo 330 days
+  after its order's photo clock, which leaves its 30 recoverable days inside the 12 months the privacy notice
+  promises, and deletes `quarantine/` blobs 7 days after their last change. Each deleted photo is recorded in
+  `custody.proof_object_erasures`, and the internal download then treats it as missing. Do not restore such a photo:
+  its deletion is the notice being kept, and the record would keep hiding it anyway. Restore only a photo lost by
+  mistake that has no record there.
 - **Who can restore:** shared keys are disabled, so use your Microsoft Entra sign-in. You need *Storage Blob Data
   Contributor* on the account or the container `proofs`, the least-privileged built-in role for Undelete Blob and
   Restore Container. The templates never assign it to a person: grant it temporarily and remove it afterwards, as

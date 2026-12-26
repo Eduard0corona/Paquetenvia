@@ -123,6 +123,31 @@ public sealed class ProofDriverTypeAndOrderLockTests :
     }
 
     [Fact]
+    public async Task A_proof_whose_object_the_retention_step_deleted_downloads_as_missing()
+    {
+        // RETENTION-DELETIONS-2026-12-26 (ADR-OPS-006): a recorded proof is the same uniform not-found, its row stays.
+        await SeedExternalDriverAsync();
+        await ReplaceAssignmentAsync(ExternalDriverId, "EXTERNAL");
+        await SetOrderStatusAsync("AT_PICKUP");
+        var storage = new InMemoryProofObjectStorage();
+        await using var provider = BuildProvider(storage);
+        var proof = await CaptureAsync(provider, storage, ExternalDriverUserId, "PICKUP_PHOTO");
+        Assert.Equal(proof.Id, (await DownloadAsync(provider, ExternalDriverUserId, OrganizationId, proof.Id)).ProofId);
+
+        await ExecuteAdminAsync(
+            """
+            INSERT INTO custody.proof_object_erasures(proof_id,order_id,owner_org_id,operator_org_id,rule,erased_at)
+            SELECT p.id,p.order_id,p.owner_org_id,p.operator_org_id,'SHIPMENT_ENDED',clock_timestamp()
+            FROM custody.proofs p WHERE p.id=@proof;
+            """,
+            ("proof", proof.Id));
+
+        await Assert.ThrowsAsync<ProofNotFoundException>(() =>
+            DownloadAsync(provider, ExternalDriverUserId, OrganizationId, proof.Id));
+        Assert.StartsWith("proofs/", await ReadProofObjectKeyAsync(proof.Id), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task External_driver_holding_another_drivers_external_assignment_is_forbidden()
     {
         await SeedExternalDriverAsync();
@@ -721,5 +746,18 @@ public sealed class ProofDriverTypeAndOrderLockTests :
 
         public Task<string> CreateInternalDownloadUrlAsync(string objectKey, CancellationToken cancellationToken) =>
             Task.FromResult(DownloadUrl(objectKey));
+
+        public IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+            Guid ownerOrganizationId,
+            Guid orderId,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+            Guid ownerOrganizationId,
+            Guid orderId,
+            string objectKey,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

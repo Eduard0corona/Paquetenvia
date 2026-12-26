@@ -247,6 +247,39 @@ public sealed class AzureBlobProofObjectStorage : IProofObjectStorage, IProofUpl
             ? _gateway.DeleteAsync(objectKey, cancellationToken)
             : throw new ProofConflictException("NOT_A_QUARANTINE_OBJECT");
 
+    public async IAsyncEnumerable<string> ListOrderObjectKeysAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var prefix in ProofObjectKeys.OrderPrefixes(ownerOrganizationId, orderId))
+        {
+            await foreach (var blob in _gateway.ListAsync(prefix, cancellationToken).ConfigureAwait(false))
+            {
+                if (ProofObjectKeys.IsOrderObject(ownerOrganizationId, orderId, blob.Name))
+                {
+                    yield return blob.Name;
+                }
+            }
+        }
+    }
+
+    public async Task<ProofObjectDeletion> DeleteOrderObjectAsync(
+        Guid ownerOrganizationId,
+        Guid orderId,
+        string objectKey,
+        CancellationToken cancellationToken)
+    {
+        if (!ProofObjectKeys.IsOrderObject(ownerOrganizationId, orderId, objectKey))
+        {
+            throw new ProofConflictException("NOT_AN_ORDER_OBJECT");
+        }
+
+        return await _gateway.DeleteAsync(objectKey, cancellationToken).ConfigureAwait(false)
+            ? ProofObjectDeletion.Deleted
+            : ProofObjectDeletion.AlreadyAbsent;
+    }
+
     public async Task<string> CreateInternalDownloadUrlAsync(string objectKey, CancellationToken cancellationToken)
     {
         var lifetime = TimeSpan.FromMinutes(_options.DownloadUrlLifetimeMinutes);

@@ -1011,7 +1011,8 @@ privacy_retention:
       other statuses that are not final) the same value is its last activity; only status transitions write updated_at
     photo_clock: for an ended order, claim_window_ends_at when its status is CLAIM_RESOLVED and GREATEST(updated_at,
       finalized_at) otherwise, so a claim or an incident only holds; for an order that has not ended, its last activity
-      (contact_clock)
+      (contact_clock); a CLAIM_RESOLVED order without claim_window_ends_at (ORD-002 opens no claim without one) takes
+      GREATEST(updated_at, finalized_at), so no photo is ever kept without a clock (OPS-006 part D)
     unused_quote: a quote that no order references (orders.orders.quote_id); its clock is the quote created_at
     unreferenced_location: a location that no quote and no order references (rows created by createLocation); its clock
       is the location created_at
@@ -1044,13 +1045,23 @@ privacy_retention:
       takes a per-order advisory lock and holds the order FOR SHARE, checks the predicate again, deletes the objects,
       inserts the records with ON CONFLICT DO NOTHING and writes the audit row; a record is never written without a
       delete, so with proof storage disabled the step writes nothing
+    custody_proof_objects_order: (OPS-006 part D) the store is outside the transaction, so the objects are deleted first
+      and recorded after; a deletion, the audit writer or the commit failing rolls back every record of the order and
+      the next cycle deletes again, where an object already absent counts as deleted, and records it then; the listing
+      of the two prefixes fails when the store cannot be read, so a missing container never reads as nothing left; with
+      proof storage disabled the due proofs are counted skipped; a proof whose object_key is not the one POD-001 derives
+      from its owner, order and upload session is never deleted and its order is counted skipped (the cycle then ends
+      failed); the API's internal download treats a recorded proof as missing (uniform not-found), while the proof row
+      and its listing metadata stay
   photo_term_guard: photo_days plus the 30 days of blob soft delete (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guard
     P12) plus 5 days of margin is at most 365, so the recoverable copy of a deleted photo is gone within 12 months of
     the photo clock; a calendar term of 11 months fails it for some start dates, hence 330 days
   quarantine: in the Worker validation pass, before the signed metadata is read, a quarantine object whose last
     modification is at least 7 days old is counted and, unless dry run is on, deleted; an object without that time is
     never deleted; telemetry only, no audit row; this meets the OPS-003 criterion that quarantined objects follow the
-    retention policy
+    retention policy; it runs whenever proof storage and the job are enabled, even with the threat scanner disabled; in a
+    dry run the object is only counted and the validation pass goes on unchanged; a failed deletion fails that pass and
+    the next pass retries it (OPS-006 part D)
   audit: one platform.audit_logs row per order, quote or location and kind of erasure (privacy.retention.contact_erased,
     privacy.retention.incident_descriptions_erased and privacy.retention.photos_erased), with actor_id null and a
     payload of the decision id, the rule (SHIPMENT_ENDED, NO_ACTIVITY, UNUSED_QUOTE, UNREFERENCED_LOCATION or

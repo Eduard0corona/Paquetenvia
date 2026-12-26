@@ -17,6 +17,7 @@ using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Auditing;
 using Paqueteria.Infrastructure.Cloud;
 using Paqueteria.Infrastructure.Database.Pooling;
+using Paqueteria.Infrastructure.Privacy.Retention;
 using Paqueteria.Infrastructure.Scheduling;
 using Paqueteria.Infrastructure.Tenancy;
 
@@ -158,6 +159,8 @@ public static class DependencyInjection
                 _ => serviceProvider.GetRequiredService<DisabledProofThreatScanner>(),
             });
         services.AddSingleton<IProofTelemetry, ProofTelemetry>();
+        // RETENTION-DELETIONS-2026-12-26 (AI-24 privacy_retention.quarantine): the validation pass's quarantine counts.
+        services.TryAddSingleton<PrivacyRetentionQuarantineTelemetry>();
         services.AddScoped<IProofValidationProcessor, ProofValidationProcessor>();
         services.AddScoped<IProofUploadSessionService, PostgreSqlProofUploadSessionService>();
         services.AddScoped<IProofFinalizationService, PostgreSqlProofFinalizationService>();

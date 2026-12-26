@@ -11,13 +11,17 @@ using Paqueteria.Infrastructure.Cloud;
 
 namespace Custody.Infrastructure.ProofStorage;
 
-/// <summary>A blob as the proof adapters see it; metadata keeps the raw Azure names.</summary>
+/// <summary>
+/// A blob as the proof adapters see it; metadata keeps the raw Azure names. <see cref="LastModified"/> is null when the
+/// service did not report it, so no caller mistakes an unknown time for an old one (AI-24
+/// <c>privacy_retention.quarantine</c>: an object without that time is never deleted).
+/// </summary>
 public sealed record ProofBlob(
     string Name,
     long SizeBytes,
     string ContentType,
     string ETag,
-    DateTimeOffset LastModified,
+    DateTimeOffset? LastModified,
     IReadOnlyDictionary<string, string> Metadata);
 
 public sealed record ProofBlobContainerState(bool Exists, bool IsPrivate);
@@ -63,7 +67,11 @@ public interface IProofBlobGateway
         IReadOnlyDictionary<string, string> metadata,
         CancellationToken cancellationToken);
 
-    Task DeleteAsync(string name, CancellationToken cancellationToken);
+    /// <summary>
+    /// Deletes the blob and its snapshots if it exists; true when it existed. A missing container fails instead of
+    /// answering false, so a misconfigured store is never read as "already deleted".
+    /// </summary>
+    Task<bool> DeleteAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>
     /// True when this identity may read blob index tags. Probed with a Get Blob Tags on a blob that
@@ -155,7 +163,7 @@ public sealed class AzureBlobProofGateway : IProofBlobGateway
                 item.Properties.ContentLength.Value,
                 item.Properties.ContentType ?? string.Empty,
                 item.Properties.ETag.Value.ToString(),
-                item.Properties.LastModified ?? DateTimeOffset.MinValue,
+                item.Properties.LastModified,
                 new Dictionary<string, string>(item.Metadata ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase));
         }
     }
@@ -252,10 +260,24 @@ public sealed class AzureBlobProofGateway : IProofBlobGateway
         }
     }
 
-    public async Task DeleteAsync(string name, CancellationToken cancellationToken) =>
-        await _container.GetBlobClient(name)
-            .DeleteIfExistsAsync(DeleteSnapshotsOption.IncludeSnapshots, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+    public async Task<bool> DeleteAsync(string name, CancellationToken cancellationToken)
+    {
+        // Not DeleteIfExists: it also answers false when the container is missing, and the retention step would then
+        // record a photo as erased while it is still stored in the real container.
+        try
+        {
+            await _container.GetBlobClient(name)
+                .DeleteAsync(DeleteSnapshotsOption.IncludeSnapshots, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (RequestFailedException exception) when (
+            exception.Status == (int)HttpStatusCode.NotFound &&
+            string.Equals(exception.ErrorCode, BlobErrorCode.BlobNotFound.ToString(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+    }
 
     public async Task<bool> CanReadTagsAsync(CancellationToken cancellationToken)
     {

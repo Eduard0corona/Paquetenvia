@@ -624,8 +624,11 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             REVOKE ALL ON identity.bff_sessions FROM paqueteria_cleanup_executor;
             REVOKE ALL ON identity.bff_logout_jtis FROM paqueteria_cleanup_executor;
             REVOKE USAGE ON SCHEMA identity FROM paqueteria_cleanup_executor;
+            DROP TABLE custody.proof_object_erasures;
+            DROP FUNCTION {Custody.Infrastructure.Persistence.Migrations.AddProofObjectErasures.CheckFunctionSignature};
             DELETE FROM platform."__ef_migrations_history_custody"
-              WHERE "MigrationId" IN ('{E002CleanupStateReader.Ops003MigrationId}','{E002BffSessionStateReader.PurgeMigrationId}');
+              WHERE "MigrationId" IN ('{E002CleanupStateReader.Ops003MigrationId}','{E002BffSessionStateReader.PurgeMigrationId}',
+                '{Custody.Infrastructure.Persistence.Migrations.AddProofObjectErasures.MigrationId}');
             """);
         Assert.Equal("PENDING", await CustodyLaneAsync());
         const string SecurityAclSql = "SELECT nspacl::text FROM pg_namespace WHERE nspname='security'";
