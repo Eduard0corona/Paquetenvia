@@ -179,6 +179,10 @@ public sealed partial class PricingPostgreSqlContractTests(PostgreSqlContractFix
             Assert.Equal(2, scope.LocationResolver.CallCount);
 
             await AssertPendingReservationAsync(data, key, originalHash, expectedLocations: 2, expectedAudits: 2);
+            // PRC-001-DEF-002: the locations of the failed attempt and the subkeys they were created under.
+            var failedSubkeys = scope.LocationResolver.Subkeys.ToArray();
+            Assert.Equal(2, failedSubkeys.Distinct(StringComparer.Ordinal).Count());
+            var failedLocationIds = await LocationIdsAsync(data);
 
             var changed = original with
             {
@@ -206,6 +210,11 @@ public sealed partial class PricingPostgreSqlContractTests(PostgreSqlContractFix
             var resumed = await scope.Service.CreateAsync(original, default);
             Assert.Equal(2, scope.LocationResolver.CallCount);
             Assert.Equal([data.CityRuleId], resumed.RuleIds);
+            // The pending reservation is resumed under the same subkeys, so the quote adopts the attempt's own locations.
+            Assert.Equal(failedSubkeys, scope.LocationResolver.Subkeys.ToArray());
+            Assert.Equal(
+                failedLocationIds,
+                new[] { resumed.OriginLocationId, resumed.DestinationLocationId }.Order().ToArray());
 
             await using (var completed = fixture.AdminDataSource.CreateCommand(
                 """
@@ -1522,7 +1531,8 @@ public sealed partial class PricingPostgreSqlContractTests(PostgreSqlContractFix
         IQuoteLocationResolver? resolverOverride = null,
         DbCommandInterceptor? pricingInterceptor = null,
         ILocationNoticeContactSealer? noticeSealer = null,
-        ILocationPiiProtector? piiProtector = null)
+        ILocationPiiProtector? piiProtector = null,
+        Func<IQuoteLocationResolver, IQuoteLocationResolver>? decorateResolver = null)
     {
         var locationState = new TenantDatabaseExecutionState();
         var locationOptions = new DbContextOptionsBuilder<LocationsDbContext>()
@@ -1537,7 +1547,8 @@ public sealed partial class PricingPostgreSqlContractTests(PostgreSqlContractFix
             noticeSealer ?? new DisabledLocationNoticeContactSealer(),
             new PostgreSqlAppendOnlyAuditWriter(locationState),
             new SystemClock());
-        var countingResolver = new CountingQuoteLocationResolver(resolverOverride ?? locationService);
+        var resolver = resolverOverride ?? locationService;
+        var countingResolver = new CountingQuoteLocationResolver(decorateResolver?.Invoke(resolver) ?? resolver);
 
         var pricingState = new TenantDatabaseExecutionState();
         var pricingOptionsBuilder = new DbContextOptionsBuilder<PricingDbContext>()
@@ -1781,17 +1792,26 @@ public sealed partial class PricingPostgreSqlContractTests(PostgreSqlContractFix
 
     private sealed class CountingQuoteLocationResolver(IQuoteLocationResolver inner) : IQuoteLocationResolver
     {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> subkeys = new();
         private int callCount;
 
         internal int CallCount => Volatile.Read(ref callCount);
 
-        internal void Reset() => Interlocked.Exchange(ref callCount, 0);
+        /// <summary>PRC-001-DEF-002: the Locations subkeys received since the last <see cref="Reset"/>.</summary>
+        internal IReadOnlyCollection<string> Subkeys => subkeys.ToArray();
+
+        internal void Reset()
+        {
+            Interlocked.Exchange(ref callCount, 0);
+            subkeys.Clear();
+        }
 
         public Task<ResolveQuoteLocationResult> ResolveAsync(
             ResolveQuoteLocationCommand command,
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref callCount);
+            subkeys.Enqueue(command.IdempotencySubkey);
             return inner.ResolveAsync(command, cancellationToken);
         }
     }

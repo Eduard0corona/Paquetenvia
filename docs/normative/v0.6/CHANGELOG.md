@@ -17,6 +17,20 @@
   descripciones de incidentes. Ningún ajuste del piloto cambia; las ubicaciones, la huella de la cotización y las fotos
   llegan en las partes siguientes de AI-08 OPS-006.
 
+## createLocation responde 409 si la clave se reutiliza con otra dirección (CREATE-LOCATION-KEY-REUSE-2026-12-26) — 2026-12-26
+
+- Respuesta literal del project owner (X17, hecha y contestada el 2026-12-26 con AskUserQuestion), registrada en
+  `decision-log.md` con el contexto, la pregunta, las opciones, la respuesta "Rechazarlo en otro PR (Recommended)" y el
+  texto de la opción elegida. Tipo `Security decision`.
+- `createLocation` vincula su `Idempotency-Key` a la solicitud canónica con una fila de `platform.idempotency_keys`
+  (scope `GEO-001:CREATE_LOCATION`), escrita en la misma transacción que crea la ubicación. La misma clave con la misma
+  solicitud devuelve 201 con la misma ubicación; con otra solicitud responde el 409 uniforme de `createOrder`, sin
+  código, y no escribe nada. Una solicitud que no crea ubicación deja la clave libre.
+- El identificador de una ubicación nueva es aleatorio. Cuando OPS-003 purga la fila (vencida y con más de 72 horas), la
+  misma clave crea una ubicación nueva y nunca devuelve la anterior, como `createQuote` desde PRC-001-DEF-002.
+- Redacción: AI-05 (descripción y respuesta 409 de `createLocation`, entrada `LOC-CREATE-KEY-REUSE` de
+  `x-pilot-contract-deltas`). Ninguna tabla, rol, permiso ni migración cambia; ninguna compuerta cambia de estado.
+
 ## Borrado automático por plazo de retención, contratos (RETENTION-DELETIONS-2026-12-26) — 2026-12-26
 
 - Respuestas literales del project owner (X3 y las rondas de diseño X4-X7, X8-X11 y X12-X15, hechas y contestadas el

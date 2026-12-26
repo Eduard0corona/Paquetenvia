@@ -19,7 +19,7 @@ namespace Paqueteria.ContractTests.PostgreSql;
 
 [Collection(PostgreSqlContractCollection.Name)]
 [Trait("Category", "PostgreSqlContract")]
-public sealed class LocationsPostGisContractTests(PostgreSqlContractFixture fixture)
+public sealed partial class LocationsPostGisContractTests(PostgreSqlContractFixture fixture)
 {
     [PostgreSqlContractFact]
     public async Task Real_PostGIS_creation_persists_lng_lat_ciphertext_and_append_only_audit_atomically()
@@ -285,8 +285,12 @@ public sealed class LocationsPostGisContractTests(PostgreSqlContractFixture fixt
             var command = CreateCommand(scenario, $"geo001-rollback-{Guid.NewGuid():N}");
             await Assert.ThrowsAsync<LocationServiceUnavailableException>(() => scope.Service.CreateAsync(command, default));
 
+            // CREATE-LOCATION-KEY-REUSE-2026-12-26: the key binding rolls back with the location, so the key stays free.
             await using var count = fixture.AdminDataSource.CreateCommand(
-                "SELECT count(*) FROM locations.locations WHERE owner_org_id=@org_id");
+                """
+                SELECT (SELECT count(*) FROM locations.locations WHERE owner_org_id=@org_id)
+                     + (SELECT count(*) FROM platform.idempotency_keys WHERE owner_org_id=@org_id)
+                """);
             count.Parameters.AddWithValue("org_id", scenario.OrganizationId);
             Assert.Equal(0L, await count.ExecuteScalarAsync());
         }
@@ -401,6 +405,7 @@ public sealed class LocationsPostGisContractTests(PostgreSqlContractFixture fixt
                 SELECT (SELECT count(*) FROM locations.locations WHERE owner_org_id=@org)
                      + (SELECT count(*) FROM platform.audit_logs WHERE org_id=@org)
                      + (SELECT count(*) FROM platform.outbox_events WHERE owner_org_id=@org)
+                     + (SELECT count(*) FROM platform.idempotency_keys WHERE owner_org_id=@org)
                 """);
             count.Parameters.AddWithValue("org", scenario.OrganizationId);
             Assert.Equal(0L, await count.ExecuteScalarAsync());
@@ -509,6 +514,7 @@ public sealed class LocationsPostGisContractTests(PostgreSqlContractFixture fixt
 
         await ExecuteAdminAsync(
             """
+            DELETE FROM platform.idempotency_keys WHERE owner_org_id=@org_id;
             DELETE FROM locations.locations WHERE owner_org_id=@org_id;
             DELETE FROM locations.operating_zones WHERE owner_org_id=@org_id;
             DELETE FROM locations.service_areas WHERE owner_org_id=@org_id;

@@ -309,16 +309,37 @@ public sealed class PricingDomainTests
     }
 
     [Fact]
-    public void Location_subkeys_are_stable_bounded_non_pii_and_role_separated()
+    public void Location_subkeys_are_bound_to_the_reservation_bounded_non_pii_and_role_separated()
     {
+        // PRC-001-DEF-002: the subkey is a function of organization, key, role and the reservation's created_at only.
         var key = new string('k', 128);
-        var origin = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Origin);
-        var replay = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Origin);
-        var destination = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Destination);
+        var reservedAt = Now.AddTicks(1_234_560);
+        var origin = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Origin, reservedAt);
+        var replay = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Origin, reservedAt);
+        var destination = PostgreSqlQuoteService.CreateLocationSubkey(OrganizationId, key, QuoteLocationRole.Destination, reservedAt);
         Assert.Equal(origin, replay);
         Assert.NotEqual(origin, destination);
-        Assert.InRange(origin.Length, 16, 128);
-        Assert.DoesNotContain(key, origin, StringComparison.Ordinal);
+
+        // The same instant written with another offset, or with ticks PostgreSQL does not keep, is the same reservation.
+        Assert.Equal(origin, PostgreSqlQuoteService.CreateLocationSubkey(
+            OrganizationId, key, QuoteLocationRole.Origin, reservedAt.ToOffset(TimeSpan.FromHours(-7))));
+        Assert.Equal(origin, PostgreSqlQuoteService.CreateLocationSubkey(
+            OrganizationId, key, QuoteLocationRole.Origin, reservedAt.AddTicks(9)));
+
+        // A reservation created one microsecond apart (the earlier one purged, the key reused) gets other locations.
+        var reused = PostgreSqlQuoteService.CreateLocationSubkey(
+            OrganizationId, key, QuoteLocationRole.Origin, reservedAt.AddTicks(10));
+        Assert.NotEqual(origin, reused);
+        Assert.NotEqual(origin, PostgreSqlQuoteService.CreateLocationSubkey(
+            Guid.Parse("22222222-2222-2222-2222-222222222222"), key, QuoteLocationRole.Origin, reservedAt));
+
+        foreach (var subkey in new[] { origin, destination, reused })
+        {
+            Assert.Equal(71, subkey.Length);
+            Assert.StartsWith("prcloc-", subkey, StringComparison.Ordinal);
+            Assert.True(Paqueteria.Application.Idempotency.IdempotencyKeyPolicy.IsValid(subkey));
+            Assert.DoesNotContain(key, subkey, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
