@@ -1,5 +1,24 @@
 # Changelog
 
+## finalizeProof rechaza la ubicación GPS de la foto (PROOF-LOCATION-REJECTED-2026-12-26) — 2026-12-26
+
+- Respuesta literal del project owner (X18, hecha y contestada el 2026-12-26 en el chat, con botones), registrada en
+  `decision-log.md` con el contexto, la pregunta, los botones ofrecidos y la respuesta "Rechazar GPS en fotos". Tipo
+  `Security decision`.
+- `finalizeProof` responde 409 `INVALID_REQUEST` (`ProofConflict`) si `lat` o `lng` traen un número, 0 incluido, en la
+  misma validación que las demás solicitudes mal formadas y antes de tocar el servicio, el almacenamiento o la base. No
+  escribe evidencia, fila de idempotencia, cambio de la sesión de carga ni auditoría, así que la misma sesión se puede
+  finalizar después sin ubicación. Una propiedad ausente o `null` no trae ubicación y se acepta como antes.
+- Ningún camino escribe un punto: `FinalizeProofCommand` y `ProofResult` pierden `Latitude` y `Longitude`, el `INSERT`
+  escribe `custody.proofs.captured_point` como `NULL` literal y se elimina `ProofLocationPolicy`. Una prueba de
+  arquitectura rechaza cualquier código de `src` que escriba `captured_point` con algo distinto de `NULL` o que llame a
+  `ST_MakePoint` en Custody. La huella de idempotencia de POD-001 conserva un campo vacío en el lugar de cada coordenada,
+  así que una solicitud sin ubicación da la misma huella que antes y una clave reservada antes del cambio sigue
+  devolviendo la respuesta guardada.
+- Redacción: AI-05 (`FinalizeProofRequest.lat` y `lng` pasan a `type: 'null'` con su descripción; entrada
+  `PROOF-LOCATION-REJECTED` de `x-pilot-contract-deltas`). La columna `custody.proofs.captured_point` sigue en AI-06 y
+  queda siempre en `NULL`. Ninguna tabla, rol, permiso ni migración cambia; ninguna compuerta cambia de estado.
+
 ## Borrado automático por plazo de retención, piloto en modo conteo (RETENTION-DELETIONS-2026-12-26, parte E) — 2026-12-26
 
 - Misma decisión del project owner que la entrada «contratos» de RETENTION-DELETIONS-2026-12-26 (X9 «Primero solo

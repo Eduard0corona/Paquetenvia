@@ -7575,13 +7575,15 @@ components:
           type: string
           pattern: ^[a-fA-F0-9]{64}$
         lat:
-          type:
-          - number
-          - 'null'
+          type: 'null'
+          description: >-
+            Must be absent or null; since PROOF-LOCATION-REJECTED-2026-12-26 a number is refused with 409
+            INVALID_REQUEST and custody.proofs.captured_point stays NULL.
         lng:
-          type:
-          - number
-          - 'null'
+          type: 'null'
+          description: >-
+            Must be absent or null; since PROOF-LOCATION-REJECTED-2026-12-26 a number is refused with 409
+            INVALID_REQUEST and custody.proofs.captured_point stays NULL.
         recipient_name:
           type:
           - string
@@ -9714,3 +9716,20 @@ x-pilot-contract-deltas:
       and the key, so after OPS-003 purges the row the key creates a new location, as createQuote does after
       PRC-001-DEF-002; no path, schema, member, capability, rate limit, table, index, role, grant or migration change,
       and a client that never reuses a key with another request sees no change
+  - id: PROOF-LOCATION-REJECTED
+    status: DECIDED
+    decision: PROOF-LOCATION-REJECTED-2026-12-26 (project owner, 2026-12-26)
+    literal: '"¿Hago que la API rechace la ubicación GPS al subir fotos de entrega?" - Rechazar GPS en fotos'
+    not_chosen: 'Dejarlo así'
+    implementation: shipped by fix/proof-finalize-reject-location together with its code and tests - the finalizeProof
+      endpoint refuses a number in lat or lng with 409 INVALID_REQUEST at its request validation, before any service,
+      storage or database work; FinalizeProofCommand and ProofResult lose Latitude and Longitude;
+      PostgreSqlProofFinalizationService inserts captured_point as a literal NULL; ProofLocationPolicy is removed; an
+      architecture test refuses any src code that writes captured_point with anything but NULL or calls ST_MakePoint in
+      Custody
+    delta: FinalizeProofRequest lat and lng become type null (absent or null); a number, 0 included, is the coded 409
+      INVALID_REQUEST of ProofConflict and writes no proof, idempotency row, session change or audit row, so the upload
+      session can still be finalized without them; custody.proofs.captured_point stays in AI-06 and is always NULL; the
+      POD-001 request hash keeps an empty field where each of lat and lng went, so a request without a location hashes
+      as before and a key reserved earlier still replays; no path, status code, conflict code, capability, rate limit,
+      table, index, role, grant or migration change, and the driver app, which never sends lat or lng, sees no change

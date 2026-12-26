@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Custody.Infrastructure.Persistence.Migrations;
 using Custody.Domain;
 using Paqueteria.ArchitectureTests.Architecture;
@@ -108,6 +109,141 @@ public sealed class CustodyArchitectureTests
 
         Assert.DoesNotMatch(@"(?i)\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM)\b", service);
         Assert.Contains("transactionContext.ExecuteAsync", service, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// PROOF-LOCATION-REJECTED-2026-12-26: <c>custody.proofs</c> is append-only, so a capture point written once would
+    /// stay forever. In <c>src/**</c>, <c>captured_point</c> appears only in its declarations (the EF mapping, the model
+    /// snapshot and the adoption assertion), in comments, or as an <c>INSERT INTO custody.proofs</c> column whose value
+    /// is a literal <c>NULL</c>; nothing assigns the EF property; and no Custody source builds a point.
+    /// </summary>
+    [Fact]
+    public void No_source_writes_a_proof_capture_point()
+    {
+        var declarations = new[] { "HasColumnName(\"captured_point\")", "'captured_point:USER-DEFINED:YES'" };
+        var nullInserts = new List<string>();
+        foreach (var path in SourceFiles("src"))
+        {
+            var relative = Path.GetRelativePath(TestRepository.Root, path);
+            var source = File.ReadAllText(path);
+            Assert.DoesNotMatch(@"\bCapturedPoint\s*=(?!=)", source);
+            var allowed = new List<(int Start, int End)>();
+            foreach (var declaration in declarations)
+            {
+                for (var index = source.IndexOf(declaration, StringComparison.Ordinal);
+                     index >= 0;
+                     index = source.IndexOf(declaration, index + 1, StringComparison.Ordinal))
+                {
+                    allowed.Add((index, index + declaration.Length));
+                }
+            }
+
+            foreach (Match insert in Regex.Matches(source, @"INSERT\s+INTO\s+(?:custody\.)?proofs\s*\(", RegexOptions.IgnoreCase))
+            {
+                var columnsStart = insert.Index + insert.Length;
+                var columnsEnd = ClosingParenthesis(source, columnsStart - 1);
+                var values = Regex.Match(source[(columnsEnd + 1)..], @"^\s*VALUES\s*\(", RegexOptions.IgnoreCase);
+                Assert.True(values.Success, $"{relative}: an INSERT into custody.proofs must list its values with VALUES (...)");
+                var valuesStart = columnsEnd + 1 + values.Length;
+                var columns = SplitTopLevel(source[columnsStart..columnsEnd]);
+                var items = SplitTopLevel(source[valuesStart..ClosingParenthesis(source, valuesStart - 1)]);
+                Assert.Equal(columns.Length, items.Length);
+                var point = Array.FindIndex(columns, column => column.Equals("captured_point", StringComparison.OrdinalIgnoreCase));
+                if (point >= 0)
+                {
+                    Assert.True(
+                        items[point].Equals("NULL", StringComparison.OrdinalIgnoreCase),
+                        $"{relative}: custody.proofs.captured_point is written with {items[point]} instead of NULL");
+                    allowed.Add((columnsStart, columnsEnd));
+                    nullInserts.Add(relative);
+                }
+            }
+
+            foreach (Match mention in Regex.Matches(source, "captured_point", RegexOptions.IgnoreCase))
+            {
+                var lineStart = source.LastIndexOf('\n', mention.Index) + 1;
+                var line = source[lineStart..mention.Index].TrimStart();
+                Assert.True(
+                    allowed.Any(span => mention.Index >= span.Start && mention.Index < span.End) ||
+                    line.StartsWith("//", StringComparison.Ordinal) ||
+                    line.StartsWith("--", StringComparison.Ordinal),
+                    $"{relative}: captured_point at offset {mention.Index} is neither a declaration nor a NULL INSERT column");
+            }
+        }
+
+        Assert.Equal(
+            [Path.Combine("src", "Modules", "Custody", "Custody.Infrastructure", "Proofs", "PostgreSqlProofFinalizationService.cs")],
+            nullInserts);
+        foreach (var path in SourceFiles("src/Modules/Custody"))
+        {
+            var source = File.ReadAllText(path);
+            Assert.DoesNotMatch(
+                @"(?i)\bST_(?:MakePoint|MakePointM|Point|PointZ|PointM|PointZM|SetSRID|GeomFromText|GeomFromWKB|GeomFromEWKT|GeomFromEWKB|GeomFromGeoJSON|GeographyFromText|GeogFromText)\s*\(",
+                source);
+            Assert.DoesNotMatch(@"\bnew\s+(?:NetTopologySuite\.Geometries\.)?Point\s*\(|\bCreatePoint\s*\(", source);
+        }
+    }
+
+    private static IEnumerable<string> SourceFiles(string relativeRoot) =>
+        Directory.EnumerateFiles(TestRepository.GetPath(relativeRoot), "*", SearchOption.AllDirectories)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".sql", StringComparison.Ordinal))
+            .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(segment => segment is "bin" or "obj"))
+            .Order(StringComparer.Ordinal);
+
+    private static int ClosingParenthesis(string source, int open)
+    {
+        var depth = 0;
+        var quoted = false;
+        for (var index = open; index < source.Length; index++)
+        {
+            var character = source[index];
+            if (character == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (!quoted && character == '(')
+            {
+                depth++;
+            }
+            else if (!quoted && character == ')' && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        throw new InvalidOperationException($"Unbalanced parenthesis at offset {open}.");
+    }
+
+    private static string[] SplitTopLevel(string list)
+    {
+        var items = new List<string>();
+        var depth = 0;
+        var quoted = false;
+        var start = 0;
+        for (var index = 0; index < list.Length; index++)
+        {
+            var character = list[index];
+            if (character == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (!quoted && character == '(')
+            {
+                depth++;
+            }
+            else if (!quoted && character == ')')
+            {
+                depth--;
+            }
+            else if (!quoted && depth == 0 && character == ',')
+            {
+                items.Add(list[start..index].Trim());
+                start = index + 1;
+            }
+        }
+
+        items.Add(list[start..].Trim());
+        return [.. items];
     }
 
     [Fact]

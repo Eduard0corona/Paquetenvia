@@ -189,7 +189,8 @@ public static class ProofEndpoints
             uploadSessionId == Guid.Empty ||
             !ProofRequestPolicy.IsSupportedProofType(request.ProofType) ||
             request.CapturedAt is not { } capturedAt ||
-            !ProofRequestPolicy.TryParseSha256(request.Sha256, out var sha256))
+            !ProofRequestPolicy.TryParseSha256(request.Sha256, out var sha256) ||
+            CarriesLocation(request))
         {
             return Conflict("INVALID_REQUEST");
         }
@@ -214,8 +215,6 @@ public static class ProofEndpoints
                     validRequest.ProofType!,
                     sha256,
                     validRequest.CapturedAt!.Value,
-                    validRequest.Latitude,
-                    validRequest.Longitude,
                     validRequest.RecipientName,
                     httpContext.TraceIdentifier),
                 cancellationToken);
@@ -235,6 +234,15 @@ public static class ProofEndpoints
                 cancellationToken);
         }
     }
+
+    /// <summary>
+    /// PROOF-LOCATION-REJECTED-2026-12-26: <c>custody.proofs</c> is append-only, so a capture point would stay forever.
+    /// A number in <c>lat</c> or <c>lng</c>, 0 included, is a malformed request; an absent property or an explicit
+    /// null carries no location. The properties stay on <see cref="FinalizeProofRequest"/> so a number is seen here
+    /// and never relies on how unknown members are handled.
+    /// </summary>
+    private static bool CarriesLocation(FinalizeProofRequest request) =>
+        request.Latitude is not null || request.Longitude is not null;
 
     private static bool TryReadContext(
         string orderId,
@@ -339,6 +347,7 @@ public sealed record FinalizeProofRequest(
     [property: JsonPropertyName("proof_type")] string? ProofType,
     [property: JsonPropertyName("captured_at")] DateTimeOffset? CapturedAt,
     [property: JsonPropertyName("sha256")] string? Sha256,
+    // PROOF-LOCATION-REJECTED-2026-12-26: read only to refuse a number; never forwarded or stored.
     [property: JsonPropertyName("lat")] double? Latitude,
     [property: JsonPropertyName("lng")] double? Longitude,
     [property: JsonPropertyName("recipient_name")] string? RecipientName)

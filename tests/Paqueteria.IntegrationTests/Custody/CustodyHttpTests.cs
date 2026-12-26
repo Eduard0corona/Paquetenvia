@@ -153,6 +153,53 @@ public sealed class CustodyHttpTests : IClassFixture<CustodyHttpWebApplicationFa
             StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// PROOF-LOCATION-REJECTED-2026-12-26: any number in lat or lng, 0 included, is the coded INVALID_REQUEST of the
+    /// other malformed finalize requests. SecureProofReplayAuthorizationTests proves on PostgreSQL that nothing is
+    /// written.
+    /// </summary>
+    public static TheoryData<string> LocationMembers => new()
+    {
+        "\"lat\":24.8",
+        "\"lng\":-107.4",
+        "\"lat\":24.8,\"lng\":-107.4",
+        "\"lat\":0,\"lng\":0",
+        "\"lat\":0",
+        "\"lat\":24.8,\"lng\":null",
+        "\"lat\":null,\"lng\":-107.4",
+    };
+
+    [Theory]
+    [MemberData(nameof(LocationMembers))]
+    public async Task Finalization_refuses_any_capture_location_as_invalid_request(string location)
+    {
+        using var request = FinalizeRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            MockIdentityProfiles.ActiveDispatcher,
+            FinalizeBody(location));
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("INVALID_REQUEST", body.RootElement.GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"lat\":null,\"lng\":null")]
+    [InlineData("\"lat\":null")]
+    [InlineData("\"lng\":null")]
+    public async Task Finalization_accepts_an_absent_or_null_location(string location)
+    {
+        using var request = FinalizeRequest(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            MockIdentityProfiles.ActiveDispatcher,
+            FinalizeBody(location));
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
     [Fact]
     public async Task Missing_and_cross_tenant_resources_use_uniform_not_found()
     {
@@ -214,6 +261,16 @@ public sealed class CustodyHttpTests : IClassFixture<CustodyHttpWebApplicationFa
             """;
         return Request($"/api/v1/orders/{orderId:D}/proofs", profile, true, body);
     }
+
+    private static string FinalizeBody(string extraMembers) =>
+        $$"""
+            {
+              "upload_session_id":"{{Guid.NewGuid():D}}",
+              "proof_type":"DELIVERY_PHOTO",
+              "captured_at":"{{RecentCapture}}",
+              "sha256":"{{Sha256}}"{{(extraMembers.Length == 0 ? string.Empty : "," + extraMembers)}}
+            }
+            """;
 
     private static HttpRequestMessage Request(
         string path,

@@ -701,8 +701,6 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
             SyntheticPngSha256,
             capturedAt,
             null,
-            null,
-            null,
             $"ops001-r{data.RunNumber:D2}-{operation}-finalize");
         ProofResult proof;
         await using (var scope = apiServices.CreateAsyncScope())
