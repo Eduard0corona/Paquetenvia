@@ -188,7 +188,7 @@ seudonimización o borrado criptográfico bajo una política aprobada**, no el b
 | --- | --- | --- |
 | `orders.order_acceptances` | `actor_id` del usuario que registró la aceptación. Ningún dato del cliente, ni IP ni navegador | Seudonimizar a la persona en `identity.users`. La fila no cambia |
 | `orders.order_events` | `actor_id` y el motivo escrito del cambio, filtrado automáticamente | Igual. **[PENDIENTE: el filtro no detecta nombres. Si un motivo contiene un nombre, solo el migrador puede corregirlo, con un procedimiento aprobado.]** |
-| `custody.proofs` | `object_key` (ruta de la foto), `created_by`, `captured_at`; `captured_point` (coordenadas en claro, si la API las recibe); `recipient_name_ciphertext` (siempre `NULL`: la API rechaza el nombre) | Borrar el **objeto** de la foto en Blob, porque el contenido personal vive ahí. La fila se conserva como constancia de que hubo evidencia, con su huella SHA-256. **[PENDIENTE: la app del repartidor no envía coordenadas, pero la API las acepta y quedarían en claro en una fila inalterable. Propuesta técnica: dejar de aceptarlas o cifrarlas.]** |
+| `custody.proofs` | `object_key` (ruta de la foto), `created_by`, `captured_at`; `captured_point` (siempre `NULL`: la API rechaza las coordenadas); `recipient_name_ciphertext` (siempre `NULL`: la API rechaza el nombre) | Borrar el **objeto** de la foto en Blob, porque el contenido personal vive ahí. La fila se conserva como constancia de que hubo evidencia, con su huella SHA-256. **Decidido (PROOF-LOCATION-REJECTED-2026-12-26, X18):** la API rechaza `lat` y `lng` al finalizar la foto (409 `INVALID_REQUEST`) y la columna queda vacía; la app del repartidor nunca las envió |
 | `platform.audit_logs` | `actor_id`, `request_id` (identificador de traza) y una carga filtrada sin datos de contacto | Seudonimizar a la persona en `identity.users` |
 
 Borrar o corregir una fila de estas tablas como migrador cambia una regla obligatoria del sistema (AI-01 §4, regla 13).
@@ -222,7 +222,10 @@ Cada punto necesita su propia tarea y, cuando cambie contratos o invariantes, su
 5. La purga de `organizations.pending_memberships` y de `drivers.recipient_call_requests`.
 6. Baja de usuario y de repartidor, con seudonimización de `identity_subject` y borrado del celular.
 7. Herramientas ARCO para buscar, exportar, rectificar y cancelar por titular, con auditoría.
-8. Decidir sobre `custody.proofs.captured_point` y sobre la huella sin llave de la cotización.
+8. `custody.proofs.captured_point` y la huella sin llave de la cotización: ambos decididos. La API rechaza las
+   coordenadas de la foto y la columna queda siempre vacía (PROOF-LOCATION-REJECTED-2026-12-26, X18). La huella de
+   `pricing.quotes` se reemplaza cuando se borra el contacto de la cotización (X13, RETENTION-DELETIONS-2026-12-26); en
+   curso: AI-08 OPS-006.
 9. Confirmar o configurar la retención de Twilio, y la de Meta y Google si se habilitan.
 10. Confirmar que Azure no registra rutas `/track/…` ni IP de visitantes.
 

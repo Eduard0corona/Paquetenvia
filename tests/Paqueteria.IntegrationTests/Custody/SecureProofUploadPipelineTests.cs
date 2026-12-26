@@ -103,8 +103,6 @@ public sealed class SecureProofUploadPipelineTests :
             "DELIVERY_PHOTO",
             sha,
             DateTimeOffset.UtcNow.AddMinutes(-1),
-            24.8,
-            -107.4,
             null,
             "secure-proof-pipeline");
         await using (var scope = apiProvider.CreateAsyncScope())

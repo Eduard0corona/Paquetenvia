@@ -23,6 +23,10 @@ public sealed record ProofUploadSessionResult(
     DateTimeOffset ExpiresAt,
     string Status);
 
+/// <summary>
+/// POD-001 finalization. PROOF-LOCATION-REJECTED-2026-12-26: it carries no capture location; finalizeProof refuses a
+/// number in <c>lat</c> or <c>lng</c> before this command exists, and <c>custody.proofs.captured_point</c> is always NULL.
+/// </summary>
 public sealed record FinalizeProofCommand(
     Guid ActorId,
     Guid OrganizationId,
@@ -33,8 +37,6 @@ public sealed record FinalizeProofCommand(
     string ProofType,
     byte[] Sha256,
     DateTimeOffset CapturedAt,
-    double? Latitude,
-    double? Longitude,
     string? RecipientName,
     string? RequestId);
 
@@ -47,8 +49,6 @@ public sealed record ProofResult(
     long SizeBytes,
     string Sha256,
     DateTimeOffset CapturedAt,
-    double? Latitude,
-    double? Longitude,
     DateTimeOffset CreatedAt);
 
 public interface IProofUploadSessionService

@@ -179,14 +179,6 @@ public static class ProofCapturedAtPolicy
     }
 }
 
-public static class ProofLocationPolicy
-{
-    public static bool IsValid(double? latitude, double? longitude) =>
-        (latitude is null) == (longitude is null) &&
-        latitude is not (< -90 or > 90) &&
-        longitude is not (< -180 or > 180);
-}
-
 public static class ProofObjectKeys
 {
     public static string Quarantine(Guid ownerOrganizationId, Guid orderId, Guid sessionId) =>

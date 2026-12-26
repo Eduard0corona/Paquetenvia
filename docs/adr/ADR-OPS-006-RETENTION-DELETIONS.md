@@ -168,8 +168,9 @@ Restricciones que la solución debe respetar:
   las ubicaciones se ligan al `created_at` de la reserva, así que una reserva nueva crea ubicaciones nuevas. Desde #398
   (X17), `createLocation` también usa identificadores aleatorios ligados a su llave. El diseño sigue borrando por
   ubicación, y una ubicación borrada que se intentara volver a usar falla cerrada (503).
-- **`custody.proofs.captured_point`.** La API lo acepta aunque la app del repartidor no lo envía, y quedaría en claro en
-  una fila de solo inserción.
+- **`custody.proofs.captured_point` (corregido).** Desde PROOF-LOCATION-REJECTED-2026-12-26 (X18), la API rechaza `lat`
+  y `lng` al finalizar una foto con 409 `INVALID_REQUEST` y la columna queda siempre vacía, así que ninguna coordenada
+  llega a esa fila de solo inserción. La app del repartidor nunca las envió.
 - **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y
   `orders.package_items.description` pueden contener nombres; el filtro actúa por nombre de campo.
 - **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.

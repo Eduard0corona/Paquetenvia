@@ -112,7 +112,8 @@ nunca nombre ni dirección) y los puntos legales de `docs/development/ntf-recipi
 >   llamadas (VOICE-001). Lectores: `PostgreSqlDriverStopsQuery` y `VoicePhoneProtection`.
 > - El rol VIEWER ve las coordenadas redondeadas a unos 1.1 km (D5-VIEWER-LOCATION-PRECISION-2026-09-27).
 > - `FinalizeProofRequest.recipient_name` se rechaza con `PII_PROTECTION_UNAVAILABLE`. La app del repartidor no manda
->   `lat`/`lng` al finalizar la foto; la API sí los acepta y los guardaría en claro en `custody.proofs.captured_point`.
+>   `lat`/`lng` al finalizar la foto, y desde PROOF-LOCATION-REJECTED-2026-12-26 la API los rechaza con
+>   `INVALID_REQUEST`: `custody.proofs.captured_point` queda siempre vacío.
 > - La app reduce la foto en el teléfono antes de calcular su huella y guardarla: un JPEG de máximo 1600 px por lado,
 >   calidad 80 %, sin EXIF, GPS, XMP, perfil ICC ni comentarios. La evidencia guardada es esa foto reducida; el archivo
 >   original no se guarda ni se envía (`apps/web/src/driver/proofs/proof-photo-reduce.ts`,
