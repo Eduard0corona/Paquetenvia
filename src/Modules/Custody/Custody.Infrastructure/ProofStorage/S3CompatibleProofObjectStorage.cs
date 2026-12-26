@@ -156,7 +156,8 @@ public sealed class S3CompatibleProofObjectStorage : IProofObjectStorage, IDispo
                 Prefix = options.QuarantinePrefix,
                 ContinuationToken = continuationToken,
             }, cancellationToken);
-            foreach (var item in response.S3Objects)
+            // AWSSDK.S3 4.x leaves S3Objects null when no key matches, as with an empty quarantine.
+            foreach (var item in response.S3Objects ?? [])
             {
                 var descriptor = await HeadAsync(item.Key, cancellationToken);
                 if (descriptor is not null)

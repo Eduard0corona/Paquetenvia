@@ -3,9 +3,6 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Amazon.Runtime;
-using Amazon.S3;
-using Amazon.S3.Model;
 using Custody.Application.ProofUploads;
 using Custody.Domain;
 using Custody.Infrastructure;
@@ -826,20 +823,12 @@ public sealed class SecureProofReplayAuthorizationTests :
 
     private async Task ClearQuarantineAsync()
     {
-        // The AWS SDK leaves S3Objects null for an empty prefix, and S3CompatibleProofObjectStorage.ListQuarantineAsync
-        // does not guard it, so the quarantine is listed here with the guard ListOrderObjectKeysAsync uses: a test that
-        // starts after another one emptied the quarantine must not depend on the order xUnit picks.
-        using var client = new AmazonS3Client(
-            new BasicAWSCredentials(MinioProofStorageFixture.AccessKey, MinioProofStorageFixture.SecretKey),
-            new AmazonS3Config { ServiceURL = minio.Endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" });
-        var listed = await client.ListObjectsV2Async(new ListObjectsV2Request
+        await foreach (var descriptor in minio.Storage.ListQuarantineAsync(default))
         {
-            BucketName = MinioProofStorageFixture.Bucket,
-            Prefix = "quarantine/",
-        });
-        foreach (var item in listed.S3Objects ?? [])
-        {
-            await minio.Storage.DeleteQuarantineAsync(item.Key, null, default);
+            await minio.Storage.DeleteQuarantineAsync(
+                descriptor.ObjectKey,
+                descriptor.VersionId,
+                default);
         }
     }
 
