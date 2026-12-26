@@ -163,10 +163,11 @@ Restricciones que la solución debe respetar:
 
 ## Riesgos residuales (fuera de este alcance)
 
-- **Ubicaciones reutilizadas.** El identificador de las ubicaciones de una cotización se deriva de la organización, la
-  llave de idempotencia y el rol. Si una llave se reutiliza después de la purga de 72 horas, la cotización nueva apunta
-  a las ubicaciones de la anterior. El owner lo decidirá como tarea aparte. Este diseño lo tolera: borra por ubicación,
-  y una ubicación borrada falla cerrada.
+- **Ubicaciones reutilizadas (corregido en #397).** Una llave reutilizada después de la purga de 72 horas hacía que la
+  cotización nueva apuntara a las ubicaciones de la anterior. #397 (X16, PRC-001-DEF-002) lo corrigió: las subllaves de
+  las ubicaciones se ligan al `created_at` de la reserva, así que una reserva nueva crea ubicaciones nuevas. Desde #398
+  (X17), `createLocation` también usa identificadores aleatorios ligados a su llave. El diseño sigue borrando por
+  ubicación, y una ubicación borrada que se intentara volver a usar falla cerrada (503).
 - **`custody.proofs.captured_point`.** La API lo acepta aunque la app del repartidor no lo envía, y quedaría en claro en
   una fila de solo inserción.
 - **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y

@@ -1011,7 +1011,9 @@ public sealed class PostgreSqlRecipientCallService(
             reader.GetGuid(2),
             reader.GetGuid(3),
             reader.IsDBNull(4) ? null : reader.GetFieldValue<byte[]>(4),
-            reader.GetString(5),
+            // RETENTION-DELETIONS-2026-12-26: an erased destination has neither phone nor key version, so the request
+            // is refused as RECIPIENT_PHONE_UNAVAILABLE.
+            reader.IsDBNull(5) ? null : reader.GetString(5),
             reader.IsDBNull(6) ? null : reader.GetFieldValue<byte[]>(6),
             reader.IsDBNull(7) ? null : reader.GetString(7));
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? null : state;
@@ -1197,7 +1199,7 @@ public sealed class PostgreSqlRecipientCallService(
         Guid LocationId,
         Guid LocationOwnerOrganizationId,
         byte[]? RecipientCiphertext,
-        string RecipientKeyVersion,
+        string? RecipientKeyVersion,
         byte[]? DriverCiphertext,
         string? DriverKeyVersion)
     {
@@ -1209,7 +1211,7 @@ public sealed class PostgreSqlRecipientCallService(
             LocationOwnerOrganizationId,
             LocationId,
             RecipientCiphertext!,
-            RecipientKeyVersion);
+            RecipientKeyVersion!);
 
         public override string ToString() => "RecipientCallState { [redacted] }";
     }

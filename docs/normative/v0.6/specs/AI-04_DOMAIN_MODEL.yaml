@@ -99,9 +99,7 @@ entities:
     - owner_org_id
     - city_id
     - point
-    - address_ciphertext
     - address_summary
-    - pii_key_version
     sensitive:
     - address
     - contact_name
@@ -119,8 +117,9 @@ entities:
       notice_email_ciphertext, notice_key_version and pii_key_version become null, address_summary becomes the fixed
       text «Dirección borrada», point moves to ST_PointOnSurface of its operating zone, else of its service area, and
       pii_erased_at records the time; city_id, service_area_id and operating_zone_id stay; an erased row never changes
-      again. address_ciphertext and pii_key_version stay required for every location that is not erased; AI-06 and the
-      required list above take that shape with the Locations lane step of AI-08 OPS-006
+      again. address_ciphertext and pii_key_version are required for every location that is not erased and null on an
+      erased one (AI-06 locations_pii_erased_check, installed by the Locations lane step
+      20261226000200_AddLocationPiiErasure of AI-08 OPS-006 part C)
   TariffRule:
     required:
     - id

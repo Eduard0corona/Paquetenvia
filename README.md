@@ -174,7 +174,7 @@ git diff --exit-code -- docs/normative/v0.6
 ```
 
 El validador debe terminar en `VALIDATION_OK` y el hash de AI-06 debe ser
-`61bb933752da93c6317ef642aedc18fc6a89eb639a5aef84795cb4299d535082`.
+`ef6957e9e26f92f0552c61a43dac9d98cf8f80ee375e2f0bba4678e119019ac4`.
 
 ## Contratos runtime ARC-002
 

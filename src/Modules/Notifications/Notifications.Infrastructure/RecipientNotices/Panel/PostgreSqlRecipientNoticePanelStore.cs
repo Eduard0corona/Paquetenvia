@@ -144,9 +144,12 @@ internal sealed class PostgreSqlRecipientNoticePanelStore(
                 """
                 SELECT l.id,l.pii_key_version,l.phone_ciphertext,l.email_ciphertext
                 FROM orders.orders o
-                LEFT JOIN locations.locations l ON l.id=o.destination_location_id AND l.owner_org_id=o.owner_org_id
+                LEFT JOIN locations.locations l
+                  ON l.id=o.destination_location_id AND l.owner_org_id=o.owner_org_id AND l.pii_erased_at IS NULL
                 WHERE o.id=@order_id AND o.owner_org_id=@owner_org_id
                 """);
+            // RETENTION-DELETIONS-2026-12-26: an erased destination has no contact left, so it reads as none and the
+            // press is the uniform RECIPIENT_CONTACT_UNAVAILABLE conflict.
             AddOrder(order, command.OrganizationId, command.OrderId);
             await using var reader = await order.ExecuteReaderAsync(token);
             if (!await reader.ReadAsync(token))

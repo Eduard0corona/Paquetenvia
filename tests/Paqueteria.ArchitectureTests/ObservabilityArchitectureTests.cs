@@ -30,6 +30,8 @@ public sealed partial class ObservabilityArchitectureTests
         // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the privacy.retention job and its steps.
         "src/BuildingBlocks/Paqueteria.Infrastructure/Privacy",
         "src/Modules/Incidents/Incidents.Infrastructure/Retention",
+        "src/Modules/Locations/Locations.Infrastructure/Retention",
+        "src/Modules/Pricing/Pricing.Infrastructure/Retention",
         "src/Paqueteria.Worker",
     ];
 

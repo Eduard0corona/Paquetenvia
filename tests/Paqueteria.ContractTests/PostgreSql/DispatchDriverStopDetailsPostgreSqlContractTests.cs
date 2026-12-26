@@ -177,6 +177,40 @@ public sealed partial class DispatchPostgreSqlContractTests
     }
 
     [PostgreSqlContractFact]
+    public async Task An_erased_stop_location_keeps_its_fixed_summary_and_is_never_handed_to_the_reader()
+    {
+        // RETENTION-DELETIONS-2026-12-26: a stuck order whose pickup location was erased is assigned again.
+        await using var scenario = await DispatchScenario.CreateAsync(fixture);
+        var zone = await CreateZoneAsync(scenario, "Centro");
+        try
+        {
+            await scenario.ExecuteAdminAsync(
+                "UPDATE locations.locations SET operating_zone_id=@zone WHERE id=@origin;",
+                P("zone", zone.ZoneId),
+                P("origin", scenario.OriginLocationId));
+            await CreateAssignmentService(fixture.AppDataSource)
+                .CreateOwnDriverAssignmentAsync(Command(scenario), default);
+            await scenario.ExecuteAdminAsync(SyntheticLocationErasure.Sql, SyntheticLocationErasure.Location(scenario.OriginLocationId));
+            var reader = new RecordingStopLocationReader();
+            var query = CreateStopsQuery(fixture.AppDataSource, reader);
+
+            var stop = await SingleStopAsync(query, scenario);
+            Assert.Equal("PICKUP", stop.StopType);
+            Assert.False(stop.DetailsAvailable);
+            Assert.Null(stop.Navigation);
+            Assert.Null(stop.ContactShortName);
+            Assert.Null(stop.ContactFullName);
+            Assert.Equal("Centro", stop.ZoneName);
+            Assert.Equal(SyntheticLocationErasure.ErasedSummary, stop.AddressSummary);
+            Assert.Empty(reader.TakeLocationIds());
+        }
+        finally
+        {
+            await DeleteZoneAsync(scenario, zone);
+        }
+    }
+
+    [PostgreSqlContractFact]
     public async Task A_stop_whose_details_cannot_be_read_is_still_listed_without_them()
     {
         await using var scenario = await DispatchScenario.CreateAsync(fixture);

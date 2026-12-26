@@ -747,6 +747,9 @@ public sealed class DatabaseBaselineAssertions
             await AssertInPersonDriverDocumentsAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
+            await AssertLocationPiiErasureAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
+            checks++;
+
             await AssertLifecycleExecutorBoundaryAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
@@ -1386,6 +1389,120 @@ public sealed class DatabaseBaselineAssertions
         {
             violations.Add(
                 "drivers.driver_documents in-person columns or checks differ from the DRV-DOC-001-IN-PERSON-2026-11-02 contract (AI-06).");
+        }
+    }
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part C; AI-06 declared contract): the Locations lane step that makes
+    /// the address and its key version of <c>locations.locations</c> nullable and adds the erasure time, its check and the
+    /// index of the rows not erased. AI-06 carries the same DDL on fresh installations.
+    /// </summary>
+    public const string LocationPiiErasureMigrationId = "20261226000200_AddLocationPiiErasure";
+
+    /// <summary>The address, the erasure time and the key version as <c>name:type:nullable:default</c>, ordered by name.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureColumns { get; } = Array.AsReadOnly(new[]
+    {
+        "address_ciphertext:bytea:YES:",
+        "pii_erased_at:timestamp with time zone:YES:",
+        "pii_key_version:text:YES:",
+    });
+
+    /// <summary>The shape before the step: the address and its key version required and no erasure time.</summary>
+    public static IReadOnlyList<string> PreLocationPiiErasureColumns { get; } = Array.AsReadOnly(new[]
+    {
+        "address_ciphertext:bytea:NO:",
+        "pii_key_version:text:NO:",
+    });
+
+    /// <summary>The erasure check as <c>name:pg_get_constraintdef:validated</c>.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureChecks { get; } = Array.AsReadOnly(new[]
+    {
+        "locations_pii_erased_check:CHECK ((((pii_erased_at IS NULL) AND (address_ciphertext IS NOT NULL) AND (pii_key_version IS NOT NULL)) OR ((pii_erased_at IS NOT NULL) AND (address_ciphertext IS NULL) AND (pii_key_version IS NULL) AND (contact_name_ciphertext IS NULL) AND (phone_ciphertext IS NULL) AND (email_ciphertext IS NULL) AND (notice_phone_ciphertext IS NULL) AND (notice_email_ciphertext IS NULL) AND (notice_key_version IS NULL)))):true",
+    });
+
+    /// <summary>The index of the rows not erased as <c>pg_get_indexdef:valid</c>.</summary>
+    public static IReadOnlyList<string> LocationPiiErasureIndexes { get; } = Array.AsReadOnly(new[]
+    {
+        "CREATE INDEX locations_owner_unerased_idx ON locations.locations USING btree (owner_org_id, created_at) WHERE (pii_erased_at IS NULL):true",
+    });
+
+    /// <summary>
+    /// RETENTION-DELETIONS-2026-12-26: <c>locations.locations</c> carries <see cref="LocationPiiErasureColumns"/>,
+    /// <see cref="LocationPiiErasureChecks"/> and <see cref="LocationPiiErasureIndexes"/> exactly. Recorded history decides,
+    /// as for the recipient contact columns: on a fresh baseline (no Locations lane history yet) and once
+    /// <see cref="LocationPiiErasureMigrationId"/> is recorded they must be present; while the Locations lane has not
+    /// recorded that step they must be either exactly present or exactly the earlier shape
+    /// (<see cref="PreLocationPiiErasureColumns"/>, no check, no index), never partial or different. The table keeps its
+    /// FORCE RLS policy and runtime privileges, checked elsewhere.
+    /// </summary>
+    private static async Task AssertLocationPiiErasureAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ICollection<string> violations,
+        CancellationToken cancellationToken)
+    {
+        var required = await ScalarAsync<bool>(
+            connection,
+            transaction,
+            """
+            SELECT pg_catalog.to_regclass('platform.__ef_migrations_history_locations') IS NULL
+            """,
+            cancellationToken).ConfigureAwait(false);
+        if (!required)
+        {
+            required = await ScalarAsync<bool>(
+                connection,
+                transaction,
+                """
+                SELECT EXISTS (
+                  SELECT 1 FROM platform.__ef_migrations_history_locations WHERE "MigrationId"=@migration_id)
+                """,
+                cancellationToken,
+                new NpgsqlParameter<string>("migration_id", LocationPiiErasureMigrationId)).ConfigureAwait(false);
+        }
+
+        var columns = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT column_name || ':' || data_type || ':' || is_nullable || ':' || COALESCE(column_default,'')
+            FROM information_schema.columns
+            WHERE table_schema='locations' AND table_name='locations'
+              AND column_name IN ('address_ciphertext','pii_erased_at','pii_key_version')
+            ORDER BY column_name
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var checks = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT conname || ':' || pg_catalog.pg_get_constraintdef(oid) || ':' || convalidated::text
+            FROM pg_catalog.pg_constraint
+            WHERE conrelid=pg_catalog.to_regclass('locations.locations') AND contype='c'
+              AND conname='locations_pii_erased_check'
+            ORDER BY conname
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var indexes = await ListAsync(
+            connection,
+            transaction,
+            """
+            SELECT pg_catalog.pg_get_indexdef(i.indexrelid) || ':' || i.indisvalid::text
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
+            WHERE i.indrelid=pg_catalog.to_regclass('locations.locations') AND c.relname='locations_owner_unerased_idx'
+            ORDER BY 1
+            """,
+            cancellationToken).ConfigureAwait(false);
+        var exact = columns.SequenceEqual(LocationPiiErasureColumns, StringComparer.Ordinal) &&
+            checks.SequenceEqual(LocationPiiErasureChecks, StringComparer.Ordinal) &&
+            indexes.SequenceEqual(LocationPiiErasureIndexes, StringComparer.Ordinal);
+        var earlier = columns.SequenceEqual(PreLocationPiiErasureColumns, StringComparer.Ordinal) &&
+            checks.Count == 0 && indexes.Count == 0;
+        if (required ? !exact : !(exact || earlier))
+        {
+            violations.Add(
+                "locations.locations erasure columns, check or index differ from the RETENTION-DELETIONS-2026-12-26 contract (AI-06).");
         }
     }
 

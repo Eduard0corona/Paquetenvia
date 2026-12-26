@@ -15,7 +15,10 @@ namespace Paqueteria.ContractTests.PostgreSql;
 /// the Locations lane step <c>20261020000100_AddRecipientNoticeContact</c> adopts the AI-06 columns and checks on a
 /// fresh installation and creates them on one whose baseline predates them (no row rewritten); it is idempotent,
 /// refuses drift, and its rollback refuses while any of the four columns holds a value; Up, Down and Up again leave the
-/// same catalog, and the baseline assertions accept each state the recorded history allows.
+/// same catalog, and the baseline assertions accept each state the recorded history allows. Since
+/// RETENTION-DELETIONS-2026-12-26 the lane's latest step is <c>20261226000200_AddLocationPiiErasure</c>, whose check
+/// names these columns, so a rollback of this step first rolls that one back, in the same transaction, as EF Core's
+/// migrator would.
 /// </summary>
 [Collection(PostgreSqlContractCollection.Name)]
 [Trait("Category", "PostgreSqlContract")]
@@ -24,13 +27,13 @@ public sealed class RecipientNoticeContactMigrationPostgreSqlContractTests(Postg
     private const string Module = "Locations";
 
     private static readonly string[] FullHistory =
-        [AdoptCanonicalLocationsBaseline.MigrationId, AddRecipientNoticeContact.MigrationId];
+        [AdoptCanonicalLocationsBaseline.MigrationId, AddRecipientNoticeContact.MigrationId, AddLocationPiiErasure.MigrationId];
 
     [PostgreSqlContractFact]
-    public async Task The_shared_fixture_carries_the_recipient_contact_as_the_latest_locations_migration()
+    public async Task The_shared_fixture_carries_the_recipient_contact_before_the_latest_locations_migration()
     {
         var verified = Assert.Single(ModuleMigrationCoordinator.VerifySources(), state => state.Module == Module);
-        Assert.Equal(AddRecipientNoticeContact.MigrationId, verified.MigrationId);
+        Assert.Equal(AddLocationPiiErasure.MigrationId, verified.MigrationId);
         var applied = Assert.Single(
             await new ModuleMigrationCoordinator().AssertAsync(fixture.DeploymentConnectionString, CancellationToken.None),
             state => state.Module == Module);
@@ -78,7 +81,9 @@ public sealed class RecipientNoticeContactMigrationPostgreSqlContractTests(Postg
                 connectionString,
                 "ALTER TABLE locations.locations DROP CONSTRAINT locations_notice_email_check, DROP COLUMN email_ciphertext;",
                 "locations.locations recipient contact columns are partially present",
-                "ALTER TABLE locations.locations ADD COLUMN email_ciphertext bytea, ADD CONSTRAINT locations_notice_email_check CHECK (notice_email_ciphertext IS NULL OR email_ciphertext IS NOT NULL);");
+                // Dropping the column also dropped the OPS-006 erasure check that names it; the repair restores both.
+                "ALTER TABLE locations.locations ADD COLUMN email_ciphertext bytea, ADD CONSTRAINT locations_notice_email_check CHECK (notice_email_ciphertext IS NULL OR email_ciphertext IS NOT NULL);" +
+                ErasureCheckRepair);
             await ExpectUpRefusalAsync(
                 connectionString,
                 "ALTER TABLE locations.locations ALTER COLUMN notice_key_version TYPE varchar(200);",
@@ -158,6 +163,16 @@ public sealed class RecipientNoticeContactMigrationPostgreSqlContractTests(Postg
         }
     }
 
+    /// <summary>The OPS-006 erasure check, as AI-06 declares it.</summary>
+    private const string ErasureCheckRepair =
+        """
+        ALTER TABLE locations.locations ADD CONSTRAINT locations_pii_erased_check CHECK (
+          (pii_erased_at IS NULL AND address_ciphertext IS NOT NULL AND pii_key_version IS NOT NULL)
+          OR (pii_erased_at IS NOT NULL AND address_ciphertext IS NULL AND pii_key_version IS NULL
+            AND contact_name_ciphertext IS NULL AND phone_ciphertext IS NULL AND email_ciphertext IS NULL
+            AND notice_phone_ciphertext IS NULL AND notice_email_ciphertext IS NULL AND notice_key_version IS NULL));
+        """;
+
     private static async Task ExpectUpRefusalAsync(string connectionString, string drift, string message, string repair)
     {
         await ExecuteAsync(connectionString, drift);
@@ -228,9 +243,10 @@ public sealed class RecipientNoticeContactMigrationPostgreSqlContractTests(Postg
     }
 
     /// <summary>
-    /// Rolls the step back exactly as EF Core's migrator does, as <c>paqueteria_migrator</c>: its Down operations through
-    /// the provider's SQL generator and the removal of its history row, in one transaction. The pre-EF-format GEO-001
-    /// adoption identifier cannot be named as a migrator target (the IncidentsLaneMigrations precedent).
+    /// Rolls the step back exactly as EF Core's migrator does, as <c>paqueteria_migrator</c>: the Down operations of the
+    /// later erasure step and then of this one through the provider's SQL generator, and the removal of their history
+    /// rows, in one transaction. The pre-EF-format GEO-001 adoption identifier cannot be named as a migrator target (the
+    /// IncidentsLaneMigrations precedent).
     /// </summary>
     private static async Task RollBackToAdoptionAsync(string connectionString)
     {
@@ -251,14 +267,17 @@ public sealed class RecipientNoticeContactMigrationPostgreSqlContractTests(Postg
             .Options;
         await using var context = new LocationsDbContext(options, new TenantDatabaseExecutionState());
         var assembly = context.GetService<IMigrationsAssembly>();
-        var migration = assembly.CreateMigration(
-            assembly.Migrations[AddRecipientNoticeContact.MigrationId],
-            context.Database.ProviderName!);
-        var commands = context.GetService<IMigrationsSqlGenerator>().Generate(migration.DownOperations);
-        var history = context.GetService<IHistoryRepository>().GetDeleteScript(AddRecipientNoticeContact.MigrationId);
+        var scripts = new List<string>();
+        foreach (var migrationId in new[] { AddLocationPiiErasure.MigrationId, AddRecipientNoticeContact.MigrationId })
+        {
+            var migration = assembly.CreateMigration(assembly.Migrations[migrationId], context.Database.ProviderName!);
+            scripts.AddRange(context.GetService<IMigrationsSqlGenerator>().Generate(migration.DownOperations)
+                .Select(command => command.CommandText));
+            scripts.Add(context.GetService<IHistoryRepository>().GetDeleteScript(migrationId));
+        }
 
         await using var transaction = await connection.BeginTransactionAsync();
-        foreach (var sql in commands.Select(command => command.CommandText).Append(history))
+        foreach (var sql in scripts)
         {
             await using var command = new NpgsqlCommand(sql, connection, transaction);
             await command.ExecuteNonQueryAsync();

@@ -4,8 +4,9 @@ Decisión: `RETENTION-DELETIONS-2026-12-26` (aviso de privacidad aprobado, §7).
 [`docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`](../adr/ADR-OPS-006-RETENTION-DELETIONS.md). Ítem de backlog: OPS-006
 (AI-08). Contrato de runtime: AI-24 `privacy_retention`.
 
-Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y el primer paso (descripciones de
-incidencias). Las direcciones y contactos, la huella de la cotización y las fotos llegan en PRs posteriores.
+Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y tres pasos: las descripciones
+de incidencias (parte B), y las direcciones y contactos y la huella de la cotización (parte C). Las fotos llegan en un
+PR posterior.
 
 ## Qué hace
 
@@ -15,11 +16,19 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 
 | Paso | Regla | Plazo | Qué borra |
 | --- | --- | --- | --- |
-| `incidents_descriptions` | `INCIDENT_CLOSED` | 90 días desde `resolved_at` | `description_ciphertext` y `pii_key_version` de las incidencias `RESOLVED`/`REJECTED` |
+| `incidents_descriptions` (orden 10) | `INCIDENT_CLOSED` | 90 días desde `resolved_at` | `description_ciphertext` y `pii_key_version` de las incidencias `RESOLVED`/`REJECTED` |
+| `locations_contacts` (orden 20) | `SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` | 90 días desde el reloj de contacto de cada orden, el `created_at` de una cotización sin orden o el de una ubicación sin referencias | dirección, nombre, teléfono, correo, copias del aviso y versiones de llave de la ubicación |
+| `pricing_quote_fingerprints` (orden 30) | la del registro de la cotización | cuando sus dos ubicaciones ya están borradas | `pricing.quotes.input_hash` (32 bytes en cero) |
 
-Retenciones (X6): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
-descripciones de sus incidencias. La retención solo retrasa: cuando termina, el siguiente ciclo borra lo que ya cumplió
-su plazo, sin sumar días.
+Reloj de contacto de una orden (X5, "Cuando ya no cambia"): el mayor de `updated_at`, `finalized_at` y las fechas de
+creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`) si está en `CLAIM_RESOLVED`, `RETURNED`,
+`CANCELLED`, o `CLOSED` con `finalized_at`; si no, cuenta como `NO_ACTIVITY` (X6: las órdenes atoradas también se borran
+a los 90 días). El SQL compartido está en `PrivacyRetentionClockSql`.
+
+Retenciones (X4): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
+descripciones de sus incidencias y de sus ubicaciones. La retención solo retrasa: cuando termina, el siguiente ciclo
+borra lo que ya cumplió su plazo, sin sumar días. Resolver la reclamación o la incidencia cambia la orden, así que el
+reloj de contacto avanza con ella.
 
 ## Flujo
 
@@ -38,13 +47,41 @@ su plazo, sin sumar días.
      `privacy.retention.incident_descriptions_erased`, entidad `order`, sin actor, con `decision`, `decision_date`,
      `rule`, `term_days`, `clock_at` (la `resolved_at` más reciente del lote), `erased: ["INCIDENT_DESCRIPTION"]` e
      `incident_count`. Sin datos personales.
-5. Un paso que falla en una organización se cuenta (solo el tipo de excepción) y el ciclo sigue con las demás.
+5. Paso `locations_contacts`, por lote de ubicaciones de la organización (`BatchSize`):
+   - una ubicación sin borrar vence cuando todos los registros que la usan (sus órdenes, contando las ubicaciones de la
+     cotización de cada orden, y las cotizaciones que nunca fueron orden) vencieron y ninguno está retenido, o cuando
+     nada la usa y tiene 90 días o más (las que guarda `createLocation`, con id aleatorio desde X17). Su regla es
+     `SHIPMENT_ENDED` si todas sus órdenes terminaron, `NO_ACTIVITY` si alguna no, `UNUSED_QUOTE` si solo la usan
+     cotizaciones sin orden y `UNREFERENCED_LOCATION` si nada la usa; su reloj es el mayor de esos registros;
+   - toma `FOR SHARE` sobre las cotizaciones y luego sobre las órdenes que usan las ubicaciones del lote, cada una en su
+     propia sentencia (`createOrder` toma su cotización `FOR UPDATE` y una transición ORD-002 su orden), y después
+     `FOR UPDATE` sobre las ubicaciones en orden de id;
+   - pone en `NULL` los ocho valores de contacto y llaves, deja `address_summary` en «Dirección borrada» (X15), mueve
+     `point` a `ST_PointOnSurface` de la zona o, si no hay, del área de servicio (X7) y escribe `pii_erased_at`; ciudad,
+     área y zona no cambian. Revisa de nuevo el plazo, las retenciones y que la fila siga sin borrar;
+   - escribe una fila de auditoría por orden, cotización o ubicación sin referencias que perdió una ubicación, en la
+     misma transacción: acción `privacy.retention.contact_erased`, entidad `order`, `quote` o `location`, con la regla y
+     el reloj de ese registro, `erased` (`ORIGIN_CONTACT`, `DESTINATION_CONTACT` o `LOCATION_CONTACT`) y
+     `location_count`;
+   - una ubicación vencida sin zona ni área no se borra: cuenta como `skipped` y el ciclo termina como fallo
+     (`PRIVACY_RETENTION_RECORDS_SKIPPED: n`), también en modo conteo.
+6. Paso `pricing_quote_fingerprints`, por lote de cotizaciones: una cotización con su origen y su destino ya borrados
+   pierde `input_hash` (X13). Bloquea las cotizaciones `FOR UPDATE` y sus órdenes `FOR SHARE`, cuenta bajo la regla de su
+   orden (o `UNUSED_QUOTE`) y no escribe auditoría propia: la fila `contact_erased` de esa orden o cotización ya la cubre.
+   Corre después de `locations_contacts`, así que en el mismo ciclo.
+7. Un paso que falla en una organización se cuenta (solo el tipo de excepción) y el ciclo sigue con las demás.
 
 Volver a ejecutarlo no cambia nada: el `WHERE` ya no encuentra filas y no se escribe auditoría.
 
 Carrera aceptada: una incidencia abierta mientras un lote está en curso no lo detiene, porque ambas transacciones toman
-`FOR SHARE` sobre la orden. El lote solo borra descripciones que ya cumplieron 90 días; la incidencia nueva detiene los
-lotes siguientes.
+`FOR SHARE` sobre la orden. El lote solo borra descripciones o ubicaciones que ya cumplieron 90 días; la incidencia
+nueva detiene los lotes siguientes.
+
+Lecturas de una ubicación borrada: las paradas del repartidor la listan con el texto fijo y sin detalles (nunca se
+manda al lector de PII); el panel de avisos y la llamada enmascarada la tratan como sin contacto; la lista y la
+reproducción de `createLocation` devuelven el texto fijo y el punto de la zona; reanudar una reserva de cotización que
+apunte a una ubicación borrada falla cerrada (503), aunque con X16 no ocurre: las reservas vencen mucho antes de 90
+días.
 
 ## Configuración
 
@@ -87,6 +124,22 @@ Migración del lane Organizations `20261226000100_AddPrivacyRetentionDiscovery`:
 42-44; `DatabaseBaselineAssertions`, `validate_contracts.py` y el mapa E-002 (`_PLUS_PRIVRETENTION`) exigen la misma
 frontera. El paso de incidencias no cambia el esquema: ambas columnas ya admiten `NULL`.
 
+Migración del lane Locations `20261226000200_AddLocationPiiErasure` (el bloque de AI-06, byte por byte):
+
+- `address_ciphertext` y `pii_key_version` dejan de ser `NOT NULL`; se añaden `pii_erased_at timestamptz`, el check
+  `locations_pii_erased_check` (sin borrar: dirección y versión de llave presentes; borrada: ningún valor de contacto
+  ni versión de llave) y el índice parcial `locations_owner_unerased_idx (owner_org_id, created_at) WHERE pii_erased_at
+  IS NULL`;
+- en una base nueva adopta la forma de AI-06; en una anterior la crea sin reescribir filas; si encuentra la forma a
+  medias o distinta, falla sin escribir nada;
+- `Down` se niega mientras haya una ubicación borrada (`OPS006_LOCATION_ERASURE_DOWNGRADE_BLOCKED_DATA_PRESENT`): una
+  dirección borrada no puede volver a ser obligatoria.
+
+`DatabaseBaselineAssertions` exige la forma exacta cuando el lane registró el paso (o en una base sin historial) y acepta
+la anterior mientras no lo haya registrado. Ningún rol ni permiso cambia: el Worker ya tiene `UPDATE` en
+`locations.locations` y `pricing.quotes`, siempre bajo FORCE RLS. El pool del Worker gana el plugin NetTopologySuite para
+el `LocationsDbContext`.
+
 Azure: el puente E-002 del lane Organizations comprueba `SET` y concede `CREATE` temporal en `security` a los dos
 ejecutores del lane (registro y retención) solo mientras el lane está pendiente. En una base del piloto anterior a este
 cambio, un administrador crea antes `paqueteria_retention_executor NOLOGIN BYPASSRLS` con `SET` para el rol de
@@ -98,15 +151,25 @@ sin escribir nada.
 1. `PrivacyRetention:Enabled=false` (o `DryRun=true`) y reiniciar el Worker.
 2. Si la base debe dejar de exponer el descubrimiento, con la credencial de despliegue:
    `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM paqueteria_worker;`
-3. Lo borrado no se recupera; las filas de auditoría son append-only.
+3. Lo borrado no se recupera; las filas de auditoría son append-only. Por eso el `Down` del paso del lane Locations se
+   niega cuando ya hay ubicaciones borradas: se apaga el job, no se revierte la migración.
 
 ## Pruebas
 
 - `Paqueteria.UnitTests`: `PrivacyRetentionTests` (plazos, paginación y orden de PostgreSQL, pasos en orden, fallos
   por paso, validación de resultados y del modo conteo, opciones, composición del Worker, resultados del job y
-  métricas, carga de auditoría que pasa intacta por el redactor y SQL del paso de incidencias).
+  métricas, carga de auditoría que pasa intacta por el redactor, SQL compartido del reloj y SQL de los tres pasos).
 - `Paqueteria.ContractTests`: `PrivacyRetentionPostgreSqlContractTests` (catálogo y ACL de la función, solo el Worker
   la ejecuta, orden y cursor, límites; down/up del lane en una base aislada; health check; paso de incidencias con
   89/90/91 días, conteo sin escrituras, una auditoría por orden, idempotencia, retenciones y su fin, aislamiento de
   tenant y de operador, lotes con tope, rollback si falla la auditoría y el ciclo en modo conteo) y las pruebas de
   despliegue E-002 del lane Organizations (`DatabaseBaselineDeploymentContractTests`).
+- `Paqueteria.ContractTests`, parte C: `PrivacyRetentionLocationsPostgreSqlContractTests` (89/90/91 días para órdenes,
+  cotizaciones sin orden y ubicaciones sin referencias; punto en la zona o en el área; auditoría por orden, cotización y
+  ubicación; retenciones, ubicación compartida y fin de la retención; aislamiento de tenant y de operador; omitidas sin
+  zona ni área; lotes con tope y dos corridas concurrentes; rollback si falla la auditoría; huella de la cotización);
+  `LocationPiiErasureMigrationPostgreSqlContractTests` (up/down/up, deriva, check, rollback bloqueado con una ubicación
+  borrada) y las lecturas de una ubicación borrada (paradas, panel de avisos, llamada enmascarada, reanudar una
+  cotización).
+- `Paqueteria.ArchitectureTests`: `LocationPiiErasureArchitectureTests` (AI-06 byte por byte, aserciones de base, AI-04,
+  coordinador de migraciones y que solo el paso escribe `UPDATE locations.locations`).
