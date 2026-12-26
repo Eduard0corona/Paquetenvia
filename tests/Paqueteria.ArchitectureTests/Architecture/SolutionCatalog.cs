@@ -305,6 +305,8 @@ internal static class SolutionCatalog
             "Notifications.Infrastructure",
             "Dispatch.Infrastructure",
             "Locations.Infrastructure",
+            // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the incidents_descriptions retention step.
+            "Incidents.Infrastructure",
         ]);
 
     internal static IReadOnlyList<ProjectComponent> All { get; } =

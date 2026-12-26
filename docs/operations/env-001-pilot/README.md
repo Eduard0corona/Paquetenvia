@@ -140,6 +140,14 @@ Otherwise the deploy job stops before logging in to Azure.
   `E002_ROUTINE_MAP_STATE_UNRESOLVED`, as before this change (the pilot database has not been deployed). The role is
   never granted to the API, the Worker, the realtime login or an operator login. Its webhooks stay off (uniform 404)
   until the gate-closing change.
+- RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): on a pilot database whose baseline predates the retention executor,
+  the Organizations lane `20261226000100_AddPrivacyRetentionDiscovery` stops in its E-002 bridge with
+  `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles=paqueteria_retention_executor; STOP_FOR_CONTRACT_REVIEW` until an Azure
+  administrator has created `paqueteria_retention_executor NOLOGIN BYPASSRLS` with SET for the deployment role (like
+  the auto-close executor); nothing is written before that check. On a clean baseline AI-18 creates the role. The role
+  is never granted to the API, the Worker, the realtime login or an operator login. The Worker job `privacy.retention`
+  stays off until `PrivacyRetention__Enabled=true` (a later change in `apps.bicep`, first in count-only mode); off, its
+  `privacy_retention` readiness check reports healthy without touching the database.
 - NTF-006 configuration (key names only; values come from Key Vault or the environment, never from this guide):
   `Messaging:WhatsApp:Webhook` (`Enabled`, `NumberSealer`, `AppSecret`, `PreviousAppSecret`, `VerifyToken`,
   `PreviousVerifyToken`, `PhoneNumberId`), `Messaging:Email:Events` (`Enabled`, `SourceResourceId`, `Secret`,

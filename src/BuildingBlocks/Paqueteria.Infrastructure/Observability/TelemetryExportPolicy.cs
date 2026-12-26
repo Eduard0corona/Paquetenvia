@@ -112,6 +112,9 @@ public static partial class TelemetryExportPolicy
         "stage",
         "publication_decision",
         "rejection_code",
+        // RETENTION-DELETIONS-2026-12-26: the fixed AI-24 step key and lower-case rule code of privacy.retention.records.
+        "step",
+        "rule",
         // ASP.NET Core meters: hosting, routing, diagnostics, rate limiting, SignalR connections, authentication,
         // authorization, Kestrel and the memory pool.
         "http.request.method",

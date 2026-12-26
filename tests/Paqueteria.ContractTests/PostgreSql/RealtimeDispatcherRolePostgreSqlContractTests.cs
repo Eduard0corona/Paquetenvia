@@ -129,6 +129,7 @@ public sealed class RealtimeDispatcherRolePostgreSqlContractTests(PostgreSqlCont
                      "SELECT security.purge_location_outbox(now(),now(),1,true)",
                      "SELECT security.finalize_expired_orders(1)",
                      "SELECT * FROM security.list_auto_close_owner_organizations(NULL,1)",
+                     "SELECT * FROM security.list_retention_organizations(NULL,1)",
                      "SELECT security.purge_expired_idempotency_keys(now(),1,true)",
                      "SELECT security.expire_proof_upload_sessions(1)",
                      "SELECT security.purge_bff_sessions(1)",
@@ -170,7 +171,7 @@ public sealed class RealtimeDispatcherRolePostgreSqlContractTests(PostgreSqlCont
                  {
                      "paqueteria_worker", "paqueteria_app", "paqueteria_migrator", "paqueteria_bootstrap",
                      "paqueteria_outbox_executor", "paqueteria_maintenance", "paqueteria_auto_close_executor",
-                     "paqueteria_notification_receipt_executor",
+                     "paqueteria_notification_receipt_executor", "paqueteria_retention_executor",
                  })
         {
             await using var transaction = await connection.BeginTransactionAsync();

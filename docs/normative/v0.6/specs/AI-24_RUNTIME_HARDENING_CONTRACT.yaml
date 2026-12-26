@@ -981,7 +981,8 @@ privacy_retention:
     dry_run: PrivacyRetention:DryRun, true by default; one switch for every step and for the quarantine rule
     interval: PrivacyRetention:PollIntervalSeconds, default 3600, 60..3600
     organization_page: PrivacyRetention:OrganizationPageSize, default 100, 1..1000 organizations per discovery call
-    batch: PrivacyRetention:BatchSize, default 200, 1..1000 rows per transaction (locations, quotes, incidents)
+    batch: PrivacyRetention:BatchSize, default 200, 1..1000 per transaction (locations, quotes, or the orders whose
+      incident descriptions are erased, so that one audit row covers each order)
     photo_batch: PrivacyRetention:PhotoBatchSize, default 20, 1..100 orders per photo batch
     batches_per_organization: PrivacyRetention:MaxBatchesPerOrganization, default 10, 1..100 per step and cycle
     switches: there is no switch per step; Enabled covers the job and the quarantine rule

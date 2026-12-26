@@ -17,7 +17,7 @@ Este ZIP completo es la única entrega que debe validarse. No mezclar archivos s
 ## Archivos críticos
 
 - `database/AI-06_SCHEMA.sql` SHA-256: `61bb933752da93c6317ef642aedc18fc6a89eb639a5aef84795cb4299d535082`
-- `database/AI-18_DATABASE_ROLE_MODEL.sql` SHA-256: `3f9d0c0efc6a84037424c5cd9e0b7ec5d5d96f090cc5dff9a0a2cda5837ccfcf`
+- `database/AI-18_DATABASE_ROLE_MODEL.sql` SHA-256: `d2cb9ae7d3fa6243e4b86cb7235ec2eaae194ac70a037ce3eecc9cb17bb819b2`
 
 El SQL canónico contiene:
 
@@ -57,7 +57,8 @@ almacén PostgreSQL de sesiones BFF (`BFF-SESSION-STORE-IMPLEMENTATION`: AI-06
 operador (`DSP-OPERATOR-OWNER-OUTBOX-DEFINER-2026-10-03`: AI-06 nota de política; AI-18
 `paqueteria_operator_outbox_executor`) y por el cierre automático de órdenes entregadas
 (`ORD-AUTO-CLOSE-2026-10-10`: AI-18 `paqueteria_auto_close_executor`) y por la credencial propia del tiempo real de
-la API (`RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12`: AI-18 `paqueteria_realtime`). AI-05 recibió además cambios aditivos de EXT-001, RTE-001,
+la API (`RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12`: AI-18 `paqueteria_realtime`) y por los borrados
+automáticos por plazo de retención (`RETENTION-DELETIONS-2026-12-26`: AI-18 `paqueteria_retention_executor`). AI-05 recibió además cambios aditivos de EXT-001, RTE-001,
 CSV-001, INC-001, FIN-001 y SET-001; ver `CHANGELOG.md` y `decision-log.md`.
 El identificador de bundle no se reemitió.
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## Borrado automático por plazo de retención, descubrimiento y descripciones de incidentes (RETENTION-DELETIONS-2026-12-26, parte B) — 2026-12-26
+
+- Misma decisión del project owner que la entrada siguiente (X3 y las rondas X4-X15); no hay pregunta nueva.
+- AI-18 declara `paqueteria_retention_executor NOLOGIN BYPASSRLS`, lo revoca de `paqueteria_app`, `paqueteria_worker` y
+  `paqueteria_realtime` y le concede solo `USAGE` en `organizations` y `SELECT (id)` en `organizations.organizations`;
+  añade las aserciones de despliegue 42 a 44. El paso del carril Organizations
+  `20261226000100_AddPrivacyRetentionDiscovery` instala `security.list_retention_organizations(uuid, integer)`, de ese
+  rol y ejecutable solo por `paqueteria_worker`: devuelve solo identificadores de organización. Su rollback borra solo
+  la función.
+- AI-03 §25.2 y `CANONICAL_SOURCE_OF_TRUTH.md` nombran el rol; `tools/validate_contracts.py` comprueba sus permisos
+  exactos.
+- AI-24 `privacy_retention.settings.batch`: para los incidentes, `BatchSize` cuenta las órdenes de cada transacción, para
+  que una sola línea de auditoría cubra cada orden.
+- El Worker gana el trabajo `privacy.retention` (apagado y en modo conteo por omisión) y su primer paso, las
+  descripciones de incidentes. Ningún ajuste del piloto cambia; las ubicaciones, la huella de la cotización y las fotos
+  llegan en las partes siguientes de AI-08 OPS-006.
+
 ## Borrado automático por plazo de retención, contratos (RETENTION-DELETIONS-2026-12-26) — 2026-12-26
 
 - Respuestas literales del project owner (X3 y las rondas de diseño X4-X7, X8-X11 y X12-X15, hechas y contestadas el

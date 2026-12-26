@@ -76,7 +76,8 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
                           paqueteria_lifecycle_executor, paqueteria_cleanup_executor,
                           paqueteria_registration_executor, paqueteria_session_executor,
                           paqueteria_master_data_executor, paqueteria_operator_outbox_executor,
-                          paqueteria_auto_close_executor, paqueteria_notification_receipt_executor
+                          paqueteria_auto_close_executor, paqueteria_notification_receipt_executor,
+                          paqueteria_retention_executor
                     TO {{_login}} WITH ADMIN TRUE, SET TRUE;
                     -- MDM-001 N2: the deployment principal administers the operator grantee (AI-18 revokes it from
                     -- the runtime roles) but can never use it, like a CREATEROLE creator's automatic grant.
@@ -325,6 +326,7 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
                 ("paqueteria_auto_close_executor", true),
                 ("paqueteria_realtime", false),
                 ("paqueteria_notification_receipt_executor", true),
+                ("paqueteria_retention_executor", true),
             ],
             E002Guards.CanonicalRoles);
         Assert.Equal(
@@ -332,12 +334,13 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
                 "paqueteria_bootstrap", "paqueteria_outbox_executor", "paqueteria_maintenance", "paqueteria_lifecycle_executor",
                 "paqueteria_cleanup_executor", "paqueteria_registration_executor", "paqueteria_session_executor",
                 "paqueteria_master_data_executor", "paqueteria_operator_outbox_executor", "paqueteria_auto_close_executor",
-                "paqueteria_notification_receipt_executor",
+                "paqueteria_notification_receipt_executor", "paqueteria_retention_executor",
             ],
             E002Guards.SpecializedOwners);
         Assert.Equal(
             ["paqueteria_master_data_executor", "paqueteria_master_data_loader", "paqueteria_operator_outbox_executor",
-             "paqueteria_auto_close_executor", "paqueteria_realtime", "paqueteria_notification_receipt_executor"],
+             "paqueteria_auto_close_executor", "paqueteria_realtime", "paqueteria_notification_receipt_executor",
+             "paqueteria_retention_executor"],
             E002Guards.LaneIntroducedRoles);
         Assert.Equal(
             Identity.Infrastructure.Persistence.Migrations.AddBffSessionStore.MigrationId,
@@ -552,6 +555,38 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_V1",
             E002RoutineMap.Name(E002RoutineMapState.Applied, true, true, true, true, true, true, true, true, true, true,
                 realtimeDispatcherApplied: true));
+
+        // RETENTION-DELETIONS-2026-12-26: one retention executor routine for the Worker only, on top of every other lane.
+        Assert.Equal(
+            Organizations.Infrastructure.Persistence.Migrations.AddPrivacyRetentionDiscovery.MigrationId,
+            E002PrivacyRetentionStateReader.MigrationId);
+        var allLanes = E002RoutineMap.Select(
+            E002RoutineMapState.Applied, true, true, true, true, true, true, true, true, true, true,
+            realtimeDispatcherApplied: true, recipientNoticeLaneApplied: true, recipientNoticeCountsApplied: true,
+            recipientNoticeReceiptsApplied: true);
+        var withRetention = E002RoutineMap.Select(
+            E002RoutineMapState.Applied, true, true, true, true, true, true, true, true, true, true,
+            realtimeDispatcherApplied: true, recipientNoticeLaneApplied: true, recipientNoticeCountsApplied: true,
+            recipientNoticeReceiptsApplied: true, privacyRetentionApplied: true);
+        // E002RoutineEntry compares its grantee list by reference, so the maps are compared by their text.
+        static string Text(E002RoutineEntry entry) => $"{entry.Signature}|{entry.Owner}|{string.Join(',', entry.Grantees)}";
+        var retention = Assert.Single(withRetention, entry => allLanes.All(other => other.Signature != entry.Signature));
+        Assert.Equal(
+            new E002RoutineEntry(
+                Organizations.Infrastructure.Persistence.Migrations.AddPrivacyRetentionDiscovery.FunctionSignature,
+                Organizations.Infrastructure.Persistence.Migrations.AddPrivacyRetentionDiscovery.ExecutorRole,
+                retention.Grantees),
+            retention);
+        Assert.Equal(["paqueteria_worker"], retention.Grantees);
+        Assert.Equal(allLanes.Count + 1, withRetention.Count);
+        Assert.Equal(
+            allLanes.Select(Text),
+            withRetention.Where(entry => entry.Signature != retention.Signature).Select(Text));
+        Assert.Equal(
+            "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
+            E002RoutineMap.Name(E002RoutineMapState.Applied, true, true, true, true, true, true, true, true, true, true,
+                realtimeDispatcherApplied: true, recipientNoticeLaneApplied: true, recipientNoticeCountsApplied: true,
+                recipientNoticeReceiptsApplied: true, privacyRetentionApplied: true));
     }
 
     [PostgreSqlContractFact]
@@ -649,10 +684,10 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
             Assert.Equal(
-                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1",
+                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
                 semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> CustodyLaneAsync() =>
@@ -733,10 +768,10 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
             Assert.Equal(
-                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1",
+                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
                 semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> IdentityLaneAsync() =>
@@ -825,10 +860,10 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
             Assert.Equal(
-                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1",
+                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
                 semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> PricingLaneAsync() =>
@@ -847,9 +882,11 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
         // Every other lane is applied by the privileged fixture principal; this contract is the REG-001 and REG-002
         // steps. Rewinding both leaves a populated installation whose registration executor was pre-provisioned
         // per E-002 and whose pending_memberships table the REG-002 lane adopts. The later POLICY-VERSIONS-PER-ORG
-        // step is rewound with them (its history row only; the columns stay for it to adopt again).
+        // step is rewound with them (its history row only; the columns stay for it to adopt again), and so is the
+        // RETENTION-DELETIONS-2026-12-26 step, so the bridge hands functions to both lane executors in one transaction.
         await coordinator.ApplyAsync(environment.AdminConnectionString, CancellationToken.None, azureOwnershipBridge: true);
         await environment.AdminExecuteAsync($"""
+            DROP FUNCTION {Organizations.Infrastructure.Persistence.Migrations.AddPrivacyRetentionDiscovery.FunctionSignature};
             DROP FUNCTION security.register_identity_subject(text,uuid);
             DROP FUNCTION security.create_self_service_organization(uuid,uuid,uuid,uuid,text,text,text,text);
             DROP FUNCTION security.list_own_organization_applications(uuid);
@@ -861,7 +898,8 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             DROP FUNCTION security.apply_pending_memberships(text,bytea[],integer[]);
             DELETE FROM platform."__ef_migrations_history_organizations"
               WHERE "MigrationId" IN ('{E002RegistrationStateReader.Reg001MigrationId}','{E002RegistrationStateReader.Reg002MigrationId}',
-                '{Organizations.Infrastructure.Persistence.Migrations.VersionDispatchPoliciesPerOrganization.MigrationId}');
+                '{Organizations.Infrastructure.Persistence.Migrations.VersionDispatchPoliciesPerOrganization.MigrationId}',
+                '{E002PrivacyRetentionStateReader.MigrationId}');
             """);
         Assert.Equal("PENDING", await OrganizationsLaneAsync());
         const string SecurityAclSql = "SELECT nspacl::text FROM pg_namespace WHERE nspname='security'";
@@ -903,8 +941,16 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
                 SELECT string_agg(pg_get_userbyid(proowner) || '|' || proacl::text, ';' ORDER BY proname)
                 FROM pg_proc WHERE proowner='paqueteria_registration_executor'::regrole
                 """));
+        Assert.Equal(
+            "paqueteria_retention_executor|{paqueteria_retention_executor=X/paqueteria_retention_executor,paqueteria_worker=X/paqueteria_retention_executor}",
+            await environment.TextAsync("""
+                SELECT string_agg(pg_get_userbyid(proowner) || '|' || proacl::text, ';' ORDER BY proname)
+                FROM pg_proc WHERE proowner='paqueteria_retention_executor'::regrole
+                """));
         Assert.False(await environment.ScalarAsync(
             "SELECT has_schema_privilege('paqueteria_registration_executor','security','CREATE')"));
+        Assert.False(await environment.ScalarAsync(
+            "SELECT has_schema_privilege('paqueteria_retention_executor','security','CREATE')"));
         Assert.Equal(securityAclBefore, await environment.TextAsync(SecurityAclSql));
 
         await using (var admin = new NpgsqlConnection(environment.AdminConnectionString))
@@ -918,10 +964,10 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
             Assert.Equal(
-                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1",
+                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
                 semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> OrganizationsLaneAsync() =>
@@ -1083,10 +1129,10 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
             // The Notifications lane also installed the D8 DISPATCH lane and the Custody OPS-003 lane is applied
             // too: two routines each, owner + Worker.
             Assert.Equal(
-                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1",
+                "ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1",
                 semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> OrdersLaneAsync() =>
@@ -1189,9 +1235,9 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
         {
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
-            Assert.EndsWith("_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1", semantic.RoutineMap, StringComparison.Ordinal);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.EndsWith("_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1", semantic.RoutineMap, StringComparison.Ordinal);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> DispatchLaneAsync() =>
@@ -1276,14 +1322,102 @@ public sealed class DatabaseBaselineDeploymentContractTests(PostgreSqlContractFi
         {
             await deployment.OpenAsync();
             var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
-            Assert.Equal("ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_V1", semantic.RoutineMap);
-            Assert.Equal(60, semantic.ControlledIdentities);
-            Assert.Equal(125, semantic.NormalizedExecuteRows);
+            Assert.Equal("ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1", semantic.RoutineMap);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
         }
 
         async Task<string> OrdersLaneAsync() =>
             (await coordinator.PlanAsync(environment.DeploymentConnectionString, CancellationToken.None))
                 .Single(state => state.Module == "Orders").Status;
+    }
+
+    [PostgreSqlContractFact]
+    public async Task Azure_ownership_bridge_applies_the_organizations_retention_step_as_non_superuser()
+    {
+        // RETENTION-DELETIONS-2026-12-26: the Organizations lane hands security.list_retention_organizations to the
+        // retention executor through the same E-002 transaction-scoped CREATE as its REG-001 and REG-002 steps.
+        await using var environment = await new AzureLikeEnvironment(fixture).InitializeAsync("bridgeretention");
+        var baseline = await new DatabaseBaselineVerifier().VerifyAsync();
+        await new DatabaseBaselineDeployer().ApplyAsync(baseline, environment.DeploymentConnectionString, ownershipBridge: Bridge);
+        var coordinator = new ModuleMigrationCoordinator();
+        await coordinator.ApplyAsync(environment.AdminConnectionString, CancellationToken.None, azureOwnershipBridge: true);
+        await environment.AdminExecuteAsync($"""
+            DROP FUNCTION {Organizations.Infrastructure.Persistence.Migrations.AddPrivacyRetentionDiscovery.FunctionSignature};
+            DELETE FROM platform."__ef_migrations_history_organizations"
+              WHERE "MigrationId"='{E002PrivacyRetentionStateReader.MigrationId}';
+            """);
+        Assert.Equal("PENDING", await OrganizationsLaneAsync());
+        const string MembershipSql = """
+            SELECT COALESCE(string_agg(pg_get_userbyid(member) || '>' || pg_get_userbyid(roleid) || ':' ||
+                admin_option || inherit_option || set_option, ',' ORDER BY member, roleid), '')
+            FROM pg_auth_members
+            WHERE roleid='paqueteria_retention_executor'::regrole OR member='paqueteria_retention_executor'::regrole
+            """;
+        var membershipsBefore = await environment.TextAsync(MembershipSql);
+        const string SecurityAclSql = "SELECT nspacl::text FROM pg_namespace WHERE nspname='security'";
+        var securityAclBefore = await environment.TextAsync(SecurityAclSql);
+
+        // Without the E-002 bridge the managed-service principal cannot hand the function to the executor.
+        var denied = FindPostgresException(await Assert.ThrowsAnyAsync<Exception>(() =>
+            coordinator.ApplyAsync(environment.DeploymentConnectionString, CancellationToken.None)));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+        Assert.Equal("PENDING", await OrganizationsLaneAsync());
+
+        // Fail closed on a pre-existing temporary CREATE, and leave it for the operator.
+        await environment.AdminExecuteAsync("GRANT CREATE ON SCHEMA security TO paqueteria_retention_executor");
+        var prestate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            coordinator.ApplyAsync(environment.DeploymentConnectionString, CancellationToken.None, azureOwnershipBridge: true));
+        Assert.StartsWith("E002_CREATE_PRESTATE_PRESENT role=paqueteria_retention_executor", prestate.Message,
+            StringComparison.Ordinal);
+        await environment.AdminExecuteAsync("REVOKE CREATE ON SCHEMA security FROM paqueteria_retention_executor");
+
+        // Fail closed without effective SET authority over the executor (an Azure installation that predates it).
+        await environment.AdminExecuteAsync($"REVOKE SET OPTION FOR paqueteria_retention_executor FROM {environment.Login}");
+        var capability = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            coordinator.ApplyAsync(environment.DeploymentConnectionString, CancellationToken.None, azureOwnershipBridge: true));
+        Assert.StartsWith("E002_EFFECTIVE_ROLE_CAPABILITY_MISSING roles=paqueteria_retention_executor", capability.Message,
+            StringComparison.Ordinal);
+        await environment.AdminExecuteAsync($"GRANT paqueteria_retention_executor TO {environment.Login} WITH SET TRUE");
+        Assert.Equal("PENDING", await OrganizationsLaneAsync());
+        Assert.Equal(membershipsBefore, await environment.TextAsync(MembershipSql));
+        Assert.Equal(securityAclBefore, await environment.TextAsync(SecurityAclSql));
+
+        await coordinator.ApplyAsync(environment.DeploymentConnectionString, CancellationToken.None, azureOwnershipBridge: true);
+
+        Assert.All(await coordinator.AssertAsync(environment.DeploymentConnectionString, CancellationToken.None),
+            state => Assert.Equal("APPLIED", state.Status));
+        Assert.Equal(
+            "paqueteria_retention_executor|{paqueteria_retention_executor=X/paqueteria_retention_executor,paqueteria_worker=X/paqueteria_retention_executor}",
+            await environment.TextAsync("""
+                SELECT pg_get_userbyid(proowner) || '|' || proacl::text
+                FROM pg_proc WHERE oid='security.list_retention_organizations(uuid,integer)'::regprocedure
+                """));
+        Assert.False(await environment.ScalarAsync(
+            "SELECT has_schema_privilege('paqueteria_retention_executor','security','CREATE')"));
+        Assert.False(await environment.ScalarAsync(
+            "SELECT has_schema_privilege('paqueteria_registration_executor','security','CREATE')"));
+        Assert.Equal(membershipsBefore, await environment.TextAsync(MembershipSql));
+        Assert.Equal(securityAclBefore, await environment.TextAsync(SecurityAclSql));
+
+        await using (var admin = new NpgsqlConnection(environment.AdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await new DatabaseBaselineAssertions().AssertAsync(admin);
+        }
+
+        await using (var deployment = new NpgsqlConnection(environment.DeploymentConnectionString))
+        {
+            await deployment.OpenAsync();
+            var semantic = await new E002SemanticAssertions().AssertAsync(deployment, E002NotificationState.Applied);
+            Assert.Equal("ROUTINE_MAP_AI18_PLUS_NTF001_APPLIED_PLUS_LIF001_PLUS_D8DISPATCH_PLUS_OPS003_PLUS_REG001_PLUS_BFFSESSION_PLUS_BFFPURGE_PLUS_REG002_PLUS_MDM001_PLUS_DSPOPOUTBOX_PLUS_ORDAUTOCLOSE_PLUS_RTMAPIROLE_PLUS_NTFRECIPIENT_PLUS_NTFCAPS_PLUS_NTFRECEIPTS_PLUS_PRIVRETENTION_V1", semantic.RoutineMap);
+            Assert.Equal(61, semantic.ControlledIdentities);
+            Assert.Equal(127, semantic.NormalizedExecuteRows);
+        }
+
+        async Task<string> OrganizationsLaneAsync() =>
+            (await coordinator.PlanAsync(environment.DeploymentConnectionString, CancellationToken.None))
+                .Single(state => state.Module == "Organizations").Status;
     }
 
     [PostgreSqlContractFact]

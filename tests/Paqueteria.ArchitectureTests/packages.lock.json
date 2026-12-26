@@ -899,6 +899,7 @@
           "Custody.Infrastructure": "[1.0.0, )",
           "Dispatch.Infrastructure": "[1.0.0, )",
           "Identity.Infrastructure": "[1.0.0, )",
+          "Incidents.Infrastructure": "[1.0.0, )",
           "Locations.Infrastructure": "[1.0.0, )",
           "Notifications.Infrastructure": "[1.0.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.19.1, )",

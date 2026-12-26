@@ -18,6 +18,7 @@ DO $$ BEGIN CREATE ROLE paqueteria_operator_outbox_executor NOLOGIN BYPASSRLS; E
 DO $$ BEGIN CREATE ROLE paqueteria_auto_close_executor NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE paqueteria_realtime NOLOGIN NOBYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE paqueteria_notification_receipt_executor NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE ROLE paqueteria_retention_executor NOLOGIN BYPASSRLS; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- Normalize ownership after AI-06 was applied by the privileged deployment owner.
 DO $$
@@ -596,6 +597,24 @@ REVOKE paqueteria_realtime FROM paqueteria_app, paqueteria_worker, paqueteria_bo
 --    table privilege (step 4). Its Down drops the function and the two indexes.
 REVOKE paqueteria_notification_receipt_executor FROM paqueteria_app, paqueteria_worker, paqueteria_realtime;
 
+-- Automatic retention deletions are a separate security capability (RETENTION-DELETIONS-2026-12-26, project owner X3:
+-- "Borrados automáticos (Recommended)"; docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md; AI-24 privacy_retention; AI-08
+-- OPS-006; ADR-025, ADR-034 and ORD-AUTO-CLOSE-2026-10-10 pattern). The Worker job privacy.retention erases, per
+-- organization and in a tenant transaction of that organization only (paqueteria_worker, set_config(..., true) after
+-- BEGIN), the personal data whose term in section 7 of the privacy notice has passed; every term, clock and hold is
+-- evaluated there, under FORCE RLS. The Worker is NOBYPASSRLS, so it cannot know which organizations to visit:
+-- paqueteria_retention_executor owns the only cross-tenant step, security.list_retention_organizations(uuid,integer),
+-- installed by the Organizations migration lane (20261226000100_AddPrivacyRetentionDiscovery) after this baseline,
+-- STABLE SECURITY DEFINER with search_path=pg_catalog, organizations, pg_temp, EXECUTE revoked from PUBLIC and granted
+-- only to paqueteria_worker. It validates a limit of 1..1000 and returns, in ascending order and strictly after the
+-- given organization, only organization identifiers, whatever their status: no order, quote, location, incident or
+-- proof, no write and no decision. The executor has no INSERT, UPDATE or DELETE, no outbox, bootstrap, lifecycle,
+-- cleanup, registration, session, master data, auto-close or purge right, no USAGE on schema security and no other
+-- grant. The function's rollback drops only it; the role and these grants then stay inert.
+REVOKE paqueteria_retention_executor FROM paqueteria_app, paqueteria_worker, paqueteria_realtime;
+GRANT USAGE ON SCHEMA organizations TO paqueteria_retention_executor;
+GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executor;
+
 -- Mandatory deployment assertions:
 -- 1. API login SET ROLE paqueteria_app; Worker login SET ROLE paqueteria_worker. The API's realtime dispatcher login
 --    (RTM-API-REALTIME-DISPATCHER-ROLE-2026-10-12) SET LOCAL ROLE paqueteria_realtime and is a member of nothing else.
@@ -639,3 +658,6 @@ REVOKE paqueteria_notification_receipt_executor FROM paqueteria_app, paqueteria_
 -- 39. once the Notifications lane step 20261023000100_AddRecipientNoticeCounts (NTF-RECIPIENT-NOTICE-CAPS-2026-10-23) is recorded, security.read_recipient_notice_counts(uuid,uuid) is owned by paqueteria_outbox_executor, SECURITY DEFINER with search_path=pg_catalog, platform, notifications, pg_temp, contains no dynamic SQL and no RETURNING, returns at most one row of two integers and only under a live send-request lease_token, and only paqueteria_worker may EXECUTE it; paqueteria_worker still holds no privilege on notifications.notifications. Its rollback drops the function and its two indexes.
 -- 40. once the Orders lane step 20261023000200_AddRecipientNoticeConsents (NTF-RECIPIENT-NOTICES-2026-10-20) is recorded, orders.recipient_notice_consents is owned by paqueteria_migrator, has ENABLE and FORCE ROW LEVEL SECURITY with exactly its tenant policy recipient_notice_consents_tenant (security.app_allowed_org(owner_org_id)) and the append-only trigger recipient_notice_consents_append_only, paqueteria_app holds exactly SELECT and INSERT and paqueteria_worker exactly SELECT on it, and paqueteria_realtime and paqueteria_bootstrap hold nothing; no runtime role can UPDATE, DELETE or TRUNCATE a consent. Its rollback refuses while any consent exists.
 -- 41. paqueteria_notification_receipt_executor is NOLOGIN BYPASSRLS, inherits no role and is granted to no runtime or bootstrap role; once the Notifications lane step 20261029000100_AddRecipientNoticeReceipts (NTF-RECIPIENT-NOTICE-RECEIPTS-2026-10-25) is recorded, it owns exactly security.record_messaging_receipt(text,text,text,text,timestamptz), security.record_recipient_opt_out(text,text,bytea,integer,bytea[]), security.request_recipient_auto_reply(uuid,text,bytea,integer,bytea[],bytea,text,timestamptz), security.claim_recipient_auto_replies(integer,interval) and security.settle_recipient_auto_reply(uuid,uuid,text,text,timestamptz), each SECURITY DEFINER with a pinned search_path and without dynamic SQL or RETURNING; only paqueteria_app may EXECUTE the first three and only paqueteria_worker the last two; it holds exactly USAGE on schemas notifications and security, the 59 column privileges of recipient notices step 3 and EXECUTE on security.emit_notification_status_changed(uuid,uuid,integer,text,text,integer,timestamptz), none grantable, and no CREATE, DELETE, table-wide or outbox privilege; notifications.recipient_auto_replies has ENABLE and FORCE ROW LEVEL SECURITY with no policy and paqueteria_app, paqueteria_worker, paqueteria_realtime and paqueteria_bootstrap hold no privilege on it. Its rollback refuses while any automatic-reply request exists and otherwise drops the functions and the store and revokes every privilege of the executor; the role then stays, inert.
+-- 42. paqueteria_retention_executor is NOLOGIN BYPASSRLS, inherits no role, is granted to no runtime or bootstrap role and, once the Organizations RETENTION-DELETIONS lane step 20261226000100_AddPrivacyRetentionDiscovery is recorded, owns only security.list_retention_organizations(uuid,integer). The role and its grants persist after that step is rolled back: AI-18 declares them, and without the function they are inert.
+-- 43. paqueteria_retention_executor holds only USAGE on schema organizations and SELECT(id) on organizations.organizations, not grantable: no table-wide grant, no INSERT, UPDATE or DELETE, no CREATE, no other table, no outbox, bootstrap, lifecycle, cleanup, registration, session, master data, auto-close or purge privilege.
+-- 44. security.list_retention_organizations(uuid,integer) is STABLE SECURITY DEFINER with search_path=pg_catalog, organizations, pg_temp, contains no dynamic SQL and no RETURNING, accepts only a bounded limit, returns only organization identifiers, and only paqueteria_worker may EXECUTE it; PUBLIC, paqueteria_app, paqueteria_realtime and paqueteria_bootstrap may not.

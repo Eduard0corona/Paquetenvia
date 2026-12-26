@@ -79,6 +79,8 @@ public sealed partial class TraceCorrelationArchitectureTests
                 "delegates every cycle to IJobScheduler (PeriodicJobScheduler)",
             ["src/Modules/Custody/Custody.Infrastructure/Cleanup/OperationalCleanupJobs.cs"] =
                 "delegates every cycle to IJobScheduler (PeriodicJobScheduler)",
+            ["src/BuildingBlocks/Paqueteria.Infrastructure/Privacy/Retention/PrivacyRetentionHostedService.cs"] =
+                "delegates every cycle to IJobScheduler (PeriodicJobScheduler)",
             ["src/BuildingBlocks/Paqueteria.Infrastructure/Observability/HttpStatusTelemetry.cs"] =
                 "the OBS-002 per-minute status summary spans many requests and belongs to none",
             ["src/BuildingBlocks/Paqueteria.Infrastructure/Observability/RateLimitRejectionSummary.cs"] =

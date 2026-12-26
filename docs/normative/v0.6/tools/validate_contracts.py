@@ -155,6 +155,15 @@ AUTO_CLOSE_EXECUTOR_GRANTS = [
 
 AUTO_CLOSE_FUNCTION = "security.list_auto_close_owner_organizations(uuid,integer)"
 
+# RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the retention executor only reads which organizations exist; its
+# discovery function is installed and granted by the Organizations lane, never by AI-18.
+RETENTION_EXECUTOR_GRANTS = [
+    "GRANT USAGE ON SCHEMA organizations TO paqueteria_retention_executor;",
+    "GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executor;",
+]
+
+RETENTION_FUNCTION = "security.list_retention_organizations(uuid,integer)"
+
 OPERATOR_OUTBOX_FUNCTIONS = [
     "security.append_operator_order_outbox(uuid,uuid,jsonb,text,text,uuid,integer,jsonb,smallint,timestamptz,timestamptz)",
     "security.append_operator_order_audit(uuid,uuid,uuid,text,text,uuid,text,jsonb,timestamptz)",
@@ -173,8 +182,8 @@ BFF_SESSION_FUNCTIONS = [
 
 
 def executor_grant_errors(role_sql: str) -> list[str]:
-    """ADR-034, OPS-003-CLEANUP-ROLE, REG-001, BFF-SESSION-TABLE-SHAPE, MDM-001, DSP-OPERATOR-OWNER-OUTBOX and
-    ORD-AUTO-CLOSE exact grant sets for the dedicated executors."""
+    """ADR-034, OPS-003-CLEANUP-ROLE, REG-001, BFF-SESSION-TABLE-SHAPE, MDM-001, DSP-OPERATOR-OWNER-OUTBOX,
+    ORD-AUTO-CLOSE and RETENTION-DELETIONS exact grant sets for the dedicated executors."""
     return (
         role_grant_errors(
             role_sql, "paqueteria_lifecycle_executor", LIFECYCLE_EXECUTOR_GRANTS, "Lifecycle executor (ADR-034)"
@@ -217,6 +226,12 @@ def executor_grant_errors(role_sql: str) -> list[str]:
             "paqueteria_auto_close_executor",
             AUTO_CLOSE_EXECUTOR_GRANTS,
             "Auto-close executor (ORD-AUTO-CLOSE-2026-10-10)",
+        )
+        + role_grant_errors(
+            role_sql,
+            "paqueteria_retention_executor",
+            RETENTION_EXECUTOR_GRANTS,
+            "Retention executor (RETENTION-DELETIONS-2026-12-26)",
         )
     )
 
@@ -319,6 +334,30 @@ def auto_close_errors(role_sql: str) -> list[str]:
         errors.append("The auto-close discovery function is granted by the Orders lane, not by AI-18")
     if re.search(r"GRANT[^;]*\b(INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*TO\s+paqueteria_auto_close_executor", executable_roles):
         errors.append("The auto-close executor may only read owner_org_id and status of orders.orders")
+    return errors
+
+
+def retention_errors(role_sql: str) -> list[str]:
+    """RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the only cross-tenant step of the retention deletions lists
+    organization identifiers; the executor reads one column, is never granted to anyone, and its function is granted by
+    the Organizations lane, not by AI-18."""
+    errors = []
+    executable_roles = SQL_LINE_COMMENT.sub("", role_sql)
+    for fragment in [
+        "CREATE ROLE paqueteria_retention_executor NOLOGIN BYPASSRLS;",
+        "REVOKE paqueteria_retention_executor FROM paqueteria_app, paqueteria_worker, paqueteria_realtime;",
+        "RETENTION-DELETIONS-2026-12-26",
+        "search_path=pg_catalog, organizations, pg_temp",
+        RETENTION_FUNCTION,
+    ]:
+        if fragment not in role_sql:
+            errors.append(f"Missing retention executor contract in AI-18: {fragment}")
+    if re.search(r"GRANT\s+paqueteria_retention_executor\s+TO", executable_roles):
+        errors.append("Retention executor membership granted contrary to RETENTION-DELETIONS-2026-12-26")
+    if re.search(r"GRANT[^;]*list_retention_organizations[^;]*;", executable_roles):
+        errors.append("The retention discovery function is granted by the Organizations lane, not by AI-18")
+    if re.search(r"GRANT[^;]*\b(INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*TO\s+paqueteria_retention_executor", executable_roles):
+        errors.append("The retention executor may only read id of organizations.organizations")
     return errors
 
 
@@ -927,6 +966,8 @@ def main() -> int:
     checks.append("Operator outbox executor: dedicated NOLOGIN role, exact column grants, lane-granted API-only functions")
     errors.extend(auto_close_errors(role_sql))
     checks.append("Auto-close executor: dedicated NOLOGIN role, two column grants, lane-granted Worker-only discovery function")
+    errors.extend(retention_errors(role_sql))
+    checks.append("Retention executor: dedicated NOLOGIN role, one column grant, lane-granted Worker-only discovery function")
     errors.extend(realtime_dispatcher_errors(role_sql))
     checks.append("Realtime dispatcher role: dedicated NOLOGIN NOBYPASSRLS runtime role, no AI-18 grant, lane-granted lease-token functions")
     errors.extend(receipt_executor_errors(sql, role_sql))
