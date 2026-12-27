@@ -49,8 +49,9 @@ var tags = {
 }
 
 // Log search alerts are billed per rule by evaluation frequency (Azure Retail Prices API, mexicocentral,
-// 2026-09-28): PT15M 0.55, PT10M 1.10, PT5M 1.65 USD per month. Five rules, all at PT15M = 2.75 USD per
-// month (OBS-002-ALERTS-15MIN-COST-2026-10-02: readiness also every 15 minutes, window 15 minutes). The workbook is free and the first 1,000 alert e-mails per month are free.
+// 2026-09-28): PT15M 0.55, PT10M 1.10, PT5M 1.65 USD per month. Six rules, all at PT15M = 3.30 USD per
+// month (OBS-002-ALERTS-15MIN-COST-2026-10-02: readiness also every 15 minutes, window 15 minutes;
+// PRIVACY-RETENTION-ALARM-2026-12-27 added the sixth, privacy retention). The workbook is free and the first 1,000 alert e-mails per month are free.
 // Metric alerts are billed per monitored time series, whatever the frequency
 // (azure.microsoft.com/en-us/pricing/details/monitor): the six SCL-007 rules are 6 series, inside the 10 free per
 // resource, otherwise about 0.10 USD per series per month (SCL-007-POSTGRES-CONNECTION-ALERT-2026-10-14: the two
@@ -58,6 +59,8 @@ var tags = {
 
 // Event ids in the queries: 4601 OutboxLaneSummary, 4602 ScheduledJobCycle, 4603 HttpStatusSummary
 // (Paqueteria.Infrastructure.Observability.TelemetryEvents) and 4004 OutboxRetentionLaneCompleted (OPS-004).
+// One line without an event id: the cycle line of the privacy.retention job, read only by the privacy retention rule,
+// by its logger category and State.Outcome (see privacyJobQuery).
 // Apps: ca-pv-pilot-api, ca-pv-pilot-worker, ca-pv-pilot-web (apps.bicep).
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2025-02-01' existing = {
@@ -124,6 +127,28 @@ ContainerAppConsoleLogs_CL
 | where Failures > 0 or RetentionSuccesses == 0
 '''
 
+// PRIVACY-RETENTION-ALARM-2026-12-27 (owner answer X30, "Agregar la alarma (Recommended)"): the privacy.retention job
+// (AI-08 OPS-006, hourly, Worker only) finished no cycle in the 3-hour window, or one of its cycles ended capped. Every
+// finished cycle counts, a failed one included: a failed cycle already fires the job-failure rule, so this rule is about
+// a job that stopped running. A capped cycle erased its batch limit (10 batches per organization and step) and left the
+// rest for the next cycle; it is not a failure, so its 4602 line says success, and only the job's own cycle line says
+// capped. That line has no event id: it is matched by its logger category (the job's class) and State.Outcome, never by
+// message text, and it carries counts only (never an identifier). On a fresh deployment the Worker runs a first cycle
+// as it starts, before this stage deploys; if its 4602 line has not reached the workspace at the first evaluation, the
+// rule fires once and resolves at the next. The rule expects the job on: it exists only while the Worker runs
+// privacy.retention (guard P21 follows the Worker setting that guard P19 pins).
+var privacyJobQuery = '''
+ContainerAppConsoleLogs_CL
+| where ContainerAppName_s == "ca-pv-pilot-worker"
+| where Log_s has "4602" or Log_s has "capped"
+| extend e = parse_json(Log_s)
+| extend EventId = toint(e.EventId), Category = tostring(e.Category), Job = tostring(e.State.Job), Outcome = tostring(e.State.Outcome)
+| where (EventId == 4602 and Job == "privacy.retention")
+    or (Category == "Paqueteria.Infrastructure.Privacy.Retention.PrivacyRetentionJob" and Outcome == "capped")
+| summarize Cycles = countif(EventId == 4602), CappedCycles = countif(Outcome == "capped")
+| where Cycles == 0 or CappedCycles > 0
+'''
+
 // Readiness degradation: probe failures, crash loops and restarts reported by the platform.
 var readinessQuery = 'let threshold = ${readinessEventThreshold};\n${readinessTail}'
 var readinessTail = '''
@@ -173,6 +198,15 @@ var rules = [
     frequency: 'PT15M'
     window: 'PT1H'
     query: jobFailureQuery
+  }
+  {
+    name: 'sqr-pv-pilot-privacy-retention'
+    displayName: 'PILOT privacy retention stopped or capped'
+    description: 'OBS-002 and OPS-006: the privacy.retention job finished no cycle in 3 hours, or one of its cycles ended capped with records left for the next cycle.'
+    severity: 2
+    frequency: 'PT15M'
+    window: 'PT3H'
+    query: privacyJobQuery
   }
   {
     name: 'sqr-pv-pilot-readiness'

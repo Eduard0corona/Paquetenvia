@@ -1,5 +1,24 @@
 # Changelog
 
+## Alarma del piloto cuando el borrado automático deja de correr o termina topado (PRIVACY-RETENTION-ALARM-2026-12-27) — 2026-12-27
+
+- Respuesta literal del project owner (X30, hecha y contestada el 2026-12-27 con AskUserQuestion), registrada en
+  `decision-log.md` con la sección X30 completa. Tipo `Operations decision`. Es la parte I de AI-08 OPS-006: el owner la
+  fusiona antes de apagar el modo conteo.
+- El piloto suma una sexta alerta de OBS-002, `sqr-pv-pilot-privacy-retention`, con el mismo grupo de acciones y el
+  mismo correo. Se dispara si en 3 horas no llega ninguna línea 4602 del job `privacy.retention` (con éxito o con
+  fallo), o si una línea de ciclo del job dice `capped`: borró su tope y dejó registros para el ciclo siguiente. Lee
+  campos estructurados (el evento, la categoría del logger y `State.Outcome`), nunca el texto del mensaje.
+- Es una regla aparte de `sqr-pv-pilot-job-failure`: su ventana de 3 horas no cambia la ventana de una hora de esa
+  regla, y una regla ya disparada (por ejemplo, por `DRY_RUN_RECORDS_DUE` en modo conteo) no manda correo por una
+  causa nueva. Se revisa cada 15 minutos, con severidad 2, y se resuelve sola, como `job-failure`. Cuesta 0.55 USD
+  al mes más; las alertas quedan en 3.90 USD como máximo, dentro del tope de 5 USD de la guarda P21, y los totales
+  redondeados del piloto no cambian.
+- La guarda P21 exige la regla, su ventana de 3 horas y sus dos condiciones mientras el Worker corre el job, y la
+  rechaza si el job está apagado. AI-24 `privacy_retention.pilot` lo declara. El modo conteo sigue encendido, y en él
+  ningún ciclo termina topado. No cambia código de la aplicación, ningún texto de log, evento, ajuste, tabla, rol,
+  permiso ni migración, y ninguna compuerta cambia de estado.
+
 ## Parte G de OPS-006: tabla, cifrado y códigos del repartidor del motivo de cambio de estado (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) — 2026-12-27
 
 - Misma decisión que la entrada siguiente (X23 y X25 a X29); ninguna pregunta ni respuesta nueva. Esta es la parte G de

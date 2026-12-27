@@ -1107,4 +1107,7 @@ privacy_retention:
     Worker only (platform-managed, guard P19) and nothing else under PrivacyRetention__; a later change switches DryRun
     off after the counts are reviewed with the owner, and it is deployed before the contact term of the first real
     record runs out (90 days after the first real quote or shipment); the owner and operator runbook is
-    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md
+    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md; the pilot alert sqr-pv-pilot-privacy-retention
+    (PRIVACY-RETENTION-ALARM-2026-12-27, merged before DryRun is switched off) fires through the OBS-002 alert e-mail
+    when no ScheduledJobCycle (4602) of privacy.retention finished in 3 hours or a cycle line of the job reports capped,
+    and exists exactly while the Worker runs the job (guard P21)
