@@ -1246,6 +1246,7 @@ items:
     - OPS-003-SERVER-72H-REJECTION
     - OPS-003-INCIDENT-72H-UNIFICATION-CONFIGURABLE-2026-09-27
     - OPS-003-INCIDENT-AGE-CAP-72H-2026-09-27
+    - IDEMPOTENCY-PURGE-ALARM-2026-12-27
     role: paqueteria_cleanup_executor NOLOGIN BYPASSRLS (AI-18 assertions 13-16)
     functions:
     - security.purge_expired_idempotency_keys(timestamptz,integer,boolean) - batch 1..5000, fixed 72-hour floor on
@@ -1269,6 +1270,9 @@ items:
     quarantine_retention: this job deletes no object; AI-08 OPS-006 (RETENTION-DELETIONS-2026-12-26, X10) deletes the
       quarantine objects that were never accepted 7 days after upload, which is the retention policy of the criterion
       below (AI-24 privacy_retention.quarantine)
+    pilot_alert: sqr-pv-pilot-idempotency-purge in deploy/azure/pilot/observability.bicep on the OBS-002 action group,
+      its guard P21 rule, the decision-log row, AI-24 operational_cleanup and the runbook in
+      docs/development/ops-003-operational-cleanup.md (IDEMPOTENCY-PURGE-ALARM-2026-12-27); no application code
   acceptance_criteria:
   - expired idempotency keys are deleted in bounded batches
   - expired upload sessions are marked EXPIRED and quarantined objects follow retention policy
@@ -1281,6 +1285,21 @@ items:
     which owns only security.purge_expired_idempotency_keys(timestamptz,integer,boolean) with a 72-hour floor,
     security.expire_proof_upload_sessions(integer) and the BFF session purge, with exact column grants and EXECUTE only
     for paqueteria_worker; translation to AI-06/AI-18 ships with its migration in the implementation PR'
+  - 'DECIDED IDEMPOTENCY-PURGE-ALARM-2026-12-27 (X32 "Pruebas y aviso (Recommended)", X33 "Regla propia, 0.55 USD al mes
+    (Recommended)"): the purge deletes the expired keys older than 72 hours of the scopes whose hash includes typed text
+    and keeps the rest, also above the cycle cap and after a failed cycle; with a healthy job about 72 hours and 15
+    minutes is the expected timing, not a guaranteed maximum; while the pilot Worker runs the purge, the OBS-002 alert
+    e-mail warns, through a rule of its own, when no cycle of the purge succeeded in 1 hour; the rule reads the 4602
+    cycle lines of the job, never message text'
+  required_tests:
+  - PostgreSQL - expired keys older than 72 hours of ORD-002:TRANSITION_ORDER, INC-001:OPEN_INCIDENT and
+    INC-001:RESOLVE_INCIDENT deleted; keys not yet expired and expired keys younger than 72 hours kept; a backlog above
+    the pilot cycle cap finished by the next cycle; a cycle that fails part way, a restart and purged rows that come back
+    lose and count nothing twice; the scheduler writes a 4602 line per cycle
+  - pilot static guard - the idempotency purge alert (1-hour window, the 4602 cycles of
+    operations.cleanup.idempotency-keys on the Worker, fires on zero successes, required exactly while the Worker runs
+    the purge), and the purge's cycles formatted by the JSON console carrying the event id, job name and outcomes the
+    alert matches
 - id: TEN-003
   title: Provisioning transaccional de usuario y organización
   priority: P0
@@ -2046,7 +2065,8 @@ items:
   approval_gate: GATE-004 and GATE-007
 - id: OPS-006
   decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15); ORDER-TRANSITION-REASON-ERASABLE-2026-12-26
-    for parts F to H (project owner; X23 and X25 to X29)
+    for parts F to H (project owner; X23 and X25 to X29); PRIVACY-RETENTION-ALARM-2026-12-27 for part I (project owner;
+    X30)
   epic: Operations
   release: MVP-1
   title: Borrado automático por plazo de retención (aviso de privacidad, sección 7)
@@ -2086,6 +2106,9 @@ items:
     and TransitionConflictProblem (INVALID_REQUEST); the operations screen hint of X27
   - part H - the Worker step orders_transition_reasons with its audit action, dry-run counts, the runbook and the
     development note; promotion to main waits for it, so no deployed version stores reasons it does not erase
+  - part I - the pilot alert sqr-pv-pilot-privacy-retention in deploy/azure/pilot/observability.bicep on the OBS-002
+    action group, its guard P21 rule, the decision-log row, AI-24 privacy_retention.pilot and the runbook; merged before
+    dry run is switched off; no application code
   acceptance_criteria:
   - 'DECIDED RETENTION-DELETIONS-2026-12-26 (X3 "Borrados automáticos (Recommended)", X4 "Borrar al cumplir plazo
     (Recommended)", X5 "Cuando ya no cambia (Recommended)", X6 "Borrar a los 90 días (Recommended)", X7 "Centro de la
@@ -2129,6 +2152,10 @@ items:
     same-key retry replays any result committed meanwhile; the idempotency request hash and the replay of keys reserved
     before the change are unchanged
   - the automatic close and the Dispatch flows keep their fixed texts and write no reason row; no seventh atomic flow
+  - 'DECIDED PRIVACY-RETENTION-ALARM-2026-12-27 (X30 "Agregar la alarma (Recommended)"): while the pilot Worker runs
+    privacy.retention, the OBS-002 alert e-mail warns when the job finishes no cycle in 3 hours or a cycle ends capped;
+    the rule reads the 4602 cycle lines of the job and its own cycle line by logger category and outcome, never message
+    text'
   required_tests:
   - boundaries at 89, 90 and 91 days (order contact, unused quote, unreferenced location, incident description), 329, 330
     and 331 days (photos) and 6, 7 and 8 days (quarantine)
@@ -2156,4 +2183,7 @@ items:
     an incident committed before the delete statement stopping it and one still being opened following the accepted
     race of the other steps (a real concurrency test), dry run, tenant isolation and its audit row
   - pilot static guard - Orders__PiiProtector=AzureKeyVault on the API
+  - part I - pilot static guard - the privacy retention alert (3-hour window, the 4602 cycles of privacy.retention and
+    the capped cycle line, required exactly while the Worker runs the job), and a capped cycle formatted by the JSON
+    console carrying the category and outcome the alert matches
   approval_gate: owner_technology_operations

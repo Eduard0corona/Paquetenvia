@@ -2372,10 +2372,20 @@ class PrivacyRetentionPilotSourceTests(unittest.TestCase):
         sources += list((REPO_ROOT / "src").glob("*/appsettings*.json"))
         self.assertIn(REPO_ROOT / "deploy/docker-compose.yml", sources)
         self.assertIn(REPO_ROOT / "src/Paqueteria.Worker/appsettings.json", sources)
+        # PRIVACY-RETENTION-ALARM-2026-12-27 (X30): the privacy retention alert names the job's logger category, a class
+        # name and not a setting, once in observability.bicep; that one literal is the only exception.
+        observability = REPO_ROOT / guards.PILOT_DIR / "observability.bicep"
+        category = f'"{guards.PRIVACY_RETENTION_JOB_CATEGORY}"'
+        self.assertEqual(1, observability.read_text(encoding="utf-8").count(category))
+
+        def text(path):
+            content = path.read_text(encoding="utf-8", errors="replace")
+            return content.replace(category, "") if path == observability else content
+
         named = sorted(
             str(path.relative_to(REPO_ROOT)) for path in sources
             if path != REPO_ROOT / guards.PILOT_DIR / "apps.bicep"
-            and re.search(r"(?i)privacy_?retention", path.read_text(encoding="utf-8", errors="replace")))
+            and re.search(r"(?i)privacy_?retention", text(path)))
         self.assertEqual([], named)
 
 
@@ -2804,6 +2814,171 @@ class TemplateGuardTests(unittest.TestCase):
         text = (REPO_ROOT / guards.PILOT_WORKFLOW).read_text(encoding="utf-8")
         self.assert_fails(21, self.context(workflow_text=text.replace("observability-check", "true")), "observability.parameters.json")
 
+    def test_privacy_retention_alert_fails_closed(self):
+        """PRIVACY-RETENTION-ALARM-2026-12-27 (X30, "Agregar la alarma (Recommended)"): one more log alert, through the same
+        action group, when the privacy.retention job finishes no cycle in 3 hours or a cycle ends capped. It keeps the
+        3-hour window and both conditions, exists exactly while the Worker runs the job, and the log rules (seven since
+        IDEMPOTENCY-PURGE-ALARM-2026-12-27) stay inside the 5 USD bound."""
+        template = self.compiled["observability"]
+        rules = template["variables"]["rules"]
+        rule = next(r for r in rules if r["name"] == guards.PRIVACY_RETENTION_ALERT)
+        job_failure = next(r for r in rules if r["name"] == "sqr-pv-pilot-job-failure")
+        self.assertEqual(("PT15M", "PT3H", job_failure["severity"]), (rule["frequency"], rule["window"], rule["severity"]))
+        query = guards._rule_query(template, rule)
+        self.assertEqual(template["variables"]["privacyJobQuery"], query)
+        for fragment in guards.PRIVACY_RETENTION_ALERT_FRAGMENTS:
+            self.assertIn(fragment, query)
+        # The capped outcome is read only from the job's cycle line, by logger category: no message text.
+        self.assertNotIn("Privacy retention cycle", query)
+        self.assertEqual([0.55] * 7, [guards.ALERT_MONTHLY_USD[r["frequency"]] for r in rules])
+        result = next(r for r in guards.run_guards(self.context()) if r.number == 21)
+        self.assertTrue(result.passed, result.detail)
+        self.assertIn("7 log alert rules and 6 PostgreSQL metric alerts", result.detail)
+        self.assertIn("at most 4.45 USD/month", result.detail)
+
+        def privacy_rule(t):
+            return next(r for r in t["observability"]["variables"]["rules"] if r["name"] == guards.PRIVACY_RETENTION_ALERT)
+
+        def window(value):
+            def mutate(t):
+                privacy_rule(t)["window"] = value
+            return mutate
+
+        def query_edit(old, new):
+            def mutate(t):
+                variables = t["observability"]["variables"]
+                self.assertEqual(1, variables["privacyJobQuery"].count(old))
+                variables["privacyJobQuery"] = variables["privacyJobQuery"].replace(old, new)
+            return mutate
+
+        def dropped(t):
+            t["observability"]["variables"]["rules"] = [
+                r for r in t["observability"]["variables"]["rules"] if r["name"] != guards.PRIVACY_RETENTION_ALERT]
+
+        mutations = {
+            "one hour": (window("PT1H"), "windowSize must be PT3H (X30: no cycle in 3 hours), found PT1H"),
+            "one day": (window("PT24H"), "windowSize must be PT3H (X30: no cycle in 3 hours), found PT24H"),
+            "another job": (query_edit('Job == "privacy.retention"', 'Job == "orders.auto_close"'), "missing ['(EventId == 4602"),
+            "failed cycles only": (query_edit("(EventId == 4602 and", '(EventId == 4602 and Outcome == "failure" and'), "missing ['(EventId == 4602"),
+            "any capped line": (query_edit(f'Category == "{guards.PRIVACY_RETENTION_JOB_CATEGORY}" and ', ""), "missing ['(Category =="),
+            "drained instead of capped": (query_edit('and Outcome == "capped")', 'and Outcome == "drained")'), "missing ['(Category =="),
+            "capped only": (query_edit("Cycles == 0 or ", ""), "missing ['| where Cycles == 0"),
+            "dropped": (dropped, f"must be exactly {sorted(guards.REQUIRED_ALERTS)}"),
+        }
+        for name, (mutate, expected) in mutations.items():
+            with self.subTest(name=name):
+                self.assert_fails(21, self.context(mutate), expected)
+
+        # Pausing the job (apps.bicep and P19 together) removes the rule in the same change: kept, it would fire every
+        # 3 hours for a job that is meant to be off.
+        enabled = "createObject('name', 'PrivacyRetention__Enabled', 'value', 'true')"
+
+        def paused(t):
+            raw = json.dumps(t["apps"])
+            self.assertEqual(1, raw.count(enabled))
+            t["apps"] = json.loads(raw.replace(enabled, enabled.replace("'true'", "'false'")))
+        self.assert_fails(21, self.context(paused), f"({guards.PRIVACY_RETENTION_ALERT} only while the Worker runs privacy.retention)")
+
+        def paused_without_the_rule(t):
+            paused(t)
+            dropped(t)
+        results = {r.number: r for r in guards.run_guards(self.context(paused_without_the_rule))}
+        self.assertTrue(results[21].passed, results[21].detail)
+        self.assertFalse(results[19].passed)
+
+    def test_idempotency_purge_alert_fails_closed(self):
+        """IDEMPOTENCY-PURGE-ALARM-2026-12-27 (X32, "Pruebas y aviso (Recommended)", and X33, "Regla propia, 0.55 USD al mes
+        (Recommended)"): a log alert of its own, through the same action group, when the OPS-003 idempotency key purge
+        finishes no successful cycle in one hour. It keeps the 1-hour window, counts every 4602 cycle of the purge on the
+        Worker, fires on zero successes, exists exactly while the Worker runs the purge, and leaves the X30 rule as it is."""
+        template = self.compiled["observability"]
+        rules = template["variables"]["rules"]
+        rule = next(r for r in rules if r["name"] == guards.IDEMPOTENCY_PURGE_ALERT)
+        job_failure = next(r for r in rules if r["name"] == "sqr-pv-pilot-job-failure")
+        self.assertEqual(("PT15M", "PT1H", job_failure["severity"]), (rule["frequency"], rule["window"], rule["severity"]))
+        query = guards._rule_query(template, rule)
+        self.assertEqual(template["variables"]["idempotencyPurgeQuery"], query)
+        lines = [line.strip() for line in query.splitlines() if line.strip()]
+        for line in guards.IDEMPOTENCY_PURGE_ALERT_LINES:
+            self.assertIn(line, lines)
+        self.assertEqual("| where Successes == 0", lines[-1])
+        # Its own rule: the privacy retention query does not read the purge, and this one reads no category or message.
+        self.assertNotIn(guards.IDEMPOTENCY_PURGE_JOB, template["variables"]["privacyJobQuery"])
+        self.assertNotIn("Category", query)
+        self.assertNotIn("Operational cleanup", query)
+        result = next(r for r in guards.run_guards(self.context()) if r.number == 21)
+        self.assertTrue(result.passed, result.detail)
+
+        def purge_rule(t):
+            return next(r for r in t["observability"]["variables"]["rules"] if r["name"] == guards.IDEMPOTENCY_PURGE_ALERT)
+
+        def window(value):
+            def mutate(t):
+                purge_rule(t)["window"] = value
+            return mutate
+
+        def query_edit(old, new):
+            def mutate(t):
+                variables = t["observability"]["variables"]
+                self.assertEqual(1, variables["idempotencyPurgeQuery"].count(old))
+                variables["idempotencyPurgeQuery"] = variables["idempotencyPurgeQuery"].replace(old, new)
+            return mutate
+
+        def dropped(t):
+            t["observability"]["variables"]["rules"] = [
+                r for r in t["observability"]["variables"]["rules"] if r["name"] != guards.IDEMPOTENCY_PURGE_ALERT]
+
+        mutations = {
+            "three hours": (window("PT3H"), "windowSize must be PT1H (X33: no successful cycle in 1 hour), found PT3H"),
+            "fifteen minutes": (window("PT15M"), "windowSize must be PT1H (X33: no successful cycle in 1 hour), found PT15M"),
+            "another app": (query_edit('"ca-pv-pilot-worker"', '"ca-pv-pilot-api"'), "missing whole lines ['| where ContainerAppName_s"),
+            "another job": (query_edit(f'"{guards.IDEMPOTENCY_PURGE_JOB}"', '"operations.cleanup.proof-upload-sessions"'),
+                            "missing whole lines ['| where EventId == 4602"),
+            "successes only": (query_edit('Job == "operations.cleanup.idempotency-keys"',
+                                          'Job == "operations.cleanup.idempotency-keys" and Outcome == "success"'),
+                               "missing whole lines ['| where EventId == 4602"),
+            "failures counted": (query_edit('countif(Outcome == "success")', 'countif(Outcome == "failure")'),
+                                 "missing whole lines ['| summarize Cycles"),
+            "any cycle": (query_edit('Successes = countif(Outcome == "success")', "Successes = count()"),
+                          "missing whole lines ['| summarize Cycles"),
+            "only when cycles ran": (query_edit("| where Successes == 0", "| where Successes == 0 and Cycles > 0"),
+                                     "missing whole lines ['| where Successes == 0']"),
+            "narrowed after": (query_edit("| where Successes == 0", "| where Successes == 0\n| where Cycles > 0"),
+                               "must end with `| where Successes == 0`"),
+            "dropped": (dropped, f"must be exactly {sorted(guards.REQUIRED_ALERTS)}"),
+        }
+        for name, (mutate, expected) in mutations.items():
+            with self.subTest(name=name):
+                self.assert_fails(21, self.context(mutate), expected)
+
+        # Pausing the purge (apps.bicep and P19 together) removes the rule in the same change: kept, it would fire every
+        # hour for a job that is meant to be off. Pausing privacy.retention does not touch it.
+        enabled = "createObject('name', 'OperationalCleanup__IdempotencyKeys__Enabled', 'value', 'true')"
+
+        def paused(t):
+            raw = json.dumps(t["apps"])
+            self.assertEqual(1, raw.count(enabled))
+            t["apps"] = json.loads(raw.replace(enabled, enabled.replace("'true'", "'false'")))
+        self.assert_fails(21, self.context(paused), f"({guards.IDEMPOTENCY_PURGE_ALERT} only while the Worker runs the idempotency purge)")
+
+        def paused_without_the_rule(t):
+            paused(t)
+            dropped(t)
+        results = {r.number: r for r in guards.run_guards(self.context(paused_without_the_rule))}
+        self.assertTrue(results[21].passed, results[21].detail)
+        self.assertFalse(results[19].passed)
+
+        privacy_enabled = "createObject('name', 'PrivacyRetention__Enabled', 'value', 'true')"
+
+        def privacy_paused_without_its_rule(t):
+            raw = json.dumps(t["apps"])
+            self.assertEqual(1, raw.count(privacy_enabled))
+            t["apps"] = json.loads(raw.replace(privacy_enabled, privacy_enabled.replace("'true'", "'false'")))
+            t["observability"]["variables"]["rules"] = [
+                r for r in t["observability"]["variables"]["rules"] if r["name"] != guards.PRIVACY_RETENTION_ALERT]
+        results = {r.number: r for r in guards.run_guards(self.context(privacy_paused_without_its_rule))}
+        self.assertTrue(results[21].passed, results[21].detail)
+
     def test_web_acceptance_versions_fail_closed(self):
         def web(t):
             return self.resource(t, "apps", "Microsoft.App/containerApps", "ca-pv-pilot-web")
@@ -3115,9 +3290,9 @@ class TemplateGuardTests(unittest.TestCase):
 
         # The six metric alert series (the two connection alerts and, since SCL-007-POSTGRES-RESOURCE-ALERTS-2026-10-20,
         # the four resource alerts) count against the 5 USD bound (0.10 each at worst): log alerts at 4.95 USD pass
-        # alone, not with them.
+        # alone, not with them (two of the seven log rules at 10 minutes, since IDEMPOTENCY-PURGE-ALARM-2026-12-27).
         def log_alerts_at_4_95(t):
-            for rule in t["observability"]["variables"]["rules"][:4]:
+            for rule in t["observability"]["variables"]["rules"][:2]:
                 rule["frequency"] = "PT10M"
                 rule["window"] = "PT15M"
         self.assert_fails(21, self.context(log_alerts_at_4_95), "alert rules cost 5.55 USD per month")

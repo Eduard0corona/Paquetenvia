@@ -266,7 +266,10 @@ Restricciones que la solución debe respetar:
   o de desarrollo.
 - **Huella de idempotencia.** La huella SHA-256 sin llave de cada solicitud de `resolveIncident` y de `transitionOrder`
   incluye el motivo y vive en `platform.idempotency_keys` hasta la purga de OPS-003 (al menos 72 horas). No cambia para
-  que una llave reservada antes siga repitiendo su respuesta.
+  que una llave reservada antes siga repitiendo su respuesta. La de `openIncident` incluye la descripción. Desde X32,
+  pruebas en PostgreSQL muestran que la purga borra estas filas y conserva las vigentes, también con el tope, tras un
+  ciclo fallido, un reinicio y filas reinsertadas como tras una restauración (simulada; no es un PITR de Azure). Unas 72 h + 15 min es el tiempo esperado con un job sano, no un máximo
+  garantizado (`docs/development/ops-003-operational-cleanup.md`).
 - **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.
 
 ## Despliegue y rollback

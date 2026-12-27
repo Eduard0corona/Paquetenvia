@@ -1107,4 +1107,39 @@ privacy_retention:
     Worker only (platform-managed, guard P19) and nothing else under PrivacyRetention__; a later change switches DryRun
     off after the counts are reviewed with the owner, and it is deployed before the contact term of the first real
     record runs out (90 days after the first real quote or shipment); the owner and operator runbook is
-    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md
+    docs/operations/env-001-pilot/borrados-automaticos-modo-conteo.md; the pilot alert sqr-pv-pilot-privacy-retention
+    (PRIVACY-RETENTION-ALARM-2026-12-27, merged before DryRun is switched off) fires through the OBS-002 alert e-mail
+    when no ScheduledJobCycle (4602) of privacy.retention finished in 3 hours or a cycle line of the job reports capped,
+    and exists exactly while the Worker runs the job (guard P21)
+operational_cleanup:
+  decision: OPS-003-CLEANUP-ROLE and OPS-003-OFFLINE-72H (AI-08 OPS-003); IDEMPOTENCY-PURGE-ALARM-2026-12-27 for the
+    reason fingerprints and the pilot alert (project owner; X32 and X33)
+  backlog: AI-08 OPS-003 (docs/development/ops-003-operational-cleanup.md)
+  idempotency_purge:
+    function: security.purge_expired_idempotency_keys(timestamptz,integer,boolean), owned by paqueteria_cleanup_executor
+      NOLOGIN BYPASSRLS and executable only by paqueteria_worker (AI-18 assertions 13-16); it returns a count only
+    eligibility: a key is deleted once its expires_at is before the cutoff, clamped to the function clock, and its
+      created_at is older than the fixed 72-hour floor; batches are ordered by expires_at, oldest first across every
+      scope, without SKIP LOCKED, so a locked eligible row makes its batch time out and roll back whole
+    cycle: Worker job operations.cleanup.idempotency-keys on the shared IJobScheduler, OperationalCleanup:IdempotencyKeys
+      PollIntervalSeconds after the previous cycle ends (default 900), at most MaxBatchesPerCycle batches (default 10) of
+      BatchSize keys (default 1000), and a cycle ends at a short batch (drained) or at the cap (capped); a failed cycle
+      keeps the batches it committed and reports 0 rows
+    reason_fingerprints: ORD-002:TRANSITION_ORDER (the reason), INC-001:RESOLVE_INCIDENT (the resolution reason) and
+      INC-001:OPEN_INCIDENT (the description) keep in request_hash an unkeyed SHA-256 of a canonical request that includes
+      typed text; their keys live Orders:IdempotencyLifetimeMinutes (default 1440, 1..10080) and a fixed 24 hours for
+      INC-001; with those defaults and a healthy job with enough capacity a fingerprint is deleted about 72 hours and 15
+      minutes after the request, which is the expected timing and not a guaranteed maximum (a backlog above one cycle, a
+      stopped or failing job, a locked row, rows brought back by a restore, or a lifetime above 4320 minutes extends it);
+      the hash algorithm, the floor and the lifetimes are unchanged (an HMAC version would be a separate versioned
+      contract)
+    pilot: enabled and applying on the Worker only (guard P19, PILOT-CLEANUPS-ENABLED); the pilot alert
+      sqr-pv-pilot-idempotency-purge (IDEMPOTENCY-PURGE-ALARM-2026-12-27) fires through the OBS-002 alert e-mail when no
+      ScheduledJobCycle (4602) of operations.cleanup.idempotency-keys with outcome success reached the workspace in 1 hour,
+      evaluated every 15 minutes; it is a rule of its own, apart from sqr-pv-pilot-job-failure and
+      sqr-pv-pilot-privacy-retention, and exists exactly while the Worker runs the purge (guard P21)
+    required_contract_tests:
+    - OperationalCleanupReasonFingerprintPostgreSqlContractTests - expired and kept keys of each fingerprint scope, a
+      backlog above the cycle cap, a cycle that fails part way, a restart and purged rows that come back, through the real
+      job, gateway and function, with aggregate counts only
+    - IdempotencyPurgeAlertTests - the alert query literals against the JSON console lines of the real scheduler and job
