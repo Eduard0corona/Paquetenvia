@@ -13,10 +13,13 @@
   Se guarda tal como se envió, cifrado con el sobre ADP-001 (propósito `orders.transition_reason`, ligado a la
   organización dueña y al evento), en una fila de la tabla nueva `orders.order_transition_reasons`, escrita en la misma
   transacción que el evento. Nunca se devuelve.
-- Ninguna llamada a Key Vault ocurre con una transacción abierta: una transacción de solo lectura revisa la repetición,
-  la orden, su versión, la arista y los permisos; después se cifra; la transacción que escribe repite todo. Una
-  repetición, una solicitud rechazada y un repartidor nunca llegan a Key Vault. Si Key Vault no responde, el cambio
-  contesta 503 y no escribe nada. La huella de idempotencia no cambia.
+- Ninguna llamada a Key Vault ocurre con una transacción o un candado abiertos. Una primera pasada que no reserva la
+  llave ni escribe nada evalúa con el mismo código todas las revisiones y reglas de la transacción que escribe, en el
+  mismo orden: una repetición o un rechazo que detecta no se cifra, y un repartidor nunca cifra. La transacción que
+  escribe repite todo bajo candados, incluida la liga del cifrado con la organización y el evento; si perdió una
+  carrera descarta el texto cifrado y no escribe nada de más, y nunca confirma un cambio sin su motivo cifrado. Si Key
+  Vault no responde, el cambio contesta 503 y no escribe nada; reintentar con la misma llave repite cualquier resultado
+  ya confirmado. La huella de idempotencia no cambia.
 - El repartidor solo manda el código fijo de cada arista (AI-04 `order_state_machine.driver_reason_codes`): 12 códigos
   para sus 14 aristas, 6 de ellos nuevos para las 8 aristas que la app no usa. Cualquier otro texto,
   `DRIVER_COD_COLLECTED` incluido, será 409 `INVALID_REQUEST` y no escribirá nada. El código se queda en el historial sin cifrar; el

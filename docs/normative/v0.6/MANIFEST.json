@@ -34,13 +34,13 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 339438,
-      "sha256": "7924e9efc8b8c1acf8b46a4f9d5c2ed653189fc372d99fa1c09aa42eb0e64aa6"
+      "bytes": 339778,
+      "sha256": "bd141cc50fd6ac6769b7ea648a0f3a1dc2f574f565922fed3f45f67bb9f47a2b"
     },
     {
       "path": "CHECKSUMS_SHA256.txt",
       "bytes": 7583,
-      "sha256": "0eaa11f6ad6bd07e6f8ae54feb15d86a5f37f323306a293d753193b6b7e4ed83"
+      "sha256": "8cf5c3977a6fa0d8b7abd2c47a2f51616d7bad0ce17b52d7a0585f6dbdbe753e"
     },
     {
       "path": "CLAUDE_VALIDATION_HANDOFF.md",
@@ -54,8 +54,8 @@
     },
     {
       "path": "contracts/AI-05_OPENAPI.yaml",
-      "bytes": 405390,
-      "sha256": "4a151c5f3b7885b6c2c738722d62158471a68779d7e914faa09b58d3328346f0"
+      "bytes": 406138,
+      "sha256": "558d80d64106f06ea260f445878a3a067ae1dae8522781a36d2109255ab994b9"
     },
     {
       "path": "contracts/AI-12_SIGNALR_CONTRACT.yaml",
@@ -74,8 +74,8 @@
     },
     {
       "path": "decision-log.md",
-      "bytes": 870662,
-      "sha256": "d8f444f8dece54dd6df470a60696ceb8ad15b2374645e7f53a31255b4fab067f"
+      "bytes": 871611,
+      "sha256": "c6a4ff422bc0d536c0953d7774d39a863eb5599a25758abe74e47ab6b86d4563"
     },
     {
       "path": "docs/AI-14_TECH_REFERENCES.md",
@@ -339,8 +339,8 @@
     },
     {
       "path": "specs/AI-08_BACKLOG.yaml",
-      "bytes": 137730,
-      "sha256": "9f64d712cb335fd689c41e1fe43e756f967cb60637901d0e5307395692af0fca"
+      "bytes": 138882,
+      "sha256": "f756b340a28ac7f08dfb3d71dc667b1ff752524903a051d1cedbb1acc8556703"
     },
     {
       "path": "specs/AI-10_DECISIONS_AND_GATES.yaml",

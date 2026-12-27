@@ -150,10 +150,21 @@ Restricciones que la solución debe respetar:
        `orders.order_transition_reasons`, escrita en la misma transacción que el evento.
      - La tabla tiene seguridad por filas solo de la dueña: solo la dueña cambia el estado de una orden. La API solo
        inserta; el Worker solo lee los identificadores y borra. Ningún rol lee el texto cifrado.
-     - Ninguna llamada a Key Vault ocurre con una transacción abierta. Una primera transacción de solo lectura revisa la
-       repetición, la orden, su versión, la arista y los permisos; después se cifra; la transacción que escribe repite
-       todo. Una repetición, una solicitud rechazada y un repartidor nunca llegan a Key Vault. Si Key Vault no
-       responde, el cambio contesta 503 y no escribe nada.
+     - Ninguna llamada a Key Vault ocurre con una transacción o un candado abiertos:
+       - Una primera pasada, en una transacción que no reserva la llave de idempotencia, no escribe nada y termina antes
+         de cifrar, evalúa con el mismo código (no una copia) todas las revisiones y reglas de la transacción que
+         escribe, en el mismo orden de rechazo: repetición, visibilidad, versión, arista, permisos, código del
+         repartidor y reglas de ORD-002. Una repetición o un rechazo que detecta se contesta sin cifrar, y un
+         repartidor nunca cifra.
+       - Si todo pasa, se cifra el motivo, ligado a la organización dueña y al evento que escribirá la segunda pasada.
+       - La transacción que escribe repite todo bajo el candado de idempotencia y el de la orden, incluidos los permisos
+         y esa liga, con su propia hora ordenada después de las incidencias y pruebas confirmadas, como hoy. Si en
+         medio otro escritor ganó (la misma llave, otra versión, otro rol u otra evidencia), contesta lo que encuentra,
+         descarta el texto cifrado y no escribe motivo, evento ni auditoría. Un cambio de estado nunca se confirma sin
+         su motivo cifrado.
+       - Si Key Vault no responde, el cambio contesta 503 y no escribe nada. Reintentar con la misma llave es seguro y
+         repite cualquier resultado ya confirmado. No se relee antes del 503, igual que en X22: ese caso solo ocurre si
+         otra solicitud con la misma llave cifró justo antes de que Key Vault fallara, y el reintento ya lo cubre.
      - El repartidor solo manda el código fijo de cada arista (X26 y X29; AI-04 `driver_reason_codes`): 12 códigos para
        sus 14 aristas. Cualquier otro texto, `DRIVER_COD_COLLECTED` incluido, es 409 `INVALID_REQUEST`. El código se
        queda en el historial sin cifrar, así que recolecciones y entregas no dependen de Key Vault. El repartidor

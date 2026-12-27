@@ -2120,9 +2120,14 @@ items:
   - a DRIVER reason is exactly the code AI-04 order_state_machine.driver_reason_codes maps to its edge; any other value,
     DRIVER_COD_COLLECTED included, is 409 INVALID_REQUEST and writes nothing; the driver keeps its 14 edges and every
     guard, and its code stays in the event and audit payloads without Key Vault
-  - no Key Vault call while a database transaction is held; a replay, a refused request and a DRIVER request never reach
-    Key Vault; while protection is unavailable a non-driver status change answers 503 and writes nothing; the
-    idempotency request hash and the replay of keys reserved before the change are unchanged
+  - no Key Vault call while a database transaction or lock is held; a first pass that reserves no idempotency key and
+    writes nothing evaluates every check and guard of the writing pass with the same code and refusal order, so a
+    replay or a refusal it detects is never protected, and a DRIVER request never is; the writing pass revalidates
+    everything under locks, authorization and the owner and event binding included, discards the ciphertext when it
+    lost a race and writes no extra reason, event or audit row, and never commits a status change without its
+    protected reason; while protection is unavailable a non-driver status change answers 503 and writes nothing, and a
+    same-key retry replays any result committed meanwhile; the idempotency request hash and the replay of keys reserved
+    before the change are unchanged
   - the automatic close and the Dispatch flows keep their fixed texts and write no reason row; no seventh atomic flow
   required_tests:
   - boundaries at 89, 90 and 91 days (order contact, unused quote, unreferenced location, incident description), 329, 330
@@ -2137,12 +2142,18 @@ items:
   - lane migrations Up, Down and Up again on PostgreSQL, Down refusing while erased data or erasure records exist
   - privilege catalog assertions of the discovery role and function
   - pilot static guard - the PrivacyRetention settings and the photo term
-  - parts G and H - every DRIVER edge with its code, another edge's code, free text and DRIVER_COD_COLLECTED (409
-    INVALID_REQUEST, nothing written, no protector call); a non-driver change writes one row, inserted with the event
-    in one transaction and rolled back with it, and no reason in the event or audit payload; protector failure (503,
-    nothing written); replay before and after the change; a role that changes between the two passes; the auto-close
-    and Dispatch flows write no row; the table privileges, policy and triggers of assertion 46; the Orders migration
-    Up, Down and Up again with Down refusing while a row exists; the orders_transition_reasons step at 89, 90 and 91
-    days, each hold, an idempotent and a concurrent run, dry run, tenant isolation and its audit row
+  - part G, with Key Vault down where it matters - another edge's code, free text and DRIVER_COD_COLLECTED from a
+    DRIVER (409 INVALID_REQUEST, nothing written, zero protector calls) and every DRIVER edge with its code (no
+    protector call); a refused guard keeps its typed 409 with zero protector calls; a replay committed before entry
+    makes zero calls; concurrent requests with the same key and the same or a different body; the order or the actor's
+    role changing during protection (ciphertext discarded, nothing extra written); a binding to a different event
+    refused; a non-driver change writes one row with its event in one transaction, and an insert failure rolls all of
+    it back; protector failure (503, nothing written, a same-key retry replays); no reason in the event or audit
+    payload, logs, responses or any exposed value; replay of keys reserved before the change; the auto-close and
+    Dispatch flows write no row; the table privileges, policy and triggers of assertion 46; the Orders migration Up,
+    Down and Up again with Down refusing while a row exists
+  - part H - the orders_transition_reasons step at 89, 90 and 91 days, each hold, an idempotent and a concurrent run,
+    an incident committed before the delete statement stopping it and one still being opened following the accepted
+    race of the other steps (a real concurrency test), dry run, tenant isolation and its audit row
   - pilot static guard - Orders__PiiProtector=AzureKeyVault on the API
   approval_gate: owner_technology_operations

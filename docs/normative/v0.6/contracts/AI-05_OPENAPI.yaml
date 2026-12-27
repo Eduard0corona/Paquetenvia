@@ -9793,8 +9793,14 @@ x-pilot-contract-deltas:
       code stays in the order event and audit payloads, and the driver's edges and guards do not change; for every other
       user the reason is stored only as an ADP-001 ciphertext in orders.order_transition_reasons and erased 90 days
       after the order's contact clock (audit code TRANSITION_REASON of privacy.retention.transition_reasons_erased), and
-      the event and audit payloads carry no reason; that reason is protected outside any transaction, after a read-only
-      pass has settled the replay, the order, its version and edge and the role rules, so a replay, a refused request
-      and a DRIVER request never need Key Vault, and while protection is unavailable the request answers the declared
-      503 and writes nothing; the reason is never returned; the automatic close and the Dispatch flows keep their fixed
-      texts; order events and audit rows written before the change keep their reason
+      the event and audit payloads carry no reason; a first pass, in a tenant transaction that reserves no idempotency
+      key, writes nothing and ends before protection, runs every check and guard of the writing pass with the same code
+      and in the same refusal order (the DRIVER code rule after the role rules and before the guards), so a replay or a
+      refusal it detects is answered without protection and a DRIVER request is never protected; otherwise the reason is
+      protected with no transaction or lock held, bound to the owner organization and the event id the writing pass will
+      use; the writing pass repeats every check and guard under the idempotency and order locks, authorization and that
+      binding included, and when it ends in a replay or a refusal it discards the ciphertext and writes no reason, event
+      or audit row; a status change is never committed without its protected reason; while protection is unavailable the
+      request answers the declared 503 and writes nothing, and a retry with the same Idempotency-Key and request is safe
+      and replays any result committed meanwhile; the reason is never returned; the automatic close and the Dispatch
+      flows keep their fixed texts; order events and audit rows written before the change keep their reason
