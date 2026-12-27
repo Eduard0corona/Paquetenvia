@@ -1113,7 +1113,8 @@ privacy_retention:
     and exists exactly while the Worker runs the job (guard P21)
 operational_cleanup:
   decision: OPS-003-CLEANUP-ROLE and OPS-003-OFFLINE-72H (AI-08 OPS-003); IDEMPOTENCY-PURGE-ALARM-2026-12-27 for the
-    reason fingerprints and the pilot alert (project owner; X32 and X33)
+    reason fingerprints and the pilot alert (project owner; X32 and X33); ORDER-KEY-LIFETIME-PILOT-2026-12-27 for the
+    pilot order key lifetime (project owner; X34)
   backlog: AI-08 OPS-003 (docs/development/ops-003-operational-cleanup.md)
   idempotency_purge:
     function: security.purge_expired_idempotency_keys(timestamptz,integer,boolean), owned by paqueteria_cleanup_executor
@@ -1133,7 +1134,12 @@ operational_cleanup:
       stopped or failing job, a locked row, rows brought back by a restore, or a lifetime above 4320 minutes extends it);
       the hash algorithm, the floor and the lifetimes are unchanged (an HMAC version would be a separate versioned
       contract)
-    pilot: enabled and applying on the Worker only (guard P19, PILOT-CLEANUPS-ENABLED); the pilot alert
+    pilot: enabled and applying on the Worker only (guard P19, PILOT-CLEANUPS-ENABLED); the API and the Worker set
+      Orders__IdempotencyLifetimeMinutes to exactly 1440 in deploy/azure/pilot/apps.bicep
+      (ORDER-KEY-LIFETIME-PILOT-2026-12-27); guard P19 refuses another value, its absence, another spelling and the
+      setting on another workload, and guard P17 keeps it out of apps.settings.json, so in the pilot an ORD-002 reason
+      fingerprint expires before the 72-hour floor and the expected timing above (about 72 hours and 15 minutes, not a
+      guaranteed maximum) applies to it; the code default and range do not change; the pilot alert
       sqr-pv-pilot-idempotency-purge (IDEMPOTENCY-PURGE-ALARM-2026-12-27) fires through the OBS-002 alert e-mail when no
       ScheduledJobCycle (4602) of operations.cleanup.idempotency-keys with outcome success reached the workspace in 1 hour,
       evaluated every 15 minutes; it is a rule of its own, apart from sqr-pv-pilot-job-failure and

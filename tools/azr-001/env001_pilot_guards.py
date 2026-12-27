@@ -196,6 +196,17 @@ def is_forbidden_value(value: str) -> bool:
 
 def is_owner_sentinel(value: str) -> bool:
     return value.strip().casefold() == OWNER_SENTINEL.casefold()
+
+
+# ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): an ORD-002:TRANSITION_ORDER key keeps in
+# request_hash an unkeyed SHA-256 of a canonical request that includes the typed reason, and the OPS-003 purge deletes a
+# key only once it has expired and is older than 72 hours. The code accepts 1 to 10080 minutes (default 1440); above
+# 4320 a reason fingerprint would outlive the floor, up to 7 days. The pilot fixes 1440 in apps.bicep on the two
+# workloads that bind Orders:IdempotencyLifetimeMinutes: the API (status changes, order creation, CSV imports) and the
+# Worker (the automatic close).
+ORDER_KEY_LIFETIME_SETTING = "Orders__IdempotencyLifetimeMinutes"
+ORDER_KEY_LIFETIME_MINUTES = "1440"
+ORDER_KEY_LIFETIME_WORKLOADS = (API_APP, WORKER_APP)
 PLATFORM_MANAGED_PREFIXES = (
     "ASPNETCORE_",
     "DOTNET_",
@@ -218,6 +229,9 @@ PLATFORM_MANAGED_PREFIXES = (
     # value; the other Orders__ settings stay where they are.
     "Orders__PiiProtector",
     "Orders__PiiKeyVersion",
+    # ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34, guard 19): the order idempotency key lifetime is a reviewed apps.bicep
+    # value of exactly 1440 minutes on the API and the Worker.
+    ORDER_KEY_LIFETIME_SETTING,
     "OutboxRetention__",
     "OperationalCleanup__",
     # RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E): the privacy.retention job runs on the Worker in count-only
@@ -961,8 +975,27 @@ def guard_19_cleanups_enabled(ctx: Context) -> GuardResult:
     """PILOT-CLEANUPS-ENABLED: OPS-004 retention and OPS-003 cleanup run on the Worker with the contract values.
 
     RETENTION-DELETIONS-2026-12-26: the privacy.retention job runs on the Worker only, enabled and in count-only mode,
-    with no other PrivacyRetention__ setting (the batch, page and interval defaults of the code hold)."""
+    with no other PrivacyRetention__ setting (the batch, page and interval defaults of the code hold).
+
+    ORDER-KEY-LIFETIME-PILOT-2026-12-27: the API and the Worker set Orders__IdempotencyLifetimeMinutes to exactly 1440,
+    spelled exactly so, and no other workload sets it, so the OPS-003 purge deletes a reason fingerprint after its
+    72-hour floor (apps.settings.json cannot set it: P17)."""
     failures = []
+    for name in ORDER_KEY_LIFETIME_WORKLOADS:
+        found = ctx.workload(name).env.get(ORDER_KEY_LIFETIME_SETTING)
+        if found != ("value", ORDER_KEY_LIFETIME_MINUTES):
+            failures.append(f"{name} must set {ORDER_KEY_LIFETIME_SETTING}={ORDER_KEY_LIFETIME_MINUTES} "
+                            f"(found {None if found is None else found[1]}; ORDER-KEY-LIFETIME-PILOT-2026-12-27)")
+    for workload in ctx.workloads:
+        for key in workload.env:
+            # .NET binds configuration names ignoring case, with `:` or `__` between sections.
+            if key.casefold().replace(":", "__") != ORDER_KEY_LIFETIME_SETTING.casefold():
+                continue
+            if key != ORDER_KEY_LIFETIME_SETTING:
+                failures.append(f"{workload.name} sets {key}; the order key lifetime is spelled exactly "
+                                f"{ORDER_KEY_LIFETIME_SETTING}")
+            elif workload.name not in ORDER_KEY_LIFETIME_WORKLOADS:
+                failures.append(f"{workload.name} sets {key}; only the API and the Worker bind the order settings")
     worker = ctx.workload(WORKER_APP)
     expected = {
         "OutboxRetention__Enabled": "true",
@@ -988,8 +1021,10 @@ def guard_19_cleanups_enabled(ctx: Context) -> GuardResult:
                                     "and sets only PrivacyRetention__Enabled and PrivacyRetention__DryRun")
                 elif workload.name != WORKER_APP:
                     failures.append(f"{workload.name} must not run the privacy.retention job ({key}); it belongs to the Worker")
-    return _result(19, "PILOT-CLEANUPS-ENABLED with contract values; privacy retention counts only", failures,
-                   "OPS-004 retention and OPS-003 cleanup enabled on the Worker; privacy.retention enabled in count-only mode")
+    return _result(19, "PILOT-CLEANUPS-ENABLED with contract values; privacy retention counts only; order keys live 24 h",
+                   failures,
+                   "OPS-004 retention and OPS-003 cleanup enabled on the Worker; privacy.retention enabled in count-only mode; "
+                   "order idempotency keys live 1440 minutes on the API and the Worker")
 
 
 def guard_17_business_settings(ctx: Context) -> GuardResult:
