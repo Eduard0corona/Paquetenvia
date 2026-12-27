@@ -217,6 +217,8 @@ internal sealed class DispatchDecisionApiFactory : PostgreSqlSecurityWebApplicat
             {
                 ["Orders:Provider"] = "PostgreSql",
                 ["Orders:CommandTimeoutSeconds"] = "5",
+                // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a dispatcher's typed transition reason is stored protected.
+                ["Orders:PiiProtector"] = "Mock",
                 ["Drivers:Provider"] = "PostgreSql",
                 ["Drivers:CommandTimeoutSeconds"] = "5",
                 ["Dispatch:Provider"] = "PostgreSql",

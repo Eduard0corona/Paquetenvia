@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,16 +17,18 @@ using Orders.Infrastructure.Tracking;
 using Paqueteria.Application;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Scheduling;
+using Paqueteria.Application.Security;
 using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Auditing;
 using Paqueteria.Infrastructure.Database.Pooling;
 using Paqueteria.Infrastructure.Scheduling;
+using Paqueteria.Infrastructure.Security.Pii;
 using Paqueteria.Infrastructure.Tenancy;
 using Paqueteria.Contracts.Tracking;
 
 namespace Orders.Infrastructure;
 
-public static class DependencyInjection
+public static partial class DependencyInjection
 {
     public static IServiceCollection AddOrdersInfrastructure(
         this IServiceCollection services,
@@ -51,6 +54,15 @@ public static class DependencyInjection
             .Validate(options => options.Provider != OrdersProviderKind.PostgreSql ||
                     !string.IsNullOrWhiteSpace(configuration.GetConnectionString("Paqueteria")),
                 "Orders:Provider=PostgreSql requires ConnectionStrings:Paqueteria.")
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the transition reason protector.
+            .Validate(options => Enum.IsDefined(options.PiiProtector),
+                "Orders:PiiProtector contains an unsupported value.")
+            .Validate(options => options.PiiProtector != OrderPiiProtectorKind.Mock ||
+                    IsMockProtectorAllowed(environment),
+                "The mock order transition reason protector is DEV_SYNTHETIC_ONLY outside Development and " +
+                "Testing; it is not a Staging or Production pattern.")
+            .Validate(options => options.PiiKeyVersion is not null && PiiKeyVersionPattern().IsMatch(options.PiiKeyVersion),
+                "Orders:PiiKeyVersion must be 1 to 64 visible ASCII characters without spaces.")
             .ValidateOnStart();
 
         // ORD-002 evaluates ASSIGNED and re-delivery with the same DSP-002 policy section.
@@ -156,6 +168,26 @@ public static class DependencyInjection
         services.TryAddScoped<IOrderCustodyGuardReader, PostgreSqlOrderCustodyGuardReader>();
         services.TryAddScoped<IOrderIncidentGuardReader, PostgreSqlOrderIncidentGuardReader>();
         services.TryAddScoped<IOrderCodGuardReader, PostgreSqlOrderCodGuardReader>();
+        services.AddSingleton<DisabledOrderTransitionReasonProtector>();
+        services.AddSingleton(serviceProvider => new DeterministicMockOrderTransitionReasonProtector(
+            serviceProvider.GetRequiredService<IOptions<OrdersOptions>>().Value.PiiKeyVersion));
+        // ADP-001: registered lazily; nothing Azure-related is built unless Orders:PiiProtector=AzureKeyVault.
+        services.AddAzureKeyVaultPiiProtection(
+            configuration,
+            serviceProvider => serviceProvider.GetRequiredService<IOptions<OrdersOptions>>().Value.PiiProtector ==
+                OrderPiiProtectorKind.AzureKeyVault);
+        services.AddSingleton<AzureKeyVaultOrderTransitionReasonProtector>();
+        // Unconfigured means unprotected, and unprotected means ORD-002 refuses to persist a typed reason at all, so
+        // the absent setting fails closed instead of writing plaintext. A DRIVER code never reaches the protector.
+        services.AddScoped<IOrderTransitionReasonProtector>(serviceProvider =>
+            serviceProvider.GetRequiredService<IOptions<OrdersOptions>>().Value.PiiProtector switch
+            {
+                OrderPiiProtectorKind.Mock =>
+                    serviceProvider.GetRequiredService<DeterministicMockOrderTransitionReasonProtector>(),
+                OrderPiiProtectorKind.AzureKeyVault =>
+                    serviceProvider.GetRequiredService<AzureKeyVaultOrderTransitionReasonProtector>(),
+                _ => serviceProvider.GetRequiredService<DisabledOrderTransitionReasonProtector>(),
+            });
         services.AddSingleton<DisabledOrderService>();
         services.AddSingleton<DisabledOrderTransitionService>();
         services.AddScoped<QuoteSnapshotToOrderCoordinator>();
@@ -312,6 +344,9 @@ public static class DependencyInjection
         services.TryAddScoped<IOrderCustodyGuardReader, PostgreSqlOrderCustodyGuardReader>();
         services.TryAddScoped<IOrderIncidentGuardReader, PostgreSqlOrderIncidentGuardReader>();
         services.TryAddScoped<IOrderCodGuardReader, PostgreSqlOrderCodGuardReader>();
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the system actor writes only the fixed automatic close text and
+        // never protects a reason, so the Worker composes no protector that could reach Key Vault.
+        services.TryAddSingleton<IOrderTransitionReasonProtector, DisabledOrderTransitionReasonProtector>();
         services.TryAddScoped<PostgreSqlOrderTransitionService>();
         services.TryAddScoped<IOrderSystemTransitionService>(serviceProvider =>
             serviceProvider.GetRequiredService<PostgreSqlOrderTransitionService>());
@@ -343,6 +378,15 @@ public static class DependencyInjection
     /// </summary>
     private static void AddOrderTransitionGuardRegistry(IServiceCollection services) =>
         services.TryAddSingleton(static _ => new OrderTransitionGuardRegistry());
+
+    private static bool IsMockProtectorAllowed(IHostEnvironment environment) =>
+        environment.IsDevelopment() ||
+        environment.IsEnvironment("Testing") ||
+        SyntheticEnvironmentPolicy.IsDevSynthetic(environment.EnvironmentName);
+
+    /// <summary>The AI-06 <c>pii_key_version</c> character class, bounded to the 64 characters a label needs.</summary>
+    [GeneratedRegex("^[!-~]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex PiiKeyVersionPattern();
 
     private static bool AreValidOrigins(IReadOnlyCollection<string>? origins)
     {

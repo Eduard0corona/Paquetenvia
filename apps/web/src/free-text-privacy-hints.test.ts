@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -13,6 +14,7 @@ import { ResolveForm } from "./operations/components/incidents-shell";
 import { draft } from "./operations/contracts/create-order.fixtures";
 import { parseIncident } from "./operations/contracts/incident";
 import { initialOrderWizardDraft } from "./operations/contracts/order-wizard";
+import { transitionReasonHint } from "./operations/contracts/order-transitions";
 import { financialsResponse, incidentResponse } from "./operations/contracts/ui-001-screens.fixtures";
 import type { CreateOrderController, CreateOrderState } from "./operations/state/create-order-controller";
 import type { IncidentsController, IncidentsState } from "./operations/state/incidents-controller";
@@ -199,5 +201,21 @@ describe("privacy hint next to the free-text fields (owner decision 2026-12-26)"
     expect(section).toContain("<label>Referencia (máximo 200 caracteres, sin espacios al inicio o al final)<input");
     // The amount field is not free text and gets no hint.
     expect(control(section, "name", "amount")).not.toContain("aria-describedby");
+  });
+
+  // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X27 "Se borra a los 90 días (Recommended)"): the reason of a status
+  // change no longer stays in the order history; it is kept protected and erased 90 days after the order stops
+  // changing. The form only appears after a next step is chosen, so the component source is read: the reason field
+  // passes the X27 text as its Field hint, which links it through aria-describedby (see the other cases above).
+  it("says when the order status change reason is erased and asks for no names", () => {
+    expect(transitionReasonHint).toBe(
+      "Se borra 90 días después de que la orden ya no cambia. No escribas nombres, teléfonos ni datos de salud.",
+    );
+    expect(transitionReasonHint.endsWith(hint)).toBe(true);
+    const step = readFileSync("src/operations/components/operations-next-step.tsx", "utf8");
+    expect(step.split("hint={transitionReasonHint}").length - 1).toBe(1);
+    expect(step).toContain('name="reason"');
+    expect(step).not.toContain("Queda en el historial");
+    expect(step).not.toContain("No escribas datos personales");
   });
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createDriverOfflineOperation,
@@ -191,5 +193,44 @@ describe("driver offline operation contract", () => {
         randomUuid: () => operationId,
       }),
     ).toThrow();
+  });
+});
+
+/**
+ * ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X26 "Solo códigos fijos (Recommended)"): the server accepts from a driver
+ * only the AI-04 order_state_machine.driver_reason_codes code of each edge, so every status change the app sends must
+ * carry exactly that code. The cash collection changes no status and keeps its own reason, which is no edge code.
+ */
+describe("driver reason codes (AI-04 driver_reason_codes)", () => {
+  const domain = readFileSync(
+    resolve(process.cwd(), "../../docs/normative/v0.6/specs/AI-04_DOMAIN_MODEL.yaml"),
+    "utf8",
+  );
+  const block = domain.slice(domain.indexOf("  driver_reason_codes:"), domain.indexOf("decided_pending_translation:"));
+  const codesBlock = block.slice(block.indexOf("    codes:\n"));
+  const codes = new Map<string, string>();
+  let source = "";
+  for (const line of codesBlock.split("\n").slice(1)) {
+    const sourceMatch = /^ {6}([A-Z_]+):$/.exec(line);
+    const edgeMatch = /^ {8}([A-Z_]+): ([A-Z_]+)$/.exec(line);
+    if (sourceMatch) source = sourceMatch[1] ?? "";
+    else if (edgeMatch) codes.set(`${source}->${edgeMatch[1]}`, edgeMatch[2] ?? "");
+  }
+
+  it("reads the 14 driver edges of AI-04", () => {
+    expect(codes.size).toBe(14);
+  });
+
+  it("sends exactly the AI-04 code of the edge for every status change", () => {
+    const transitions = Object.values(driverOperationDefinitions).filter((definition) => definition.transition);
+    expect(transitions).toHaveLength(6);
+    for (const definition of transitions) {
+      expect(codes.get(`${definition.sourceStatus}->${definition.targetStatus}`)).toBe(definition.reason);
+    }
+  });
+
+  it("keeps the cash collection reason out of the edge codes", () => {
+    expect(driverOperationDefinitions.COD_COLLECTION.transition).toBe(false);
+    expect([...codes.values()]).not.toContain(driverOperationDefinitions.COD_COLLECTION.reason);
   });
 });

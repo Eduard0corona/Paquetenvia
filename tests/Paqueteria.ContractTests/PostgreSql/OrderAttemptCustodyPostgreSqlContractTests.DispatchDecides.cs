@@ -269,9 +269,10 @@ public sealed partial class OrderAttemptCustodyPostgreSqlContractTests
         OrderStatus target,
         string? metadata = null)
     {
+        var reason = await DriverReasonCodeAsync(world, target);
         await using var scope = CreateTransitionScope();
         var result = await scope.Service.TransitionAsync(
-            DriverTransitionCommand(world, target, metadata),
+            DriverTransitionCommand(world, target, metadata, reason),
             CancellationToken.None);
         world.Version = result.Version;
         return result;
@@ -279,26 +280,42 @@ public sealed partial class OrderAttemptCustodyPostgreSqlContractTests
 
     private async Task<OrderTransitionConflictException> DriverRefusedAsync(AttemptWorld world, OrderStatus target)
     {
+        var reason = await DriverReasonCodeAsync(world, target);
         await using var scope = CreateTransitionScope();
         var conflict = await Assert.ThrowsAsync<OrderTransitionConflictException>(() =>
             scope.Service.TransitionAsync(
-                DriverTransitionCommand(world, target, null),
+                DriverTransitionCommand(world, target, null, reason),
                 CancellationToken.None));
         Assert.Equal(OrderTransitionConflictCode.GuardNotSatisfied, conflict.Code);
         return conflict;
     }
 
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a DRIVER sends exactly the AI-04 code of the edge it takes, so the
+    /// guards (not the code rule, which runs before them) decide these steps.
+    /// </summary>
+    private async Task<string> DriverReasonCodeAsync(AttemptWorld world, OrderStatus target)
+    {
+        Assert.True(OrderContractValues.TryParseOrderStatus(
+            await ScalarAsync<string>(
+                "SELECT status FROM orders.orders WHERE id=@order",
+                SyntheticOrderScenario.P("order", world.Scenario.OrderId)),
+            out var source));
+        return OrderTransitionDriverReasonCodes.Codes[(source, target)];
+    }
+
     private static TransitionOrderCommand DriverTransitionCommand(
         AttemptWorld world,
         OrderStatus target,
-        string? metadata) =>
+        string? metadata,
+        string reason) =>
         new(
             world.DriverUserId,
             world.Scenario.OrganizationId,
             $"ord002-driver-{Guid.NewGuid():N}",
             world.Scenario.OrderId,
             target.ToContractValue(),
-            "synthetic driver reason",
+            reason,
             world.Version,
             metadata,
             false,

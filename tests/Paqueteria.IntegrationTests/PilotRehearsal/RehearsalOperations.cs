@@ -25,6 +25,20 @@ internal sealed class RehearsalOperations(PlatformEndToEndFixture fixture, Rehea
     internal const string Driver = MockIdentityProfiles.ActiveDriver;
     internal const string Finance = MockIdentityProfiles.ActiveFinanceMfa;
     private const string Reason = "REL-001 ensayo sintetico";
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X26): a driver sends only the AI-04 driver_reason_codes code of the
+    /// step, as the driver app does; the rehearsal's driver steps each have one source, so the target names the edge.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> DriverReasonCodes = new Dictionary<string, string>
+    {
+        ["AT_PICKUP"] = "DRIVER_CHECK_IN",
+        ["PICKED_UP"] = "DRIVER_PICKUP_CONFIRMED",
+        ["IN_TRANSIT"] = "DRIVER_TRANSIT_STARTED",
+        ["DELIVERING"] = "DRIVER_DELIVERY_STARTED",
+        ["DELIVERED"] = "DRIVER_DELIVERY_CONFIRMED",
+        ["FAILED_ATTEMPT"] = "DRIVER_DELIVERY_FAILED_REPORTED",
+    };
     private const long AssignmentCostCents = 4_500;
 
     private static readonly byte[] Photo = ProofPhotoEvidence.TealPixelPng;
@@ -280,7 +294,7 @@ internal sealed class RehearsalOperations(PlatformEndToEndFixture fixture, Rehea
         var answer = await api.PostAsync(identity, $"/api/v1/orders/{order.Id:D}/transitions", new
         {
             target_status = target,
-            reason = Reason,
+            reason = identity == Driver ? DriverReasonCodes[target] : Reason,
             expected_version = order.Version,
             metadata = metadata ?? new { },
         }, HttpStatusCode.OK, api.NewKey("transition"));

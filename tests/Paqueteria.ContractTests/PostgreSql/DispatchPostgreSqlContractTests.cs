@@ -466,12 +466,16 @@ public sealed partial class DispatchPostgreSqlContractTests(PostgreSqlContractFi
               (SELECT count(*) FROM platform.audit_logs WHERE org_id=@org AND action='ASSIGNMENT_CREATED'),
               (SELECT count(*) FROM platform.audit_logs WHERE org_id=@org AND action='ORDER_STATUS_CHANGED'),
               (SELECT count(*) FROM platform.idempotency_keys
-                WHERE owner_org_id=@org AND scope='DSP-002:ASSIGN_OWN_DRIVER' AND response_status=201);
+                WHERE owner_org_id=@org AND scope='DSP-002:ASSIGN_OWN_DRIVER' AND response_status=201),
+              (SELECT count(*) FROM orders.order_transition_reasons WHERE order_id=@order);
             """);
         query.Parameters.AddWithValue("order", scenario.OrderId);
         query.Parameters.AddWithValue("org", scenario.OrganizationId);
         await using var reader = await query.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the Dispatch flow keeps its fixed reason in the event and
+        // writes no protected reason row.
+        Assert.Equal(0L, reader.GetInt64(13));
         Assert.Equal(1L, reader.GetInt64(0));
         Assert.Equal("ACCEPTED", reader.GetString(1));
         Assert.True(reader.GetBoolean(2));

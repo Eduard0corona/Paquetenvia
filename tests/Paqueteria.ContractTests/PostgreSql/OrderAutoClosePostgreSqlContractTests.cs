@@ -70,16 +70,30 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
         // manual "Cerrar orden", so SignalR, the dashboard and public tracking see the same thing; only the actor,
         // the reason and the request id differ.
         Assert.Equal(await NormalizedTransitionRowsAsync(manual), await NormalizedTransitionRowsAsync(automatic));
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the member's typed reason is in neither payload, only in its one
+        // protected row; the system's fixed text stays in its payloads and it writes no reason row.
         Assert.Equal(
-            $"{manual.UserId:D}|synthetic manual close|synthetic-request-id",
+            $"{manual.UserId:D}|false|false|1",
             await ScalarAsync<string>(
                 """
-                SELECT concat_ws('|',e.actor_id::text,e.payload->>'reason_redacted',a.request_id)
+                SELECT concat_ws('|',e.actor_id::text,(e.payload ? 'reason_redacted')::text,(a.payload_redacted ? 'reason_redacted')::text,
+                  (SELECT count(*) FROM orders.order_transition_reasons r WHERE r.order_event_id=e.id))
                 FROM orders.order_events e
                 JOIN platform.audit_logs a ON a.entity_id=e.order_id AND a.action='ORDER_STATUS_CHANGED'
-                WHERE e.order_id=@order
+                WHERE e.order_id=@order AND a.request_id='synthetic-request-id'
                 """,
                 ("order", manual.OrderId)));
+        Assert.Equal(
+            $"{OrderSystemTransitionPolicy.AutoCloseReason}|{OrderSystemTransitionPolicy.AutoCloseReason}|0",
+            await ScalarAsync<string>(
+                """
+                SELECT concat_ws('|',e.payload->>'reason_redacted',a.payload_redacted->>'reason_redacted',
+                  (SELECT count(*) FROM orders.order_transition_reasons r WHERE r.order_id=e.order_id))
+                FROM orders.order_events e
+                JOIN platform.audit_logs a ON a.entity_id=e.order_id AND a.action='ORDER_STATUS_CHANGED'
+                WHERE e.order_id=@order AND e.actor_id IS NULL
+                """,
+                ("order", automatic.OrderId)));
 
         // A second pass finds nothing left to do.
         var rerun = await RunPassAsync(worker);
@@ -262,7 +276,16 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
     public async Task A_failure_at_any_transition_stage_writes_nothing_and_a_later_pass_closes_the_order()
     {
         await DrainAsync();
-        foreach (var stage in Enum.GetValues<OrderTransitionStage>())
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the system actor writes no reason row, so a failure injected at
+        // that stage is never reached and the close commits.
+        await using (var unreached = await DeliveredAsync())
+        {
+            await using var passing = CreateWorker(new ThrowAtTransitionStage(OrderTransitionStage.ReasonInserted));
+            Assert.Equal(1, (await RunPassAsync(passing)).Closed);
+            await AssertClosedOnceAsync(unreached);
+        }
+
+        foreach (var stage in Enum.GetValues<OrderTransitionStage>().Where(stage => stage != OrderTransitionStage.ReasonInserted))
         {
             await using var scenario = await DeliveredAsync();
             await using (var failing = CreateWorker(new ThrowAtTransitionStage(stage)))
@@ -808,10 +831,12 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
                 $"""
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};
+                DROP TABLE orders.order_transition_reasons;
+                DROP FUNCTION orders.check_order_transition_reason();
                 DROP TABLE orders.recipient_notice_consents;
                 DELETE FROM platform."__ef_migrations_history_orders" WHERE "MigrationId" IN (
                   '{AddOrderAutoCloseDiscovery.MigrationId}','{AddOrderReadIndexes.MigrationId}',
-                  '{AddRecipientNoticeConsents.MigrationId}');
+                  '{AddRecipientNoticeConsents.MigrationId}','{AddOrderTransitionReasons.MigrationId}');
                 """);
             await using (var connection = await fixture.AdminDataSource.OpenConnectionAsync())
             {
@@ -1017,14 +1042,15 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
                 ClaimWindowHours = 72,
                 TransitionMetadataMaximumBytes = 4_096,
             }),
-            new SystemClock());
+            new SystemClock(),
+            new DeterministicMockOrderTransitionReasonProtector());
         return new ApiTransitions(context, service);
     }
 
     private async Task AssertClosedOnceAsync(SyntheticOrderScenario scenario, Guid? expectedOperator = null)
     {
         Assert.Equal(
-            "CLOSED|2|1|1|orders.status-changed,orders.timeline-event-added|2|1|1|1|1",
+            "CLOSED|2|1|1|orders.status-changed,orders.timeline-event-added|2|1|1|1|1|0",
             await ScalarAsync<string>(
                 """
                 SELECT concat_ws('|', o.status, o.version,
@@ -1050,7 +1076,9 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
                   (SELECT count(*) FROM platform.idempotency_keys k
                     WHERE k.owner_org_id=o.owner_org_id AND k.scope='ORD-002:TRANSITION_ORDER'
                       AND k.idempotency_key LIKE 'ord-auto-close-%' AND k.response_status=200 AND k.resource_id=o.id),
-                  (SELECT count(*) FROM platform.idempotency_keys k WHERE k.owner_org_id=o.owner_org_id))
+                  (SELECT count(*) FROM platform.idempotency_keys k WHERE k.owner_org_id=o.owner_org_id),
+                  -- ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the fixed close text stays in the event; no reason row.
+                  (SELECT count(*) FROM orders.order_transition_reasons r WHERE r.order_id=o.id))
                 FROM orders.orders o WHERE o.id=@order
                 """,
                 ("order", scenario.OrderId),
@@ -1103,7 +1131,9 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
 
     /// <summary>
     /// The rows one DELIVERED -> CLOSED transition wrote, without what legitimately differs between two orders or
-    /// between a member and the system actor (identifiers, instants, actor, reason and request id).
+    /// between a member and the system actor (identifiers, instants, actor, reason and request id; since
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 a member's typed reason is in no payload at all, so whether one is
+    /// there differs too).
     /// </summary>
     private async Task<string> NormalizedTransitionRowsAsync(SyntheticOrderScenario scenario) =>
         await ScalarAsync<string>(
@@ -1115,8 +1145,7 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
               'events', (SELECT jsonb_agg(jsonb_build_object(
                           'version',e.aggregate_version,'type',e.event_type,'public_event_code',e.public_event_code,
                           'owner',e.owner_org_id=@org,'operator',e.operator_org_id,
-                          'payload',e.payload - 'reason_redacted',
-                          'reason_present',e.payload ? 'reason_redacted') ORDER BY e.aggregate_version)
+                          'payload',e.payload - 'reason_redacted') ORDER BY e.aggregate_version)
                         FROM orders.order_events e WHERE e.order_id=@order),
               'outbox', (SELECT jsonb_agg(jsonb_build_object(
                           'topic',x.topic,'aggregate_type',x.aggregate_type,'version',x.aggregate_version,

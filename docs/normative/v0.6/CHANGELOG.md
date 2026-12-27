@@ -1,5 +1,17 @@
 # Changelog
 
+## Parte G de OPS-006: tabla, cifrado y códigos del repartidor del motivo de cambio de estado (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) — 2026-12-27
+
+- Misma decisión que la entrada siguiente (X23 y X25 a X29); ninguna pregunta ni respuesta nueva. Esta es la parte G de
+  AI-08 OPS-006: el código. `main` la recibe solo junto con la parte H (paso de borrado).
+- AI-05 publica el delta `ORDER-TRANSITION-REASON-ERASABLE` en `transitionOrder` (descripción nueva),
+  `TransitionRequest.reason`, la respuesta `TransitionConflict` y `TransitionConflictProblem.code`, que suma
+  `INVALID_REQUEST` al final de su lista; el delta pasa de pendiente a entregado. Ruta, forma de la solicitud,
+  respuesta, códigos de estado, permiso, límite y huella de idempotencia no cambian.
+- Se construye lo que AI-04, AI-06, AI-18 y AI-24 ya declaraban: el paso `20261226000500_AddOrderTransitionReasons` del
+  carril Orders con la aserción 46, el cifrado del motivo (`Orders:PiiProtector`, `AzureKeyVault` en la API del
+  piloto, guarda 16), la escritura en dos pasadas y los códigos fijos del repartidor. Ningún otro contrato cambia.
+
 ## El motivo de un cambio de estado de la orden pasa a una tabla propia, cifrado y borrable (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) — 2026-12-26
 
 - Respuestas literales del project owner (X23 de la ronda X21-X24 y X25-X27, hechas y contestadas el 2026-12-26; X28 y

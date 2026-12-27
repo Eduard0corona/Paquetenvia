@@ -372,6 +372,32 @@ paths:
       tags:
       - Orders
       operationId: transitionOrder
+      description: >-
+        ORD-002 changes the status of an order of the selected organization.
+        ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a DRIVER's reason must be
+        exactly the code that AI-04 order_state_machine.driver_reason_codes
+        maps to the (source, target) edge; any other value, DRIVER_COD_COLLECTED
+        included, is the coded 409 INVALID_REQUEST, decided after the version,
+        the AI-04 matrix and the role rules and before the guards, with nothing
+        written, and the code stays in the order event and audit payloads. The
+        reason of every other user is stored exactly as sent only as an
+        ADP-001 ciphertext (purpose orders.transition_reason, bound to the
+        owner organization and the order event) in
+        orders.order_transition_reasons, erased 90 days after the order's
+        contact clock, and never in the event or audit payload. A first pass,
+        in a tenant transaction that reserves no idempotency key, writes
+        nothing and ends before protection, runs every check and guard of the
+        writing pass with the same code and in the same refusal order, so a
+        replay or a refusal it detects is answered without protection and a
+        DRIVER request is never protected; the reason is then protected with
+        no transaction or lock held, and the writing pass repeats every check
+        and guard under the idempotency and order locks, authorization and
+        that binding included, discarding the ciphertext and writing no
+        reason, event or audit row when it ends in a replay or a refusal. A
+        status change is never committed without its protected reason. While
+        protection is unavailable the request answers 503 and writes nothing;
+        a retry with the same Idempotency-Key and request is safe and replays
+        any result committed meanwhile. The reason is never returned.
       parameters:
       - $ref: '#/components/parameters/OrganizationContext'
       - $ref: '#/components/parameters/OrderId'
@@ -4308,8 +4334,10 @@ components:
         whose client_occurred_at is older than 72 hours is rejected with the
         code OFFLINE_OPERATION_EXPIRED (OPS-003-SERVER-72H-REJECTION,
         x-offline-operation-age). ORD-002-GUARD-CODES-2026-10-05: a version,
-        AI-04 matrix or guard rejection carries the stable rule code of
-        TransitionConflictProblem only when the order belongs to the selected
+        AI-04 matrix, DRIVER reason code
+        (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) or guard rejection
+        carries the stable rule code of TransitionConflictProblem only when
+        the order belongs to the selected
         organization (the owner; ORD-002 is owner-only) and the caller holds
         the transitionOrder capability on it (DISPATCHER; PLATFORM_ADMIN with a
         satisfied MFA challenge; DRIVER only while holding the order's ACCEPTED
@@ -5105,6 +5133,16 @@ components:
         reason:
           type: string
           maxLength: 500
+          description: >-
+            ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: for a DRIVER, exactly
+            the code AI-04 order_state_machine.driver_reason_codes maps to the
+            edge (otherwise the coded 409 INVALID_REQUEST); it stays in the
+            order event and audit payloads. For every other user, the reason as
+            typed, stored only as an ADP-001 ciphertext in
+            orders.order_transition_reasons and erased 90 days after the
+            order's contact clock; it is never placed in the event or audit
+            payload and never returned. Do not include names, phone numbers or
+            health data.
         expected_version:
           type: integer
           minimum: 1
@@ -6823,7 +6861,10 @@ components:
             AI-04 matrix (TRANSITION_NOT_ALLOWED: not an edge of the current
             status; ORDER_TERMINAL: RETURNED, CLAIM_RESOLVED or CANCELLED;
             ORDER_FINALIZED: a CLOSED order already finalized;
-            CLAIM_WINDOW_CLOSED: the claim window has ended), then the AI-04
+            CLAIM_WINDOW_CLOSED: the claim window has ended), then, for a
+            DRIVER, the reason code rule (INVALID_REQUEST: the reason is not the
+            AI-04 order_state_machine.driver_reason_codes code of the edge;
+            ORDER-TRANSITION-REASON-ERASABLE-2026-12-26), then the AI-04
             guards of the edge as listed in x-ord-002-guard-codes. The code
             names a rule, never the evidence behind it: no identifier, amount,
             status of another entity, proof, incident or personal data is
@@ -6855,6 +6896,7 @@ components:
           - CUSTODY_NOT_ACQUIRED
           - NEXT_ACTION_MISMATCH
           - DISPATCH_DECISION_REQUIRED
+          - INVALID_REQUEST
           x-ord-002-guard-codes:
             valid_active_quote: QUOTE_NOT_VALID
             payer_acceptance: PAYER_ACCEPTANCE_REQUIRED
@@ -9782,9 +9824,12 @@ x-pilot-contract-deltas:
     not_chosen: 'Texto fijo donde no aporta; Dejarlo como está'
     design_answers: 'X25 "Cifrarlo (Recommended)"; X26 "Solo códigos fijos (Recommended)"; X27 "Se borra a los 90 días
       (Recommended)"; X28 "Primer despliegue con X22 (Recommended)"; X29 "Un código fijo por paso (Recommended)"'
-    implementation: pending - AI-08 OPS-006 part G publishes this delta in transitionOrder, TransitionRequest.reason and
-      TransitionConflictProblem together with its code and tests, and part H adds the retention step; until then the
-      HTTP surface above is unchanged
+    implementation: shipped by feat/order-transition-reason-erasable (AI-08 OPS-006 part G) together with its code and
+      tests - transitionOrder, TransitionRequest.reason and TransitionConflictProblem (INVALID_REQUEST) above, the Orders
+      lane step 20261226000500_AddOrderTransitionReasons with deployment assertion 46, IOrderTransitionReasonProtector
+      (Orders:PiiProtector, purpose orders.transition_reason), the two-pass PostgreSqlOrderTransitionService and
+      OrderTransitionDriverReasonCodes; part H adds the retention step orders_transition_reasons, and promotion to main
+      waits for it
     delta: transitionOrder keeps its path, request shape (reason of 1 to 500 characters), response, status codes,
       capability, rate limit and idempotency request hash; for a DRIVER the reason must be exactly the code that AI-04
       order_state_machine.driver_reason_codes maps to the (source, target) edge, and any other value,

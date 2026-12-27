@@ -101,10 +101,12 @@ public sealed class OrderServiceWindowMigrationPostgreSqlContractTests(PostgreSq
                 $"""
                 ALTER TABLE orders.orders DROP CONSTRAINT orders_service_window_check;
                 ALTER TABLE orders.orders DROP COLUMN service_window_from, DROP COLUMN service_window_to;
+                DROP TABLE orders.order_transition_reasons;
+                DROP FUNCTION orders.check_order_transition_reason();
                 DROP TABLE orders.recipient_notice_consents;
                 DELETE FROM platform."__ef_migrations_history_orders" WHERE "MigrationId" IN (
                   '{AddOrderServiceWindow.MigrationId}','{AddOrderAutoCloseDiscovery.MigrationId}',
-                  '{AddOrderReadIndexes.MigrationId}','{AddRecipientNoticeConsents.MigrationId}');
+                  '{AddOrderReadIndexes.MigrationId}','{AddRecipientNoticeConsents.MigrationId}','{AddOrderTransitionReasons.MigrationId}');
                 """);
             var before = await SnapshotAsync(scenario.OrderId);
 

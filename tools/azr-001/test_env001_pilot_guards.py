@@ -133,6 +133,7 @@ class SettingsTests(unittest.TestCase):
             "Authentication__Provider": "AuthCenter",
             "ConnectionStrings__Paqueteria": "Host=x",
             "Locations__PiiProtector": "AzureKeyVault",
+            "Orders__PiiProtector": "Disabled",
             "Realtime__Backplane": "Redis",
             "Pricing__ApiKey": "abc",
             "Pricing__Mode": "Mock",
@@ -2724,6 +2725,23 @@ class TemplateGuardTests(unittest.TestCase):
         def drop(t):
             t["apps"]["variables"]["proofStorageEnv"] = [e for e in t["apps"]["variables"]["proofStorageEnv"] if e["name"] != "ProofStorage__ThreatScanner"]
         self.assert_fails(16, self.context(drop), "ProofStorage__ThreatScanner")
+
+    def test_adp_contract_requires_the_order_transition_reason_protector_on_the_api(self):
+        # ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X25 "Cifrarlo (Recommended)"): the pilot API protects the typed
+        # reason of an order status change with Key Vault; without it, or with any other protector, guard 16 fails.
+        def api_env(t, pattern, replacement):
+            # Bicep inlines apiEnv into the API container's env expression.
+            container = self.resource(t, "apps", "Microsoft.App/containerApps", guards.API_APP)["properties"]["template"]["containers"][0]
+            changed, count = re.subn(pattern, replacement, container["env"])
+            self.assertEqual(1, count)
+            container["env"] = changed
+
+        self.assert_fails(16, self.context(lambda t: api_env(
+            t, r"'Orders__PiiProtector'", "'Orders__PiiProtectorRenamed'")), "lacks Orders__PiiProtector")
+        self.assert_fails(16, self.context(lambda t: api_env(
+            t, r"('Orders__PiiProtector',\s*'value',\s*)'AzureKeyVault'", r"\1'Disabled'")),
+            "must set Orders__PiiProtector=AzureKeyVault")
+        self.assertIn("Orders__PiiProtector", self.context().workload(guards.API_APP).env)
 
     def test_workflow_triggers_environment_and_provenance(self):
         text = (REPO_ROOT / guards.PILOT_WORKFLOW).read_text(encoding="utf-8")

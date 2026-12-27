@@ -158,6 +158,8 @@ internal sealed class RealtimeKestrelWebApplicationFactory : WebApplicationFacto
                 ["PublicTracking:CommandTimeoutSeconds"] = "5",
                 ["Orders:Provider"] = "PostgreSql",
                 ["Orders:CommandTimeoutSeconds"] = "5",
+                // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a dispatcher's typed transition reason is stored protected.
+                ["Orders:PiiProtector"] = "Mock",
                 ["Tenancy:Provider"] = "PostgreSql",
                 ["Tenancy:CommandTimeoutSeconds"] = "5",
                 ["OperationsDashboard:Provider"] = "PostgreSql",

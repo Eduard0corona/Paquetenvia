@@ -838,7 +838,8 @@ public sealed partial class OrderAttemptCustodyPostgreSqlContractTests(PostgreSq
                 ClaimWindowHours = 72,
                 TransitionMetadataMaximumBytes = 4_096,
             }),
-            new SystemClock());
+            new SystemClock(),
+            new DeterministicMockOrderTransitionReasonProtector());
         return new Scope<IOrderTransitionService>(context, service);
     }
 
