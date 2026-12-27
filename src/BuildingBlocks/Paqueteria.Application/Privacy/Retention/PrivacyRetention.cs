@@ -55,6 +55,9 @@ public static class PrivacyRetentionAuditActions
     public const string ContactErased = "privacy.retention.contact_erased";
     public const string IncidentDescriptionsErased = "privacy.retention.incident_descriptions_erased";
     public const string PhotosErased = "privacy.retention.photos_erased";
+
+    /// <summary>ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part H): the step <c>orders_transition_reasons</c>.</summary>
+    public const string TransitionReasonsErased = "privacy.retention.transition_reasons_erased";
 }
 
 /// <summary>The bounds of one cycle (AI-24 <c>privacy_retention.settings</c>); none of them changes a term.</summary>

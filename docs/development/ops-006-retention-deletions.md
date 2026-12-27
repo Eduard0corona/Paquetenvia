@@ -4,9 +4,10 @@ Decisión: `RETENTION-DELETIONS-2026-12-26` (aviso de privacidad aprobado, §7).
 [`docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md`](../adr/ADR-OPS-006-RETENTION-DELETIONS.md). Ítem de backlog: OPS-006
 (AI-08). Contrato de runtime: AI-24 `privacy_retention`.
 
-Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y cuatro pasos: las
-descripciones de incidencias (parte B), las direcciones y contactos y la huella de la cotización (parte C) y las fotos
-de las evidencias, con el borrado de la cuarentena a los 7 días (parte D), y el encendido en el piloto en modo conteo
+Esta nota crece con cada PR del ítem. Hoy cubre el descubrimiento, el job del Worker y cinco pasos: las
+descripciones de incidencias (parte B), las direcciones y contactos y la huella de la cotización (parte C), las fotos
+de las evidencias, con el borrado de la cuarentena a los 7 días (parte D), y los motivos de cambio de estado de las
+órdenes (parte H, ORDER-TRANSITION-REASON-ERASABLE-2026-12-26), además del encendido en el piloto en modo conteo
 (parte E). El cambio a borrado real llega en un PR posterior, después de que el owner revise los conteos.
 
 ## Qué hace
@@ -21,6 +22,7 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 | `locations_contacts` (orden 20) | `SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` | 90 días desde el reloj de contacto de cada orden, el `created_at` de una cotización sin orden o el de una ubicación sin referencias | dirección, nombre, teléfono, correo, copias del aviso y versiones de llave de la ubicación |
 | `pricing_quote_fingerprints` (orden 30) | la del registro de la cotización | cuando sus dos ubicaciones ya están borradas | `pricing.quotes.input_hash` (32 bytes en cero) |
 | `custody_proof_objects` (orden 40) | `SHIPMENT_ENDED`, `NO_ACTIVITY` | 330 días desde el reloj de fotos de la orden | los objetos guardados de sus evidencias y cualquier otro objeto bajo los dos prefijos de la orden; la fila de la evidencia queda |
+| `orders_transition_reasons` (orden 50) | `SHIPMENT_ENDED`, `NO_ACTIVITY` | 90 días desde el reloj de contacto de la orden | las filas de `orders.order_transition_reasons` de la orden: cada una guarda un motivo cifrado con su llave de datos, así que borrarla descarta los dos |
 
 Fuera de los pasos, la pasada de validación de evidencias (POD-001) borra la cuarentena a los 7 días (X10); ver
 «Fotos» más abajo.
@@ -31,9 +33,9 @@ creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`
 a los 90 días). El SQL compartido está en `PrivacyRetentionClockSql`.
 
 Retenciones (X4): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
-descripciones de sus incidencias y de sus ubicaciones. La retención solo retrasa: cuando termina, el siguiente ciclo
-borra lo que ya cumplió su plazo, sin sumar días. Resolver la reclamación o la incidencia cambia la orden, así que el
-reloj de contacto avanza con ella.
+descripciones de sus incidencias, de sus ubicaciones, de sus fotos y de sus motivos de cambio de estado. La retención
+solo retrasa: cuando termina, el siguiente ciclo borra lo que ya cumplió su plazo, sin sumar días. Resolver la
+reclamación o la incidencia cambia la orden, así que el reloj de contacto avanza con ella.
 
 ## Flujo
 
@@ -78,7 +80,40 @@ reloj de contacto avanza con ella.
    pierde `input_hash` (X13). Bloquea las cotizaciones `FOR UPDATE` y sus órdenes `FOR SHARE`, cuenta bajo la regla de su
    orden (o `UNUSED_QUOTE`) y no escribe auditoría propia: la fila `contact_erased` de esa orden o cotización ya la cubre.
    Corre después de `locations_contacts`, así que en el mismo ciclo.
-7. Un paso que falla en una organización se cuenta (solo el tipo de excepción) y el ciclo sigue con las demás.
+7. Paso `orders_transition_reasons` (parte H), por lote de órdenes (`BatchSize`, hasta `MaxBatchesPerOrganization`), en
+   una transacción tenant del Worker sobre el contexto de Orders:
+   - elige las órdenes de la organización con alguna fila en `orders.order_transition_reasons` cuyo reloj de contacto
+     tiene 90 días o más y que no están retenidas, con el SQL compartido del reloj y de las retenciones; su regla es
+     `SHIPMENT_ENDED` si la orden terminó y `NO_ACTIVITY` si no;
+   - toma `FOR SHARE` sobre esas órdenes en su propia sentencia;
+   - borra sus filas en una sola sentencia `DELETE` que vuelve a leer el reloj y las retenciones y devuelve la orden de
+     cada fila borrada; no hay candado consultivo porque no hay almacén externo;
+   - escribe una fila de auditoría por orden en la misma transacción: acción
+     `privacy.retention.transition_reasons_erased`, entidad `order`, sin actor, con la regla y el reloj de la orden,
+     `erased: ["TRANSITION_REASON"]` y `reason_count` (las filas borradas). Sin datos personales;
+   - el Worker solo lee `order_event_id`, `order_id` y `owner_org_id` (su permiso de columna) y borra; nunca nombra la
+     columna cifrada. Los conteos son filas: `due`, `upcoming_14d` y `erased`.
+
+   Concurrencia, con READ COMMITTED (cada sentencia toma su propia foto, así que el `DELETE` ve todo lo confirmado antes
+   de empezar):
+   - Un cambio de estado de ORD-002 toma la orden `FOR UPDATE`. Si llega primero, la sentencia del candado lo espera y
+     el `DELETE` ve el `updated_at` nuevo: el reloj avanzó y la orden ya no vence. Si llega después, espera a que el
+     lote confirme, y la fila que escribe es nueva y no vence.
+   - **Una incidencia confirmada antes de que empiece el `DELETE` detiene el borrado de su orden**: la sentencia la ve
+     como retención si está `OPEN` o `INVESTIGATING` (y, en cualquier estado, su `created_at` mueve el reloj).
+   - **Una incidencia que todavía se está abriendo cuando empieza el `DELETE` no lo detiene**: abrir una incidencia toma
+     la orden `FOR SHARE`, que no choca con el candado del paso, y el `DELETE` no ve una incidencia sin confirmar. Es la
+     carrera aceptada de los otros pasos («como si el borrado hubiera confirmado un momento antes»): las filas borradas
+     ya habían cumplido su plazo y la incidencia nueva retiene la orden desde el lote siguiente.
+   - Un segundo Worker espera las mismas filas y, cuando el primero confirma, ya no las encuentra: cada fila se borra y
+     se audita una vez. Si dos `DELETE` llegaran a bloquearse en orden distinto, PostgreSQL aborta uno por
+     interbloqueo y la estrategia de reintento del contexto repite toda la transacción, que ya no encuentra nada.
+
+   Composición: `AddOrdersPrivacyRetention` reutiliza la composición de Orders del Worker (`AddOrdersAutoClose`: el
+   contexto de Orders sobre el pool `paqueteria_worker` y sus transacciones tenant), así que el Worker conserva un solo
+   registro del contexto de Orders; sin ella, la composición se rechaza. No registra ningún protector: el paso nunca
+   lee un motivo.
+8. Un paso que falla en una organización se cuenta (solo el tipo de excepción) y el ciclo sigue con las demás.
 
 Volver a ejecutarlo no cambia nada: el `WHERE` ya no encuentra filas y no se escribe auditoría.
 
@@ -131,8 +166,9 @@ de procesar los demás; la siguiente lo reintenta. En modo conteo la pasada sigu
 la pasada solo barre la cuarentena. Solo telemetría: sin auditoría, sin llave, orden ni organización.
 
 Carrera aceptada: una incidencia abierta mientras un lote está en curso no lo detiene, porque ambas transacciones toman
-`FOR SHARE` sobre la orden. El lote solo borra descripciones o ubicaciones que ya cumplieron 90 días; la incidencia
-nueva detiene los lotes siguientes.
+`FOR SHARE` sobre la orden. El lote solo borra descripciones, ubicaciones o motivos que ya cumplieron 90 días; la
+incidencia nueva detiene los lotes siguientes. La frontera exacta, para los tres pasos: lo que se confirmó antes de que
+empiece la sentencia que borra la detiene; lo que aún no se confirmó, no.
 
 Lecturas de una ubicación borrada: las paradas del repartidor la listan con el texto fijo y sin detalles (nunca se
 manda al lector de PII); el panel de avisos y la llamada enmascarada la tratan como sin contacto; la lista y la
@@ -239,6 +275,14 @@ byte; aserción 45):
 La tabla solo existe en el lane (como el consentimiento de NTF-004), así que las pruebas de integración con PostgreSQL
 aplican el lane Custody antes de arrancar la API.
 
+El paso de motivos (parte H) no cambia el esquema: usa la tabla `orders.order_transition_reasons` del paso del lane
+Orders `20261226000500_AddOrderTransitionReasons` (parte G, aserción 46), con los permisos que AI-18 ya le da al
+Worker (`SELECT` de las tres columnas de identificadores y `DELETE`, sin `UPDATE`). Un cambio de estado escrito antes de
+ese paso no tiene fila. `PostgreSqlSecurityWebApplicationFactory` sigue aplicando solo ese paso del lane Orders, no el
+lane entero: los pasos anteriores de Orders reescriben `security.get_public_tracking_projection`, que termina el lane
+PlatformEvolution, y aplicarlos ahí rompía la prueba de tracking público. La parte H no la cambia: el paso del Worker
+se prueba con `Paqueteria.ContractTests`, cuya base ya trae el esquema completo.
+
 ## Rollback
 
 1. `PrivacyRetention:Enabled=false` (o `DryRun=true`) y reiniciar el Worker.
@@ -248,6 +292,9 @@ aplican el lane Custody antes de arrancar la API.
    niega cuando ya hay ubicaciones borradas, y el del lane Custody cuando ya hay evidencias registradas: se apaga el
    job, no se revierte la migración. Una foto borrada sigue recuperable 30 días en el borrado suave de Blob; la fila
    de `custody.proof_object_erasures` la seguiría ocultando de la descarga.
+4. Desde X23 el rollback de la API y del Worker es solo hacia adelante (ADR-OPS-006 y runbook del piloto §6.3): un
+   Worker anterior no borraría las filas de `orders.order_transition_reasons`. Para detener el paso de motivos se apaga
+   el job (punto 1); el `Down` del paso del lane Orders solo procede si no queda ninguna fila.
 
 ## Pruebas
 
@@ -279,6 +326,15 @@ aplican el lane Custody antes de arrancar la API.
   (`ProofDriverTypeAndOrderLockTests`); y `ProofObjectErasureArchitectureTests` (AI-06/AI-18 byte por byte, aserción
   45, coordinador, solo el paso escribe registros, borrar antes de registrar, `platform.bicep` fijado y composición del
   Worker).
+- Parte H: `PrivacyRetentionTransitionReasonsPostgreSqlContractTests` (89/90/91 días y `NO_ACTIVITY` de una orden que no
+  terminó, conteo sin escrituras, una auditoría por orden con su carga exacta, idempotencia y el día siguiente; cada
+  retención (`CLAIM_OPEN`, `OPEN`, `INVESTIGATING`) y su fin; aislamiento de tenant y de operador; lotes con tope y dos
+  corridas concurrentes; la frontera de incidencias con dos transacciones vivas: una confirmada mientras el lote espera
+  el candado lo detiene y una todavía abierta sigue la carrera aceptada; rollback si falla la auditoría; el ciclo en
+  modo conteo con `DRY_RUN_RECORDS_DUE`); `PrivacyRetentionTests` (SQL del paso: reloj y retenciones compartidos, solo
+  las columnas de identificadores, un solo `DELETE` con el predicado otra vez; composición que exige
+  `AddOrdersAutoClose`); `OrderTransitionReasonArchitectureTests` (solo el paso borra y lee la tabla, sin nombrar la
+  columna cifrada; el Worker lo compone una vez, después de la composición de Orders, y la API nunca).
 - Parte E: `PrivacyRetentionTests` (las líneas de log del job: totales, una por paso y regla con algún conteo, el motivo
   de un ciclo fallido, un paso fallido bajo cada regla, la clase del error de un ciclo que no pudo correr y ninguna
   línea sin conteos); `ObservabilityArchitectureTests` (las propiedades `Step`, `Rule` y `Reason` en la lista permitida);

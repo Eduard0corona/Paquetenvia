@@ -10,6 +10,7 @@ using Locations.Infrastructure.Retention;
 using Notifications.Infrastructure;
 using Orders.Infrastructure;
 using Orders.Infrastructure.RecipientNotices;
+using Orders.Infrastructure.Retention;
 using Organizations.Infrastructure.Notifications;
 using Paqueteria.Infrastructure.Database.Outbox.Retention;
 using Paqueteria.Infrastructure.Cloud;
@@ -65,6 +66,9 @@ builder.Services.AddPricingPrivacyRetention(builder.Configuration);
 // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): proof photos 330 days after the photo clock; it reuses the
 // Custody composition above, whose validation pass also deletes quarantine objects at 7 days.
 builder.Services.AddCustodyPrivacyRetention(builder.Configuration);
+// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part H): the order transition reasons 90 days after the
+// order's contact clock; it reuses the Orders composition of AddOrdersAutoClose above.
+builder.Services.AddOrdersPrivacyRetention(builder.Configuration);
 builder.Services
     .AddHealthChecks()
     .AddCheck("process", () => HealthCheckResult.Healthy(), tags: ["live"]);
