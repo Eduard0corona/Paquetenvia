@@ -2045,8 +2045,8 @@ items:
   - Bicep build and what-if
   approval_gate: GATE-004 and GATE-007
 - id: OPS-006
-  decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15); parts F to H
-    ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (project owner; X23 and X25 to X29)
+  decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15); ORDER-TRANSITION-REASON-ERASABLE-2026-12-26
+    for parts F to H (project owner; X23 and X25 to X29)
   epic: Operations
   release: MVP-1
   title: Borrado automático por plazo de retención (aviso de privacidad, sección 7)
