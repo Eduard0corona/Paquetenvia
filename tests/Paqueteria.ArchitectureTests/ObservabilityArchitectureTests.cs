@@ -553,6 +553,13 @@ public sealed partial class ObservabilityArchitectureTests
         }
     }
 
+    /// <summary>
+    /// The alert and workbook queries read the OBS-002 events and their allowlisted properties. One rule also reads one
+    /// line without an event id (PRIVACY-RETENTION-ALARM-2026-12-27, owner answer X30): the cycle line of the
+    /// privacy.retention job, by its logger category and its <c>Outcome</c>, because only that line says a cycle ended
+    /// capped. It carries counts and fixed names only, and the job never enters an organization context, so the log
+    /// enrichment adds no pseudonym or role kind to it; <c>PrivacyRetentionAlertTests</c> checks the line itself.
+    /// </summary>
     [Fact]
     public void Pilot_alerts_query_only_obs002_events_and_dimensions()
     {
@@ -577,6 +584,17 @@ public sealed partial class ObservabilityArchitectureTests
         {
             Assert.Contains($"\"{lane}\"", template, StringComparison.Ordinal);
         }
+
+        // The one line read without an event id, and only for its Outcome: the privacy.retention job's cycle line.
+        Assert.Equal(
+            ["Paqueteria.Infrastructure.Privacy.Retention.PrivacyRetentionJob"],
+            CategoryPattern().Matches(template).Select(match => match.Groups["category"].Value));
+        Assert.Equal(1, Regex.Count(template, Regex.Escape("Category = tostring(e.Category)")));
+        Assert.Equal(1, Regex.Count(template, @"\be\.Category\b"));
+        Assert.DoesNotContain(
+            "TelemetryOrganizationContext",
+            File.ReadAllText(TestRepository.GetPath("src/BuildingBlocks/Paqueteria.Infrastructure/Privacy/Retention/PrivacyRetentionJob.cs")),
+            StringComparison.Ordinal);
 
         Assert.DoesNotContain("param alertEmailAddress string =", template, StringComparison.Ordinal);
     }
@@ -1000,4 +1018,7 @@ public sealed partial class ObservabilityArchitectureTests
 
     [GeneratedRegex(@"toint\(e\.EventId\) == (?<id>\d{4})|EventId (?:==|in \()\s*(?<id>\d{4})|Log_s has ""(?<id>\d{4})""")]
     private static partial Regex EventIdPattern();
+
+    [GeneratedRegex(@"Category == ""(?<category>[^""]+)""")]
+    private static partial Regex CategoryPattern();
 }
