@@ -816,10 +816,32 @@ Consequences:
   been deployed, the API and the Worker never go back to a SHA without it, and the migration stays. An earlier API
   writes the resolution reason in plain text into the append-only audit again, where it can never be erased, and an
   earlier Worker never erases the reason columns. The same holds while two versions run side by side during a rollout.
-  - Before dispatching any deploy or rollback, check that the target SHA contains the step:
+  - **Target check**, before dispatching any deploy or rollback:
     `git cat-file -e <sha>:src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261226000400_AddIncidentResolutionReason.cs`
-    must succeed. Run the same check on the SHA the API and the Worker serve now (the previous run's summary names
-    it, §6.2), unless neither app has a revision yet.
+    must succeed for the target SHA.
+  - **First adoption, path (A): empty pilot.** This is today's case: *Deploy Azure PILOT* has never run. X22 serves
+    from the first revision, and only the target check applies to the first run's `tested_git_sha`.
+  - **First adoption, path (B): an environment that already serves a pre-X22 revision.** None exists today. The
+    authorized operator:
+    1. stops the writers with the pattern of §6.4 step 1: multiple revision mode, then deactivate the running revision
+       of `ca-pv-pilot-api` and `ca-pv-pilot-worker`;
+    2. checks every revision of both apps, not only `latestRevisionName`, and keeps every pre-X22 revision inactive,
+       with no traffic or replicas:
+       `az containerapp revision list -n <app> -g "$RG" --query "[].{name:name,active:properties.active,image:properties.template.containers[0].image}" -o table`;
+    3. deploys the migration together with an API and a Worker certified by image digest, in one run of an X22 SHA.
+       Stage 3 runs the migrate job before stage 4 deploys the apps by digest, and the revision check (§6.1 step 5)
+       waits until each latest revision is ready, active, `Healthy` and on this run's digest. The migration file alone
+       does not prove which code runs;
+    4. reopens only when both apps pass that check and no active revision of either app runs a pre-X22 image;
+    5. if the run fails, stays closed and never re-activates a pre-X22 revision.
+    - **Gap in today's workflow.** Its step *Start or restart the API and Worker on the current database credentials*
+      runs after stage 3. When the latest revision of either app is inactive, it runs `az containerapp revision
+      activate` on it; this was written for the restore of §6.4 step 5. In path (B) that revision is the pre-X22 one,
+      so it would serve again until stage 4's revision is ready, against steps 1 and 5.
+    - Path (B) therefore needs a workflow change that leaves a pre-X22 revision stopped. Until that change exists, an
+      environment in (B) stays closed.
+  - **Serving check**, once X22 is adopted: every later deploy or rollback also runs the target check on the SHA the
+    API and the Worker serve now (the previous run's summary names it, §6.2).
   - No revision able to write the old audit field may receive traffic during the rollout. `apps.bicep` sets
     `activeRevisionsMode: 'Single'` on `ca-pv-pilot-api` and `ca-pv-pilot-worker`, each with `maxReplicas: 1`. In
     single revision mode the current revision keeps serving until the new one is ready and is then replaced

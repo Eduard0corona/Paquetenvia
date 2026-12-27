@@ -115,6 +115,16 @@ Restricciones que la solución debe respetar:
          borra antes de plazo, ni se salta una retención (hold) para hacer posible un rollback.
        - El Down del esquema solo procede si ninguna incidencia guarda un motivo; el propio Down lo exige
          (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
+       - Primera adopción (runbook del piloto, §6.3):
+         - (A) Piloto vacío, el caso de hoy porque nunca se ha desplegado: X22 desde la primera revisión, y solo se
+           comprueba el SHA destino.
+         - (B) Entorno que ya sirve una revisión anterior a X22: se detienen los escritores, se revisan todas las
+           revisiones de la API y el Worker, y se despliega la migración con una API y un Worker certificados por
+           digest. Se reabre solo con ambos sanos y sin escritor anterior. Si falla, se queda cerrado sin reactivar la
+           versión anterior.
+         - El flujo de despliegue actual reactiva una última revisión detenida antes de la etapa 4, así que (B) necesita
+           antes un cambio en ese flujo.
+         - Una vez adoptado X22, la comprobación del SHA que sirve rige cada despliegue o rollback.
    - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
      `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
      - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
