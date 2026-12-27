@@ -328,13 +328,16 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
     [PostgreSqlContractFact]
     public async Task An_open_claim_or_an_open_or_investigating_incident_holds_the_erasure_until_it_ends()
     {
+        // The closed incidents also hold a resolution reason (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26): a hold
+        // keeps it exactly as it keeps the description.
         await using var claim = await OrderAsync("CLAIM_OPEN");
-        var claimed = await InsertIncidentAsync(claim, claim.OrderId, "RESOLVED", AsOf.AddDays(-200));
+        var claimed = await InsertIncidentAsync(claim, claim.OrderId, "RESOLVED", AsOf.AddDays(-200), withReason: true);
         await using var open = await OrderAsync();
-        var openResolved = await InsertIncidentAsync(open, open.OrderId, "RESOLVED", AsOf.AddDays(-200));
+        var openResolved = await InsertIncidentAsync(open, open.OrderId, "RESOLVED", AsOf.AddDays(-200), withReason: true);
         var stillOpen = await InsertIncidentAsync(open, open.OrderId, "OPEN", null);
         await using var investigating = await OrderAsync();
-        var investigatingResolved = await InsertIncidentAsync(investigating, investigating.OrderId, "REJECTED", AsOf.AddDays(-200));
+        var investigatingResolved = await InsertIncidentAsync(
+            investigating, investigating.OrderId, "REJECTED", AsOf.AddDays(-200), withReason: true);
         var underInvestigation = await InsertIncidentAsync(investigating, investigating.OrderId, "INVESTIGATING", null);
         await using var worker = CreateWorker();
         var step = Step(worker);
@@ -351,6 +354,10 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.Equal((true, true), await DescriptionAsync(investigatingResolved));
         Assert.Equal((true, true), await DescriptionAsync(stillOpen));
         Assert.Equal((true, true), await DescriptionAsync(underInvestigation));
+        foreach (var heldReason in new[] { claimed, openResolved, investigatingResolved })
+        {
+            Assert.Equal((true, true), await ReasonAsync(heldReason));
+        }
 
         // The holds end: the claim is resolved and the open incidents are decided today. The erasure runs at the first
         // cycle after, adding no time; the incidents decided today are not due.
@@ -371,6 +378,10 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.Equal((false, false), await DescriptionAsync(investigatingResolved));
         Assert.Equal((true, true), await DescriptionAsync(stillOpen));
         Assert.Equal((true, true), await DescriptionAsync(underInvestigation));
+        foreach (var releasedReason in new[] { claimed, openResolved, investigatingResolved })
+        {
+            Assert.Equal((false, false), await ReasonAsync(releasedReason));
+        }
     }
 
     [PostgreSqlContractFact]

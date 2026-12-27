@@ -811,6 +811,28 @@ Consequences:
   never rolls a schema back.
 - **Routing emergency:** the owner can repoint the route to Web only with
   `az containerapp env http-route-config update ... --yaml <file>`. The next workflow run restores it.
+- **Incident resolution reason: fix-forward only (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26, X22;
+  ADR-OPS-006).** Once a SHA that contains the Incidents lane step `20261226000400_AddIncidentResolutionReason` has
+  been deployed, the API and the Worker never go back to a SHA without it, and the migration stays. An earlier API
+  writes the resolution reason in plain text into the append-only audit again, where it can never be erased, and an
+  earlier Worker never erases the reason columns. The same holds while two versions run side by side during a rollout.
+  - Before dispatching any deploy or rollback, check that the target SHA contains the step:
+    `git cat-file -e <sha>:src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261226000400_AddIncidentResolutionReason.cs`
+    must succeed. Run the same check on the SHA the API and the Worker serve now (the previous run's summary names
+    it, §6.2), unless neither app has a revision yet.
+  - No revision able to write the old audit field may receive traffic during the rollout. `apps.bicep` sets
+    `activeRevisionsMode: 'Single'` on `ca-pv-pilot-api` and `ca-pv-pilot-worker`, each with `maxReplicas: 1`. In
+    single revision mode the current revision keeps serving until the new one is ready and is then replaced
+    (Microsoft Learn, *Revisions*, quoted in §9). So when both SHAs pass the check above, only X22-compatible code
+    serves at any moment. Never activate a revision older than the step in multiple revision mode; the writer stop of
+    §6.4 deactivates and later re-activates the same revision, which this rule allows.
+  - If no X22-compatible version can serve, keep incident resolution and rejection unavailable until one can. Do not
+    deploy an older SHA. The only documented switch is the routing emergency above, and it stops the whole API.
+  - Keep the retention job off (`PrivacyRetention__Enabled=false` on the Worker) rather than run it on an older Worker.
+    A job that does not run only delays the erasure.
+  - Never store the reason in plain text, erase a reason before its term or skip a hold to make a schema rollback
+    possible. The step's Down runs only while no incident holds a reason, and it enforces that itself
+    (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
 
 ### 6.4 Restore and restore drill
 

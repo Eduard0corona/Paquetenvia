@@ -101,6 +101,20 @@ Restricciones que la solución debe respetar:
      - La fila de auditoría nombra `INCIDENT_DESCRIPTION` si alguna incidencia borrada de la orden aún tenía
        descripción e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo (un reporte del repartidor puede no tener
        descripción).
+     - **Rollback desde X22: solo hacia adelante.** La migración `20261226000400_AddIncidentResolutionReason` se queda.
+       Una vez desplegado X22, ninguna versión anterior a X22 puede atender `resolveIncident` ni correr el job de
+       retención:
+       - la API anterior vuelve a escribir el motivo en claro en la auditoría, que es de solo inserción, así que ese
+         motivo ya no se podría borrar;
+       - el Worker anterior no borra `resolution_reason_ciphertext` ni su llave, así que los motivos pasarían su plazo.
+       - Lo mismo vale durante un despliegue con versiones mezcladas: ninguna revisión anterior a X22 recibe tráfico ni
+         corre el job (el runbook del piloto, §6.3, dice cómo se comprueba).
+       - Si hay que retroceder por disponibilidad, se usa una versión compatible con X22. Si no hay ninguna, se bloquean
+         la resolución y el rechazo de incidencias hasta tenerla, y el job de retención se deja apagado en vez de
+         correrlo con un Worker anterior (no correr solo retrasa el borrado). Nunca se guarda el motivo en claro, ni se
+         borra antes de plazo, ni se salta una retención (hold) para hacer posible un rollback.
+       - El Down del esquema solo procede si ninguna incidencia guarda un motivo; el propio Down lo exige
+         (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
    - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
      `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
      - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
@@ -198,6 +212,8 @@ Restricciones que la solución debe respetar:
   `paqueteria_retention_executor NOLOGIN BYPASSRLS` con `SET` para el rol de despliegue antes de que corra el lane
   Organizations. Es lo mismo que con el ejecutor del cierre automático. Sin eso, el puente E-002 se detiene con
   `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` antes de escribir nada.
+- Rollback de código una vez desplegado X22: solo hacia adelante, con una versión compatible con X22 (ver el paso de
+  incidentes en «Decisión»).
 - Rollback operativo: `PrivacyRetention:Enabled=false` y reiniciar el Worker. Para que la base deje de exponer el
   descubrimiento: `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM
   paqueteria_worker;`. Lo borrado queda borrado.
