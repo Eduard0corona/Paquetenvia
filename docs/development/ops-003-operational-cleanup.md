@@ -76,6 +76,54 @@ objetos en cuarentena que nunca se aceptan los borra AI-08 OPS-006
 modificación, dentro de la pasada de validación de evidencias y solo con
 `PrivacyRetention:Enabled`; ver `docs/development/ops-006-retention-deletions.md`.
 
+## Huellas de solicitudes con texto escrito (X32)
+
+Respuesta del owner X32: "Pruebas y aviso (Recommended)". Tres scopes de `platform.idempotency_keys` guardan en
+`request_hash` un SHA-256 sin llave de un JSON canónico que incluye texto que escribió una persona:
+
+| Scope | Texto incluido | Vida de la llave |
+| --- | --- | --- |
+| `ORD-002:TRANSITION_ORDER` (`transitionOrder`) | el motivo (`OrderTransitionCanonicalizer`) | `Orders:IdempotencyLifetimeMinutes`: 1440 por defecto (1–10080) |
+| `INC-001:RESOLVE_INCIDENT` (`resolveIncident`) | el motivo de resolución | 24 h fijas |
+| `INC-001:OPEN_INCIDENT` (`openIncident`) | la descripción | 24 h fijas |
+
+La purga borra una fila cuando ya venció y además tiene más de 72 h. Con las vidas por defecto, la fila es elegible a
+las 72 h de creada. Con un job sano y capacidad suficiente se borra en el primer ciclo después de eso. **Por eso 72 h
++ 15 min es el tiempo esperado, no un máximo garantizado.** Lo alargan:
+
+- el tope de un ciclo: 10 lotes de 1,000 filas cada 900 s, compartidos por todos los scopes, de la expiración más
+  antigua a la más reciente; un rezago mayor espera a los ciclos siguientes;
+- el job detenido, ciclos fallidos o un bloqueo de fila que agota el tiempo del comando (30 s por lote);
+- una restauración que devuelve filas ya purgadas: el ciclo siguiente las vuelve a borrar;
+- el scheduler espera los 900 s después de terminar cada ciclo, así que un ciclo largo corre el siguiente;
+- con `Orders:IdempotencyLifetimeMinutes` mayor de 4320 (72 h), la fila vive hasta que vence: hasta 7 días con 10080.
+  El piloto usa 1440, pero el ajuste no está entre los que fija la plataforma.
+
+`OperationalCleanupReasonFingerprintPostgreSqlContractTests` lo prueba contra PostgreSQL real. Las filas las escriben
+los servicios reales de ORD-002 e INC-001, con reloj fijo en el pasado y sus vidas reales. Los rezagos grandes son
+copias hechas dentro de la base. Cada borrado pasa por el job, el gateway con el login del Worker y la función reales.
+Las pruebas solo leen conteos agregados: nunca imprimen ni registran huellas, motivos, llaves ni identificadores.
+
+| Caso | Resultado |
+| --- | --- |
+| fila vencida con más de 72 h de cada scope | se borra; la de ORD-002 es la huella canónica con el motivo |
+| vencida pero con menos de 72 h, con más de 72 h pero vigente (vida de 10080 min), reciente | se conservan |
+| 10,003 filas elegibles con la configuración del piloto | el primer ciclo borra 10,000 y termina `capped`; el siguiente borra 3 |
+| falla inyectada después de dos lotes confirmados | esos lotes quedan borrados; nada más cambia |
+| lote que falla dentro de PostgreSQL (fila bloqueada, tiempo agotado) | el lote se revierte completo; el anterior queda |
+| reinicio (job, gateway y pool nuevos) | el ciclo siguiente borra exactamente lo que faltaba |
+| restauración de las filas purgadas | la función no guarda marca de avance; el ciclo siguiente las borra otra vez |
+| scheduler real | cada ciclo escribe 4602 con `Job=operations.cleanup.idempotency-keys`; tras un ciclo fallido, el siguiente termina |
+
+Límite conocido: un ciclo que falla después de confirmar lotes registra 0 filas en `operations.cleanup.rows` y no
+escribe su línea de conteos, aunque esos lotes quedaron borrados. Puede contar de menos, nunca dos veces.
+
+Fuera de alcance (comentarios del revisor en #410 y #411): no cambia el algoritmo de la huella; una versión con HMAC
+sería un contrato versionado aparte, compatible con las llaves ya guardadas. Tampoco cambian el piso de 72 h ni la vida
+de las llaves.
+
+El aviso cuando la purga deja de correr se construye sobre las alertas de OBS-002 en un paso posterior de este cambio.
+
 ## Rechazo en el servidor
 
 AI-05 `x-offline-operation-age`: `transitionOrder` y `createProofUploadSession`
