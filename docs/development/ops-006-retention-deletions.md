@@ -33,9 +33,9 @@ creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`
 a los 90 días). El SQL compartido está en `PrivacyRetentionClockSql`.
 
 Retenciones (X4): una orden en `CLAIM_OPEN`, o con alguna incidencia `OPEN` o `INVESTIGATING`, detiene el borrado de las
-descripciones de sus incidencias, de sus ubicaciones, de sus fotos y de sus motivos de cambio de estado. La retención solo retrasa: cuando termina, el siguiente ciclo
-borra lo que ya cumplió su plazo, sin sumar días. Resolver la reclamación o la incidencia cambia la orden, así que el
-reloj de contacto avanza con ella.
+descripciones de sus incidencias, de sus ubicaciones, de sus fotos y de sus motivos de cambio de estado. La retención
+solo retrasa: cuando termina, el siguiente ciclo borra lo que ya cumplió su plazo, sin sumar días. Resolver la
+reclamación o la incidencia cambia la orden, así que el reloj de contacto avanza con ella.
 
 ## Flujo
 
@@ -96,9 +96,9 @@ reloj de contacto avanza con ella.
 
    Concurrencia, con READ COMMITTED (cada sentencia toma su propia foto, así que el `DELETE` ve todo lo confirmado antes
    de empezar):
-   - Un cambio de estado de ORD-002 toma la orden `FOR UPDATE`. Si llega primero, la sentencia del candado lo espera y el
-     `DELETE` ve el `updated_at` nuevo: el reloj avanzó y la orden ya no vence. Si llega después, espera a que el lote
-     confirme, y la fila que escribe es nueva y no vence.
+   - Un cambio de estado de ORD-002 toma la orden `FOR UPDATE`. Si llega primero, la sentencia del candado lo espera y
+     el `DELETE` ve el `updated_at` nuevo: el reloj avanzó y la orden ya no vence. Si llega después, espera a que el
+     lote confirme, y la fila que escribe es nueva y no vence.
    - **Una incidencia confirmada antes de que empiece el `DELETE` detiene el borrado de su orden**: la sentencia la ve
      como retención si está `OPEN` o `INVESTIGATING` (y, en cualquier estado, su `created_at` mueve el reloj).
    - **Una incidencia que todavía se está abriendo cuando empieza el `DELETE` no lo detiene**: abrir una incidencia toma
@@ -106,8 +106,8 @@ reloj de contacto avanza con ella.
      carrera aceptada de los otros pasos («como si el borrado hubiera confirmado un momento antes»): las filas borradas
      ya habían cumplido su plazo y la incidencia nueva retiene la orden desde el lote siguiente.
    - Un segundo Worker espera las mismas filas y, cuando el primero confirma, ya no las encuentra: cada fila se borra y
-     se audita una vez. Si dos `DELETE` llegaran a bloquearse en orden distinto, PostgreSQL aborta uno por interbloqueo y
-     la estrategia de reintento del contexto repite toda la transacción, que ya no encuentra nada.
+     se audita una vez. Si dos `DELETE` llegaran a bloquearse en orden distinto, PostgreSQL aborta uno por
+     interbloqueo y la estrategia de reintento del contexto repite toda la transacción, que ya no encuentra nada.
 
    Composición: `AddOrdersPrivacyRetention` reutiliza la composición de Orders del Worker (`AddOrdersAutoClose`: el
    contexto de Orders sobre el pool `paqueteria_worker` y sus transacciones tenant), así que el Worker conserva un solo
@@ -288,11 +288,13 @@ se prueba con `Paqueteria.ContractTests`, cuya base ya trae el esquema completo.
 1. `PrivacyRetention:Enabled=false` (o `DryRun=true`) y reiniciar el Worker.
 2. Si la base debe dejar de exponer el descubrimiento, con la credencial de despliegue:
    `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM paqueteria_worker;`
-3. Lo borrado no se recupera; las filas de auditoría son append-only. Desde X23 el rollback de la API y del Worker es
-   solo hacia adelante (ADR-OPS-006, runbook del piloto §6.3): un Worker anterior no borraría los motivos. Por eso el `Down` del paso del lane Locations se
+3. Lo borrado no se recupera; las filas de auditoría son append-only. Por eso el `Down` del paso del lane Locations se
    niega cuando ya hay ubicaciones borradas, y el del lane Custody cuando ya hay evidencias registradas: se apaga el
    job, no se revierte la migración. Una foto borrada sigue recuperable 30 días en el borrado suave de Blob; la fila
    de `custody.proof_object_erasures` la seguiría ocultando de la descarga.
+4. Desde X23 el rollback de la API y del Worker es solo hacia adelante (ADR-OPS-006 y runbook del piloto §6.3): un
+   Worker anterior no borraría las filas de `orders.order_transition_reasons`. Para detener el paso de motivos se apaga
+   el job (punto 1); el `Down` del paso del lane Orders solo procede si no queda ninguna fila.
 
 ## Pruebas
 
