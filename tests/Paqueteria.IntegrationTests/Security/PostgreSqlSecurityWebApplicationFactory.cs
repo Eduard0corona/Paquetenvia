@@ -76,6 +76,7 @@ public class PostgreSqlSecurityWebApplicationFactory : WebApplicationFactory<Pro
         await ApplyNotificationsMigrationAsync(adminConnectionString);
         await ApplyIncidentsMigrationAsync(adminConnectionString);
         await ApplyOrganizationsMigrationAsync(adminConnectionString);
+        await ApplyOrdersMigrationAsync(adminConnectionString);
         await ApplyCustodyMigrationAsync(adminConnectionString);
 
         await using var admin = NpgsqlDataSource.Create(adminConnectionString);
@@ -1300,6 +1301,34 @@ public class PostgreSqlSecurityWebApplicationFactory : WebApplicationFactory<Pro
         await using var context = new Organizations.Infrastructure.Persistence.OrganizationsDbContext(
             options, new TenantDatabaseExecutionState());
         await context.Database.MigrateAsync();
+    }
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part G): a user's transition writes its protected reason
+    /// into orders.order_transition_reasons, which only the Orders lane step 20261226000500_AddOrderTransitionReasons
+    /// creates. Only that step runs here, as paqueteria_migrator and exactly as the lane runs it: the lane's earlier steps
+    /// rewrite functions that later lanes this factory does not apply finish (the public tracking projection of the
+    /// PlatformEvolution lane), and the AI-06 baseline already holds what they adopt.
+    /// </summary>
+    private static async Task ApplyOrdersMigrationAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using (var role = new NpgsqlCommand("SET LOCAL ROLE paqueteria_migrator", connection, transaction))
+        {
+            await role.ExecuteNonQueryAsync();
+        }
+
+        await using (var step = new NpgsqlCommand(
+                         global::Orders.Infrastructure.Persistence.Migrations.AddOrderTransitionReasons.RenderUpSql(),
+                         connection,
+                         transaction))
+        {
+            await step.ExecuteNonQueryAsync();
+        }
+
+        await transaction.CommitAsync();
     }
 
     /// <summary>

@@ -326,7 +326,9 @@ App settings wired by `apps.bicep`:
     with public tracking enabled and no valid key.
   - Every module provider set to `PostgreSql`.
   - `Realtime__Provider=SignalR`, `Backplane=InProcess`, allowed origins.
-  - ADP-001: `AZURE_CLIENT_ID`, `Locations__PiiProtector` and `Incidents__PiiProtector` set to
+  - ADP-001: `AZURE_CLIENT_ID`, `Locations__PiiProtector`, `Incidents__PiiProtector` and
+    `Orders__PiiProtector` (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the typed reason of an order status change;
+    without it a dispatcher's or an administrator's status change answers `503`) set to
     `AzureKeyVault`, `PiiProtection__AzureKeyVault__KeyId`, `ProofStorage__Provider=AzureBlob`,
     `ProofStorage__ThreatScanner=DefenderForStorage`, `ProofStorage__AzureBlob__ServiceUri`,
     `DataProtection__Provider=PostgreSql` plus the `DataProtection__KeyEncryption__*` settings.

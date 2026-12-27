@@ -969,6 +969,19 @@ public sealed class DatabaseBaselineAssertions
                 cancellationToken).ConfigureAwait(false);
             checks++;
 
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part G; AI-18 deployment assertion 46): once the
+            // Orders lane step installs the protected transition reasons, the table keeps FORCE RLS, its one owner policy,
+            // its consistency trigger with its invoker trigger function that no role may call and its update guard;
+            // paqueteria_app holds exactly INSERT, paqueteria_worker exactly SELECT on the three identifiers and DELETE,
+            // and no other runtime role holds anything; no runtime role reads the ciphertext or its key version.
+            await AddRowsAsync(
+                violations,
+                connection,
+                activeTransaction,
+                OrderTransitionReasonsAssertionSql,
+                cancellationToken).ConfigureAwait(false);
+            checks++;
+
             await ProbeDefaultPrivilegesAsync(connection, activeTransaction, violations, cancellationToken).ConfigureAwait(false);
             checks++;
 
@@ -1463,6 +1476,82 @@ public sealed class DatabaseBaselineAssertions
           AND pg_catalog.has_table_privilege(role.name,erasure.oid,privilege.name)
               IS DISTINCT FROM ((role.name='paqueteria_worker' AND privilege.name IN ('SELECT','INSERT'))
                                 OR (role.name='paqueteria_app' AND privilege.name='SELECT'))
+        """;
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-18 deployment assertion 46): the catalog of
+    /// <c>orders.order_transition_reasons</c> once the Orders lane step installed it; before that, nothing to check.
+    /// </summary>
+    public const string OrderTransitionReasonsAssertionSql =
+        """
+        WITH reason AS (SELECT pg_catalog.to_regclass('orders.order_transition_reasons') AS oid),
+        check_function AS (SELECT pg_catalog.to_regprocedure('orders.check_order_transition_reason()') AS oid)
+        SELECT 'orders.order_transition_reasons is not owned by paqueteria_migrator'
+        FROM reason JOIN pg_catalog.pg_class c ON c.oid=reason.oid
+        WHERE pg_catalog.pg_get_userbyid(c.relowner)<>'paqueteria_migrator'
+        UNION ALL
+        SELECT 'orders.order_transition_reasons is missing ENABLE/FORCE RLS'
+        FROM reason JOIN pg_catalog.pg_class c ON c.oid=reason.oid
+        WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+        UNION ALL
+        SELECT 'orders.order_transition_reasons does not have exactly its tenant policy'
+        FROM reason
+        WHERE reason.oid IS NOT NULL
+          AND ((SELECT count(*) FROM pg_catalog.pg_policy p
+                WHERE p.polrelid=reason.oid AND p.polname='order_transition_reasons_tenant' AND p.polcmd='*'
+                  AND p.polpermissive AND p.polroles='{0}'::oid[]
+                  AND pg_catalog.pg_get_expr(p.polqual,p.polrelid)='security.app_allowed_org(owner_org_id)'
+                  AND pg_catalog.pg_get_expr(p.polwithcheck,p.polrelid)='security.app_allowed_org(owner_org_id)') <> 1
+               OR (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=reason.oid) <> 1)
+        UNION ALL
+        SELECT 'update guard missing or disabled: order_transition_reasons_no_update'
+        FROM reason
+        WHERE reason.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=reason.oid AND t.tgname='order_transition_reasons_no_update'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D'
+                            AND t.tgfoid='platform.reject_runtime_mutation()'::regprocedure)
+        UNION ALL
+        SELECT 'consistency trigger missing or disabled: order_transition_reasons_match_event'
+        FROM reason CROSS JOIN check_function
+        WHERE reason.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
+                          WHERE t.tgrelid=reason.oid AND t.tgname='order_transition_reasons_match_event'
+                            AND NOT t.tgisinternal AND t.tgenabled<>'D' AND t.tgfoid=check_function.oid)
+        UNION ALL
+        SELECT 'orders.check_order_transition_reason() differs from AI-06'
+        FROM reason CROSS JOIN check_function
+        WHERE reason.oid IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc f
+                          WHERE f.oid=check_function.oid AND NOT f.prosecdef
+                            AND pg_catalog.pg_get_userbyid(f.proowner)='paqueteria_migrator'
+                            AND f.proconfig='{"search_path=pg_catalog, pg_temp"}'::text[]
+                            AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(f.proacl) acl
+                                            WHERE acl.grantee<>f.proowner))
+        UNION ALL
+        SELECT 'runtime role ' || role.name || ' privilege ' || privilege.name || ' on orders.order_transition_reasons differs from AI-18'
+        FROM reason
+        CROSS JOIN unnest(ARRAY['paqueteria_app','paqueteria_worker','paqueteria_realtime','paqueteria_bootstrap',
+                                'paqueteria_retention_executor']) role(name)
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) privilege(name)
+        WHERE reason.oid IS NOT NULL
+          AND pg_catalog.to_regrole(role.name) IS NOT NULL
+          AND pg_catalog.has_table_privilege(role.name,reason.oid,privilege.name)
+              IS DISTINCT FROM ((role.name='paqueteria_app' AND privilege.name='INSERT')
+                                OR (role.name='paqueteria_worker' AND privilege.name='DELETE'))
+        UNION ALL
+        SELECT 'runtime role ' || role.name || ' column privilege ' || privilege.name || ' on orders.order_transition_reasons.'
+               || a.attname || ' differs from AI-18'
+        FROM reason
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=reason.oid AND a.attnum > 0 AND NOT a.attisdropped
+        CROSS JOIN unnest(ARRAY['paqueteria_app','paqueteria_worker','paqueteria_realtime','paqueteria_bootstrap',
+                                'paqueteria_retention_executor']) role(name)
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) privilege(name)
+        WHERE pg_catalog.to_regrole(role.name) IS NOT NULL
+          AND pg_catalog.has_column_privilege(role.name,reason.oid,a.attnum,privilege.name)
+              IS DISTINCT FROM ((role.name='paqueteria_app' AND privilege.name='INSERT')
+                                OR (role.name='paqueteria_worker' AND privilege.name='SELECT'
+                                    AND a.attname IN ('order_event_id','order_id','owner_org_id')))
         """;
 
     /// <summary>

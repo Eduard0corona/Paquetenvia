@@ -1219,7 +1219,8 @@ public sealed class IncidentsPostgreSqlContractTests(PostgreSqlContractFixture f
                 ClaimWindowHours = 72,
                 TransitionMetadataMaximumBytes = 4_096,
             }),
-            new SystemClock());
+            new SystemClock(),
+            new DeterministicMockOrderTransitionReasonProtector());
         return new OrderScope(context, service);
     }
 

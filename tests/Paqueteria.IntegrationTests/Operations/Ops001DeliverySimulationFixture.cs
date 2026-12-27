@@ -246,6 +246,8 @@ public sealed class Ops001DeliverySimulationFixture : IAsyncLifetime
         settings["Pricing:CommandTimeoutSeconds"] = "30";
         settings["Pricing:QuoteLifetimeMinutes"] = "30";
         settings["Orders:Provider"] = "PostgreSql";
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the dispatcher's typed reasons are stored protected.
+        settings["Orders:PiiProtector"] = "Mock";
         settings["Drivers:Provider"] = "PostgreSql";
         settings["Dispatch:Provider"] = "PostgreSql";
         settings["Realtime:OutboxDispatcher:WorkerId"] =

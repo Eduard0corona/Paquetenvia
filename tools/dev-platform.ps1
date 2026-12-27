@@ -335,6 +335,9 @@ function Set-HostConfiguration([string] $Kind) {
     $env:Locations__PiiProtector = "Mock"
     $env:Pricing__Provider = "PostgreSql"
     $env:Orders__Provider = "PostgreSql"
+    # ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a dispatcher's typed transition reason (the seed's
+    # LOCAL_SYNTHETIC_SEED included) is stored protected; locally with the synthetic protector.
+    $env:Orders__PiiProtector = "Mock"
     $env:PublicTracking__Provider = "PostgreSql"
     $env:Drivers__Provider = "PostgreSql"
     $env:Dispatch__Provider = "PostgreSql"

@@ -11,7 +11,9 @@ public sealed class OrderTransitionRejectionCodesTests
     [Fact]
     public void The_closed_enum_is_distinct_upper_snake_and_excludes_the_offline_code()
     {
-        Assert.Equal(24, OrderTransitionRejectionCodes.All.Count);
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 appended INVALID_REQUEST.
+        Assert.Equal(25, OrderTransitionRejectionCodes.All.Count);
+        Assert.Equal(OrderTransitionRejectionCodes.InvalidRequest, OrderTransitionRejectionCodes.All[^1]);
         Assert.Equal(
             OrderTransitionRejectionCodes.All.Count,
             OrderTransitionRejectionCodes.All.Distinct(StringComparer.Ordinal).Count());
@@ -39,11 +41,13 @@ public sealed class OrderTransitionRejectionCodesTests
         Assert.Null(OrderTransitionRejectionCodes.ForGuard("unknown_guard"));
         Assert.Null(OrderTransitionRejectionCodes.ForGuard("SATISFIED"));
 
-        // Every code of the enum is reachable from a rule or a guard; none is decorative.
+        // Every code of the enum is reachable from a rule, a guard or the DRIVER code rule
+        // (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26); none is decorative.
         var reachable = registry.Guards.Select(guard => OrderTransitionRejectionCodes.ForGuard(guard.Code)!)
             .Concat(Enum.GetValues<OrderTransitionRuleCode>()
                 .Select(OrderTransitionRejectionCodes.ForRule)
                 .OfType<string>())
+            .Append(OrderTransitionRejectionCodes.InvalidRequest)
             .ToHashSet(StringComparer.Ordinal);
         Assert.Equal(
             OrderTransitionRejectionCodes.All.Order(StringComparer.Ordinal),

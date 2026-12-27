@@ -5,7 +5,7 @@ namespace Paqueteria.ContractTests;
 
 public sealed partial class OpenApiBaselineTests
 {
-    private const string ExpectedSha256 = "558d80d64106f06ea260f445878a3a067ae1dae8522781a36d2109255ab994b9";
+    private const string ExpectedSha256 = "df212bfaec1cbef5f6f7c183e29b1e1a458d2148a7b675cc63669413879d6d48";
 
     [Fact]
     public void Canonical_openapi_contract_exists_and_matches_v0_6()

@@ -210,6 +210,8 @@ public sealed class PilotRehearsalTests(PlatformEndToEndFixture fixture, ITestOu
             ["Finance:Provider"] = "PostgreSql",
             ["Finance:CommandTimeoutSeconds"] = "30",
             ["Incidents:PiiProtector"] = "Mock",
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the dispatcher's typed transition reasons are stored protected.
+            ["Orders:PiiProtector"] = "Mock",
             ["PublicTracking:LookupPermitLimit"] = "1000",
         };
         foreach (var policy in new[]

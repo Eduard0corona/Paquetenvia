@@ -214,6 +214,10 @@ PLATFORM_MANAGED_PREFIXES = (
     "PiiProtection__",
     "Locations__",
     "Incidents__",
+    # ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (guard 16): the transition reason protector is a reviewed apps.bicep
+    # value; the other Orders__ settings stay where they are.
+    "Orders__PiiProtector",
+    "Orders__PiiKeyVersion",
     "OutboxRetention__",
     "OperationalCleanup__",
     # RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part E): the privacy.retention job runs on the Worker in count-only
@@ -913,6 +917,8 @@ def guard_16_adp_contract(ctx: Context) -> GuardResult:
             "AZURE_CLIENT_ID": None,
             "Locations__PiiProtector": "AzureKeyVault",
             "Incidents__PiiProtector": "AzureKeyVault",
+            # ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X25): the typed reason of an order status change.
+            "Orders__PiiProtector": "AzureKeyVault",
             "PiiProtection__AzureKeyVault__KeyId": None,
             "ProofStorage__Provider": "AzureBlob",
             "ProofStorage__ThreatScanner": "DefenderForStorage",

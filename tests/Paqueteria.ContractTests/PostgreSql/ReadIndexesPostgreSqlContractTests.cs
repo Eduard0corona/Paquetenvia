@@ -36,19 +36,19 @@ public sealed partial class ReadIndexesPostgreSqlContractTests(PostgreSqlContrac
         Assert.Equal(
             AddAssignmentReadIndexes.MigrationId,
             Assert.Single(verified, state => state.Module == "Dispatch").MigrationId);
-        // AI-08 NTF-004 follows the read-index step in Orders (its consent table); the read-index step keeps its own
-        // source rule and is the step right before it.
+        // AI-08 NTF-004 (its consent table) and ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (the transition reason
+        // table) follow the read-index step in Orders; the read-index step keeps its own source rule.
         Assert.Equal(
-            AddRecipientNoticeConsents.MigrationId,
+            AddOrderTransitionReasons.MigrationId,
             Assert.Single(verified, state => state.Module == "Orders").MigrationId);
         Assert.Equal(
-            [AddOrderReadIndexes.MigrationId, AddRecipientNoticeConsents.MigrationId],
+            [AddOrderReadIndexes.MigrationId, AddRecipientNoticeConsents.MigrationId, AddOrderTransitionReasons.MigrationId],
             typeof(AddOrderReadIndexes).Assembly.GetTypes()
                 .Where(type => type.GetCustomAttribute<DbContextAttribute>()?.ContextType == typeof(OrdersDbContext))
                 .Select(type => type.GetCustomAttribute<MigrationAttribute>()?.Id)
                 .OfType<string>()
                 .Order(StringComparer.Ordinal)
-                .TakeLast(2));
+                .TakeLast(3));
     }
 
     [PostgreSqlContractFact]

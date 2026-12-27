@@ -47,14 +47,19 @@ public sealed class RecipientNoticeConsentPostgreSqlContractTests(PostgreSqlCont
     // ------------------------------------------------------------------ the lane step and its catalog
 
     [PostgreSqlContractFact]
-    public async Task The_consent_step_is_the_latest_orders_migration_with_the_exact_declared_catalog()
+    public async Task The_consent_step_is_in_the_orders_lane_with_the_exact_declared_catalog()
     {
+        // No longer the lane's latest step: ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 follows.
         var verified = Assert.Single(ModuleMigrationCoordinator.VerifySources(), state => state.Module == Module);
-        Assert.Equal(AddRecipientNoticeConsents.MigrationId, verified.MigrationId);
+        Assert.Equal(AddOrderTransitionReasons.MigrationId, verified.MigrationId);
         Assert.Equal(
-            AddRecipientNoticeConsents.MigrationId,
+            AddOrderTransitionReasons.MigrationId,
             await ScalarAsync<string>(fixture.DeploymentConnectionString,
                 "SELECT max(\"MigrationId\") FROM platform.__ef_migrations_history_orders"));
+        Assert.Equal(
+            1L,
+            await ScalarAsync<long>(fixture.DeploymentConnectionString,
+                $"SELECT count(*) FROM platform.__ef_migrations_history_orders WHERE \"MigrationId\"='{AddRecipientNoticeConsents.MigrationId}'"));
         await AssertCanonicalShapeAsync(fixture.DeploymentConnectionString);
         await using var connection = await fixture.AdminDataSource.OpenConnectionAsync();
         await new DatabaseBaselineAssertions().AssertAsync(connection);
@@ -75,7 +80,9 @@ public sealed class RecipientNoticeConsentPostgreSqlContractTests(PostgreSqlCont
 
             var coordinator = new ModuleMigrationCoordinator();
             await coordinator.ApplyAsync(connectionString, CancellationToken.None);
-            Assert.Equal(AddRecipientNoticeConsents.MigrationId, (await HistoryAsync(connectionString))[^1]);
+            Assert.Equal(
+                [AddRecipientNoticeConsents.MigrationId, AddOrderTransitionReasons.MigrationId],
+                (await HistoryAsync(connectionString)).TakeLast(2));
             Assert.Equal("APPLIED", await LaneStatusAsync(coordinator, connectionString));
             await AssertCanonicalShapeAsync(connectionString);
             await AssertBaselineAsync(connectionString);
@@ -111,6 +118,11 @@ public sealed class RecipientNoticeConsentPostgreSqlContractTests(PostgreSqlCont
                 await ExecuteAsMigratorAsync(connectionString, repair);
                 await AssertBaselineAsync(connectionString);
             }
+
+            // The newer transition reason step holds no reason here, so it rolls back first and the consent step is
+            // the newest again.
+            await RollBackStepAsync(connectionString, AddOrderTransitionReasons.MigrationId);
+            Assert.Equal(AddRecipientNoticeConsents.MigrationId, (await HistoryAsync(connectionString))[^1]);
 
             // A consent blocks the rollback; the table, the row and the history stay.
             var (org, user, order) = await InsertMinimalOrderAsync(connectionString);
@@ -488,7 +500,9 @@ public sealed class RecipientNoticeConsentPostgreSqlContractTests(PostgreSqlCont
     /// Rolls the step back exactly as EF Core's migrator does, as <c>paqueteria_migrator</c>: its Down operations and the
     /// removal of its history row, in one transaction.
     /// </summary>
-    private static async Task RollBackStepAsync(string connectionString)
+    private static async Task RollBackStepAsync(
+        string connectionString,
+        string migrationId = AddRecipientNoticeConsents.MigrationId)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
@@ -507,10 +521,10 @@ public sealed class RecipientNoticeConsentPostgreSqlContractTests(PostgreSqlCont
         await using var context = new OrdersDbContext(options, new TenantDatabaseExecutionState());
         var assembly = context.GetService<IMigrationsAssembly>();
         var migration = assembly.CreateMigration(
-            assembly.Migrations[AddRecipientNoticeConsents.MigrationId],
+            assembly.Migrations[migrationId],
             context.Database.ProviderName!);
         var commands = context.GetService<IMigrationsSqlGenerator>().Generate(migration.DownOperations);
-        var history = context.GetService<IHistoryRepository>().GetDeleteScript(AddRecipientNoticeConsents.MigrationId);
+        var history = context.GetService<IHistoryRepository>().GetDeleteScript(migrationId);
 
         await using var transaction = await connection.BeginTransactionAsync();
         foreach (var sql in commands.Select(command => command.CommandText).Append(history))

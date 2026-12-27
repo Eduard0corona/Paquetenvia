@@ -311,6 +311,10 @@ public sealed class OrderAutoCloseTests
             new OrderTransitionGuardRegistry().Guards.Select(guard => guard.Code),
             provider.GetRequiredService<OrderTransitionGuardRegistry>().Guards.Select(guard => guard.Code));
         Assert.Null(scope.ServiceProvider.GetService<IOrderTransitionService>());
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the system actor writes only its fixed text and never protects a
+        // reason, so the Worker composes the protector that refuses everything and never reaches Key Vault.
+        Assert.IsType<DisabledOrderTransitionReasonProtector>(
+            scope.ServiceProvider.GetRequiredService<IOrderTransitionReasonProtector>());
     }
 
     [Fact]
