@@ -827,7 +827,7 @@ public sealed class OrderAutoClosePostgreSqlContractTests(PostgreSqlContractFixt
         {
             // Roll this database back to an installation provisioned before ORD-AUTO-CLOSE: no executor role, no
             // function, Orders history without the auto-close step.
-            await ExecuteAdminAsync(
+            await PrivilegedRoleRollback.ExecuteAsync(fixture.AdminDataSource, Executor,
                 $"""
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};

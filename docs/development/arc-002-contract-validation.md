@@ -38,6 +38,38 @@ LIF-001/ADR-034 for AI-18 (2026-09-26, PR #83).
 The fixture requires PostgreSQL major version 18 and PostGIS 3.6. Runtime connections are non-superuser logins with only their
 intended `paqueteria_app` or `paqueteria_worker` membership.
 
+## Admin DDL that drops a privileged role (X35)
+
+Five tests roll the database back to an installation that predates a privileged role: `DROP OWNED BY` the executor,
+then `DROP TABLE` of its lane's tables (`OrderAutoClose`, `ClaimWindowFinalization`, `OperationalCleanup`,
+`BffSessionStore`, and `MasterDataLoader` on its isolated database). On PR #413 (job 161090228951) the `OrderAutoClose`
+one failed once with `40P01 deadlock detected` and passed on re-run.
+
+**Cause.** Autovacuum, not a session left behind by another test. `DROP OWNED BY` revokes the role's grants by
+rewriting the `pg_class` row of every table it holds a privilege on; for the auto-close executor that is `orders.orders`
+(a column grant). On PostgreSQL 18, the fixture's version, VACUUM and ANALYZE, autovacuum included, wait for that
+transaction before they write the table's statistics, and they keep SHARE UPDATE EXCLUSIVE on the table while they
+wait. The next statement, `DROP TABLE orders.order_transition_reasons`, needs ACCESS EXCLUSIVE on `orders.orders`
+because of its foreign key, so it waits for the autovacuum. After `deadlock_timeout` (1 s) PostgreSQL breaks the cycle by failing the DDL. It needs an
+autovacuum of `orders.orders` in progress at that moment, which is why it is rare. The failed test took 1.13 s: its
+setup plus that 1 s.
+
+**Evidence.** A temporary harness (not committed) forced autovacuum onto `orders.orders` and ran the unchanged DDL while
+it was in progress. 48 of 60 runs failed. The server log named `DROP TABLE orders.order_transition_reasons` waiting for
+AccessExclusiveLock, and `autovacuum: VACUUM ANALYZE orders.orders` waiting for ShareLock on its transaction. Through the
+helper below, 0 of 60 failed. A full local run checked after every contract test for other client sessions running, in
+a transaction or holding locks, and found none in 805 tests.
+
+**Fix and guard.** These tests run the DDL through `PrivilegedRoleRollback.ExecuteAsync`
+(`tests/Paqueteria.ContractTests/PostgreSql/Fixtures/PrivilegedRoleRollback.cs`). In the same transaction it first takes
+ACCESS EXCLUSIVE on every table the role holds a privilege on. An autovacuum that holds one of them has not waited for
+this transaction yet, so it finishes or PostgreSQL cancels it; none can start before the commit. Before that, the helper
+fails with `X35_LEFTOVER_SESSIONS` if another client session of the database is running, in a transaction or holding
+locks. The message carries counts, states, the statement's first keyword and the locked relations, never statement
+text or parameters. `PrivilegedRoleRollbackGuardTests` fails when a contract test writes `DROP OWNED BY` outside the
+helper. The same rule applies to any admin DDL that changes a table's grants and later takes a stronger lock on that
+table in the same transaction: lock the table first.
+
 ## Purge contract
 
 The real branches of `security.purge_outbox` and

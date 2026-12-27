@@ -733,7 +733,7 @@ public sealed class BffSessionStorePostgreSqlContractTests(PostgreSqlContractFix
             // Roll this database back to an installation provisioned before AI-06/AI-18 knew the BFF
             // session store: no table, no session executor, no session functions, no BFF purge, and both
             // lane histories one migration behind.
-            await ExecuteAdminAsync(
+            await PrivilegedRoleRollback.ExecuteAsync(fixture.AdminDataSource, Executor,
                 $"""
                 DROP FUNCTION security.purge_bff_sessions(integer);
                 DROP TABLE identity.bff_sessions;
