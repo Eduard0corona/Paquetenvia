@@ -401,6 +401,15 @@ var apiEnv = concat(productionEnv, proofStorageEnv, dataProtectionEnv, apiKeyVau
     name: 'Orders__Provider'
     value: 'PostgreSql'
   }
+  // ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): an order idempotency key, whose
+  // request hash includes the typed reason of a status change, lives 24 hours, so the OPS-003 purge deletes it once its
+  // 72-hour floor passes. Set here rather than left to the code default, so an image whose appsettings.json differs
+  // cannot change it; guard P19 requires exactly 1440 on the API and the Worker, and P17 keeps it out of
+  // apps.settings.json.
+  {
+    name: 'Orders__IdempotencyLifetimeMinutes'
+    value: '1440'
+  }
   {
     name: 'PublicTracking__Provider'
     value: 'PostgreSql'
@@ -511,6 +520,12 @@ var workerEnv = concat(productionEnv, proofStorageEnv, dataProtectionEnv, worker
   {
     name: 'Orders__AutoClose__Enabled'
     value: 'true'
+  }
+  // ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34): the automatic close writes order idempotency keys too, with the lifetime
+  // the API uses (guard P19).
+  {
+    name: 'Orders__IdempotencyLifetimeMinutes'
+    value: '1440'
   }
   // PILOT-CLEANUPS-ENABLED. OPS-004: purge only old PROCESSED/DEAD outbox rows through the maintenance
   // functions, with the contract retention defaults (business 7 d / 30 d, location 1 d / 7 d; not overridden).

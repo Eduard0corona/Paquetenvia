@@ -419,7 +419,7 @@ public sealed class ClaimWindowFinalizationPostgreSqlContractTests(PostgreSqlCon
             // Roll this database back to what an installation provisioned before AI-18 knew the
             // lifecycle executor looks like: no role, no function, Orders history at RTM-002. The later
             // TRK-002-AUTO-LINK step leaves the history with it and reapplies by adopting its AI-06 shape.
-            await ExecuteAdminAsync(
+            await PrivilegedRoleRollback.ExecuteAsync(fixture.AdminDataSource, Executor,
                 $"""
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};

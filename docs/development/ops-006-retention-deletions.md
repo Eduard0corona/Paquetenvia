@@ -29,11 +29,13 @@ Fuera de los pasos, la pasada de validación de evidencias (POD-001) borra la cu
 
 Fuera de este job, la huella de idempotencia: `transitionOrder`, `resolveIncident` y `openIncident` guardan en
 `platform.idempotency_keys.request_hash` un SHA-256 sin llave que incluye el motivo o la descripción. Esta huella no la
-borra `privacy.retention`: la borra la purga de OPS-003 cuando la llave ya venció y tiene más de 72 h. Con las vidas por
-defecto y un job sano y con capacidad, eso pasa unas 72 h + 15 min después de la solicitud. Es el tiempo esperado, no
-un máximo garantizado. Si ningún ciclo de la purga termina bien en 1 hora, avisa su propia alerta,
-`sqr-pv-pilot-idempotency-purge` (X33); la de `privacy.retention` no cambia. Las pruebas de X32, lo que alarga ese tiempo
-y qué hacer con la alerta están en
+borra `privacy.retention`: la borra la purga de OPS-003 cuando la llave ya venció y tiene más de 72 h. El código acepta
+para las llaves de cambios de estado una vida de hasta 7 días (`Orders:IdempotencyLifetimeMinutes`, 1–10080), pero el
+piloto la fija en 24 h en la API y el Worker (X34, `ORDER-KEY-LIFETIME-PILOT-2026-12-27`; guardas P17 y P19), y las de
+incidencias viven 24 h fijas. Así, en el piloto y con un job sano y con capacidad, la huella se borra unas 72 h + 15 min
+después de la solicitud. Es el tiempo esperado, no un máximo garantizado. Si ningún ciclo de la purga termina bien en
+1 hora, avisa su propia alerta, `sqr-pv-pilot-idempotency-purge` (X33); la de `privacy.retention` no cambia. Las
+pruebas de X32, lo que alarga ese tiempo y qué hacer con la alerta están en
 [`ops-003-operational-cleanup.md`](ops-003-operational-cleanup.md#huellas-de-solicitudes-con-texto-escrito-x32).
 
 Reloj de contacto de una orden (X5, "Cuando ya no cambia"): el mayor de `updated_at`, `finalized_at` y las fechas de
