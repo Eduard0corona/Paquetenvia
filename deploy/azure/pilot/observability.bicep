@@ -49,9 +49,10 @@ var tags = {
 }
 
 // Log search alerts are billed per rule by evaluation frequency (Azure Retail Prices API, mexicocentral,
-// 2026-09-28): PT15M 0.55, PT10M 1.10, PT5M 1.65 USD per month. Six rules, all at PT15M = 3.30 USD per
+// 2026-09-28): PT15M 0.55, PT10M 1.10, PT5M 1.65 USD per month. Seven rules, all at PT15M = 3.85 USD per
 // month (OBS-002-ALERTS-15MIN-COST-2026-10-02: readiness also every 15 minutes, window 15 minutes;
-// PRIVACY-RETENTION-ALARM-2026-12-27 added the sixth, privacy retention). The workbook is free and the first 1,000 alert e-mails per month are free.
+// PRIVACY-RETENTION-ALARM-2026-12-27 added the sixth, privacy retention; IDEMPOTENCY-PURGE-ALARM-2026-12-27 the
+// seventh, the idempotency key purge). The workbook is free and the first 1,000 alert e-mails per month are free.
 // Metric alerts are billed per monitored time series, whatever the frequency
 // (azure.microsoft.com/en-us/pricing/details/monitor): the six SCL-007 rules are 6 series, inside the 10 free per
 // resource, otherwise about 0.10 USD per series per month (SCL-007-POSTGRES-CONNECTION-ALERT-2026-10-14: the two
@@ -149,6 +150,27 @@ ContainerAppConsoleLogs_CL
 | where Cycles == 0 or CappedCycles > 0
 '''
 
+// IDEMPOTENCY-PURGE-ALARM-2026-12-27 (owner answers X32, "Pruebas y aviso (Recommended)", and X33, "Regla propia,
+// 0.55 USD al mes (Recommended)"): the OPS-003 idempotency key purge (Worker only, every 15 minutes) finished no
+// successful cycle in the last hour. Its keys hold an unkeyed SHA-256 of requests that include a typed reason or
+// description, deleted once expired and older than 72 hours. Only a success counts: a failed cycle deletes no batch
+// after the one that failed, and sqr-pv-pilot-job-failure may already be fired by another job (in count-only mode,
+// DRY_RUN_RECORDS_DUE of privacy.retention), so it sends no e-mail for this one. Cycles counts every finished cycle,
+// so the result tells absence (Cycles 0) from failing cycles. A cycle that deletes nothing writes only its 4602 line,
+// which is why the rule reads that line. It is a rule of its own, not part of sqr-pv-pilot-privacy-retention: a
+// stateful rule already fired by one cause sends no e-mail for another, and that rule goes away or is disabled when
+// privacy.retention stops. It exists exactly while the Worker runs the purge (guard P21 follows the setting P19 pins).
+var idempotencyPurgeQuery = '''
+ContainerAppConsoleLogs_CL
+| where ContainerAppName_s == "ca-pv-pilot-worker"
+| where Log_s has "4602"
+| extend e = parse_json(Log_s)
+| extend EventId = toint(e.EventId), Job = tostring(e.State.Job), Outcome = tostring(e.State.Outcome)
+| where EventId == 4602 and Job == "operations.cleanup.idempotency-keys"
+| summarize Cycles = count(), Successes = countif(Outcome == "success")
+| where Successes == 0
+'''
+
 // Readiness degradation: probe failures, crash loops and restarts reported by the platform.
 var readinessQuery = 'let threshold = ${readinessEventThreshold};\n${readinessTail}'
 var readinessTail = '''
@@ -207,6 +229,15 @@ var rules = [
     frequency: 'PT15M'
     window: 'PT3H'
     query: privacyJobQuery
+  }
+  {
+    name: 'sqr-pv-pilot-idempotency-purge'
+    displayName: 'PILOT idempotency key purge stopped'
+    description: 'OBS-002 and OPS-003: the idempotency key purge finished no successful cycle in the last hour, so expired keys older than 72 hours are not being deleted.'
+    severity: 2
+    frequency: 'PT15M'
+    window: 'PT1H'
+    query: idempotencyPurgeQuery
   }
   {
     name: 'sqr-pv-pilot-readiness'

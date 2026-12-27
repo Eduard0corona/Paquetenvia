@@ -1246,6 +1246,7 @@ items:
     - OPS-003-SERVER-72H-REJECTION
     - OPS-003-INCIDENT-72H-UNIFICATION-CONFIGURABLE-2026-09-27
     - OPS-003-INCIDENT-AGE-CAP-72H-2026-09-27
+    - IDEMPOTENCY-PURGE-ALARM-2026-12-27
     role: paqueteria_cleanup_executor NOLOGIN BYPASSRLS (AI-18 assertions 13-16)
     functions:
     - security.purge_expired_idempotency_keys(timestamptz,integer,boolean) - batch 1..5000, fixed 72-hour floor on
@@ -1269,6 +1270,9 @@ items:
     quarantine_retention: this job deletes no object; AI-08 OPS-006 (RETENTION-DELETIONS-2026-12-26, X10) deletes the
       quarantine objects that were never accepted 7 days after upload, which is the retention policy of the criterion
       below (AI-24 privacy_retention.quarantine)
+    pilot_alert: sqr-pv-pilot-idempotency-purge in deploy/azure/pilot/observability.bicep on the OBS-002 action group,
+      its guard P21 rule, the decision-log row, AI-24 operational_cleanup and the runbook in
+      docs/development/ops-003-operational-cleanup.md (IDEMPOTENCY-PURGE-ALARM-2026-12-27); no application code
   acceptance_criteria:
   - expired idempotency keys are deleted in bounded batches
   - expired upload sessions are marked EXPIRED and quarantined objects follow retention policy
@@ -1281,6 +1285,21 @@ items:
     which owns only security.purge_expired_idempotency_keys(timestamptz,integer,boolean) with a 72-hour floor,
     security.expire_proof_upload_sessions(integer) and the BFF session purge, with exact column grants and EXECUTE only
     for paqueteria_worker; translation to AI-06/AI-18 ships with its migration in the implementation PR'
+  - 'DECIDED IDEMPOTENCY-PURGE-ALARM-2026-12-27 (X32 "Pruebas y aviso (Recommended)", X33 "Regla propia, 0.55 USD al mes
+    (Recommended)"): the purge deletes the expired keys older than 72 hours of the scopes whose hash includes typed text
+    and keeps the rest, also above the cycle cap and after a failed cycle; with a healthy job about 72 hours and 15
+    minutes is the expected timing, not a guaranteed maximum; while the pilot Worker runs the purge, the OBS-002 alert
+    e-mail warns, through a rule of its own, when no cycle of the purge succeeded in 1 hour; the rule reads the 4602
+    cycle lines of the job, never message text'
+  required_tests:
+  - PostgreSQL - expired keys older than 72 hours of ORD-002:TRANSITION_ORDER, INC-001:OPEN_INCIDENT and
+    INC-001:RESOLVE_INCIDENT deleted; keys not yet expired and expired keys younger than 72 hours kept; a backlog above
+    the pilot cycle cap finished by the next cycle; a cycle that fails part way, a restart and purged rows that come back
+    lose and count nothing twice; the scheduler writes a 4602 line per cycle
+  - pilot static guard - the idempotency purge alert (1-hour window, the 4602 cycles of
+    operations.cleanup.idempotency-keys on the Worker, fires on zero successes, required exactly while the Worker runs
+    the purge), and the purge's cycles formatted by the JSON console carrying the event id, job name and outcomes the
+    alert matches
 - id: TEN-003
   title: Provisioning transaccional de usuario y organización
   priority: P0

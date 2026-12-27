@@ -27,6 +27,15 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 Fuera de los pasos, la pasada de validación de evidencias (POD-001) borra la cuarentena a los 7 días (X10); ver
 «Fotos» más abajo.
 
+Fuera de este job, la huella de idempotencia: `transitionOrder`, `resolveIncident` y `openIncident` guardan en
+`platform.idempotency_keys.request_hash` un SHA-256 sin llave que incluye el motivo o la descripción. Esta huella no la
+borra `privacy.retention`: la borra la purga de OPS-003 cuando la llave ya venció y tiene más de 72 h. Con las vidas por
+defecto y un job sano y con capacidad, eso pasa unas 72 h + 15 min después de la solicitud. Es el tiempo esperado, no
+un máximo garantizado. Si ningún ciclo de la purga termina bien en 1 hora, avisa su propia alerta,
+`sqr-pv-pilot-idempotency-purge` (X33); la de `privacy.retention` no cambia. Las pruebas de X32, lo que alarga ese tiempo
+y qué hacer con la alerta están en
+[`ops-003-operational-cleanup.md`](ops-003-operational-cleanup.md#huellas-de-solicitudes-con-texto-escrito-x32).
+
 Reloj de contacto de una orden (X5, "Cuando ya no cambia"): el mayor de `updated_at`, `finalized_at` y las fechas de
 creación y resolución de sus incidencias. Una orden terminó (`SHIPMENT_ENDED`) si está en `CLAIM_RESOLVED`, `RETURNED`,
 `CANCELLED`, o `CLOSED` con `finalized_at`; si no, cuenta como `NO_ACTIVITY` (X6: las órdenes atoradas también se borran

@@ -1173,6 +1173,7 @@ REQUIRED_ALERTS = {
     "sqr-pv-pilot-readiness",
     "sqr-pv-pilot-api-5xx",
     "sqr-pv-pilot-privacy-retention",
+    "sqr-pv-pilot-idempotency-purge",
 }
 # PRIVACY-RETENTION-ALARM-2026-12-27 (owner answer X30, "Agregar la alarma (Recommended)"): an alert when the
 # privacy.retention job finishes no cycle in 3 hours or a cycle ends capped, through the same action group. It expects
@@ -1187,6 +1188,24 @@ PRIVACY_RETENTION_ALERT_FRAGMENTS = (
     '(EventId == 4602 and Job == "privacy.retention")',
     f'(Category == "{PRIVACY_RETENTION_JOB_CATEGORY}" and Outcome == "capped")',
     "| where Cycles == 0 or CappedCycles > 0",
+)
+# IDEMPOTENCY-PURGE-ALARM-2026-12-27 (owner answers X32 "Pruebas y aviso (Recommended)" and X33 "Regla propia, 0.55 USD
+# al mes (Recommended)"): an alert of its own when the OPS-003 idempotency key purge finishes no successful cycle in one
+# hour, through the same action group. The purge runs every 15 minutes; a cycle that deletes nothing writes only its
+# 4602 line, so the rule reads that line, counts every cycle and fires on zero successes (a cycle that keeps failing
+# deletes nothing after its failed batch, and the job-failure rule may already be fired by another job). It exists
+# exactly while the Worker runs the purge (P19 pins OperationalCleanup__IdempotencyKeys__Enabled). Each line below must
+# appear as a whole line of the query, and the last one must end it, so a narrowed copy (only failures, another job,
+# only when cycles ran) fails closed; Paqueteria.UnitTests checks the literals against the line the JSON console writes.
+IDEMPOTENCY_PURGE_ALERT = "sqr-pv-pilot-idempotency-purge"
+IDEMPOTENCY_PURGE_ALERT_WINDOW = "PT1H"
+IDEMPOTENCY_PURGE_JOB = "operations.cleanup.idempotency-keys"
+IDEMPOTENCY_PURGE_ALERT_LINES = (
+    f'| where ContainerAppName_s == "{WORKER_APP}"',
+    "| extend EventId = toint(e.EventId), Job = tostring(e.State.Job), Outcome = tostring(e.State.Outcome)",
+    f'| where EventId == 4602 and Job == "{IDEMPOTENCY_PURGE_JOB}"',
+    '| summarize Cycles = count(), Successes = countif(Outcome == "success")',
+    "| where Successes == 0",
 )
 # Tables and structured-log properties the OBS-002 queries may read. The properties mirror
 # Paqueteria.Infrastructure.Observability.TelemetryDimensions.Allowed (ObservabilityArchitectureTests).
@@ -1448,7 +1467,9 @@ def guard_21_observability(ctx: Context) -> GuardResult:
     Average over 30 minutes >= 70, memory Maximum over 5 minutes >= 80, storage Maximum over 5 minutes >= 70, CPU
     credits Minimum over 5 minutes <= 72, severity 2); no e-mail address in the template.
     PRIVACY-RETENTION-ALARM-2026-12-27 (X30): the privacy retention rule exists exactly while the Worker runs
-    privacy.retention, over a 3-hour window, and fires when no cycle finished or a cycle ended capped."""
+    privacy.retention, over a 3-hour window, and fires when no cycle finished or a cycle ended capped.
+    IDEMPOTENCY-PURGE-ALARM-2026-12-27 (X32, X33): the idempotency purge rule exists exactly while the Worker runs the
+    OPS-003 purge, over a 1-hour window, and fires when no cycle of the purge succeeded."""
     failures: list[str] = _observability_obs003_failures(ctx)
     template = ctx.templates.get("observability", {})
     parameter = (template.get("parameters", {}) or {}).get("alertEmailAddress")
@@ -1487,11 +1508,33 @@ def guard_21_observability(ctx: Context) -> GuardResult:
     names = sorted(str(r.get("name")) for r in rules)
     # PRIVACY-RETENTION-ALARM-2026-12-27: the privacy retention rule exists exactly while the Worker runs the job.
     runs_privacy_retention = ctx.workload(WORKER_APP).value("PrivacyRetention__Enabled") == "true"
-    required = REQUIRED_ALERTS if runs_privacy_retention else REQUIRED_ALERTS - {PRIVACY_RETENTION_ALERT}
+    # IDEMPOTENCY-PURGE-ALARM-2026-12-27: the idempotency purge rule exists exactly while the Worker runs the purge.
+    runs_idempotency_purge = ctx.workload(WORKER_APP).value("OperationalCleanup__IdempotencyKeys__Enabled") == "true"
+    required = set(REQUIRED_ALERTS)
+    notes = []
+    if not runs_privacy_retention:
+        required.discard(PRIVACY_RETENTION_ALERT)
+        notes.append(f"{PRIVACY_RETENTION_ALERT} only while the Worker runs privacy.retention")
+    if not runs_idempotency_purge:
+        required.discard(IDEMPOTENCY_PURGE_ALERT)
+        notes.append(f"{IDEMPOTENCY_PURGE_ALERT} only while the Worker runs the idempotency purge")
     if set(names) != required or len(names) != len(required):
-        note = "" if runs_privacy_retention else f" ({PRIVACY_RETENTION_ALERT} only while the Worker runs privacy.retention)"
+        note = f" ({'; '.join(notes)})" if notes else ""
         failures.append(f"alert rules must be exactly {sorted(required)}{note}, found {names}")
     for rule in rules:
+        if rule.get("name") == IDEMPOTENCY_PURGE_ALERT:
+            if rule.get("window") != IDEMPOTENCY_PURGE_ALERT_WINDOW:
+                failures.append(f"{IDEMPOTENCY_PURGE_ALERT} windowSize must be {IDEMPOTENCY_PURGE_ALERT_WINDOW} (X33: no successful "
+                                f"cycle in 1 hour), found {rule.get('window')}")
+            lines = [line.strip() for line in _rule_query(template, rule).splitlines() if line.strip()]
+            missing = [line for line in IDEMPOTENCY_PURGE_ALERT_LINES if line not in lines]
+            if missing:
+                failures.append(f"{IDEMPOTENCY_PURGE_ALERT} must count the 4602 cycles of {IDEMPOTENCY_PURGE_JOB} on the Worker and "
+                                f"their successes; missing whole lines {missing}")
+            elif lines[-1] != IDEMPOTENCY_PURGE_ALERT_LINES[-1]:
+                failures.append(f"{IDEMPOTENCY_PURGE_ALERT} must end with `{IDEMPOTENCY_PURGE_ALERT_LINES[-1]}` so it fires on no "
+                                f"successful cycle, found `{lines[-1]}`")
+            continue
         if rule.get("name") != PRIVACY_RETENTION_ALERT:
             continue
         if rule.get("window") != PRIVACY_RETENTION_ALERT_WINDOW:

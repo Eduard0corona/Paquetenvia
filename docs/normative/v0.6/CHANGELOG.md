@@ -1,5 +1,43 @@
 # Changelog
 
+## Purga de llaves de idempotencia: pruebas en PostgreSQL y alarma propia del piloto (IDEMPOTENCY-PURGE-ALARM-2026-12-27) — 2026-12-27
+
+- Respuestas literales del project owner (X32 y X33, hechas y contestadas el 2026-12-27 con AskUserQuestion),
+  registradas en `decision-log.md`. De la sección X31-X32 van su encabezado, su contexto y X32; la sección X33 va
+  completa. X31 ya está en PRIVACY-RETENTION-ALARM-2026-12-27. Tipo `Operations decision`, en AI-08 OPS-003.
+- Pruebas (X32). Pruebas de contrato en PostgreSQL muestran, con el job, el gateway y la función reales, que la purga
+  borra las llaves vencidas con más de 72 horas de los tres scopes cuya huella incluye texto escrito: el motivo de
+  `ORD-002:TRANSITION_ORDER`, el motivo de resolución de `INC-001:RESOLVE_INCIDENT` y la descripción de
+  `INC-001:OPEN_INCIDENT`. También muestran que conserva las demás, aun con un rezago mayor que el tope de un ciclo,
+  tras un ciclo que falla a medias, tras un reinicio y con filas que vuelven como tras una restauración (reinsertadas,
+  no un PITR de Azure). Con las vidas por defecto y un job sano con capacidad, la huella se borra unas 72 horas y 15
+  minutos después de la solicitud. Es el tiempo esperado, no un máximo garantizado.
+- Alarma (X33). El piloto suma una séptima alerta de OBS-002, `sqr-pv-pilot-idempotency-purge`, con el mismo grupo de
+  acciones y el mismo correo.
+  - Se dispara si en 1 hora no llega ninguna línea 4602 del job `operations.cleanup.idempotency-keys` con `success`.
+    Se revisa cada 15 minutos, con severidad 2, y se resuelve sola.
+  - Su resultado cuenta los ciclos y los éxitos, para distinguir la ausencia de los ciclos que fallan. Lee campos
+    estructurados, nunca el texto del mensaje.
+  - Solo cuenta el éxito: un ciclo que falla una y otra vez no borra nada después del lote que falló, y
+    `sqr-pv-pilot-job-failure` puede estar ya disparada por `DRY_RUN_RECORDS_DUE` en modo conteo.
+- Es una regla propia. Una regla stateful ya disparada por una causa no manda correo por otra. La de X30 se queda
+  disparada mientras los ciclos terminan topados después de pasar a borrado real, y se quita o se deshabilita cuando se
+  apaga `privacy.retention`. No cambian la regla de X30 ni la forma de apagar `privacy.retention`.
+- Costo. Cuesta 0.55 USD al mes más, que el owner aprobó en X33 («Regla propia, 0.55 USD al mes (Recommended)»), y
+  solo se cobra desde que se despliega. Las alertas de registros quedan en 3.85 USD al mes. Con las 6 series de
+  SCL-007 quedan en 4.45 USD como máximo, dentro del tope de 5 USD de la guarda P21 (antes, 3.90). Los totales
+  redondeados del piloto pasan de unos 101 a unos 102 USD típicos, y de unos 111 a unos 112 USD con el tope de logs.
+- La guarda P21 exige la regla, su ventana de 1 hora y las líneas de su consulta mientras el Worker corre la purga, y la
+  rechaza si la purga está apagada. Una prueba unitaria compara los literales de la consulta con las líneas JSON que
+  escriben el scheduler y el job reales.
+- AI-24 suma la sección `operational_cleanup`, y AI-08 OPS-003 suma la decisión, un criterio y sus pruebas
+  requeridas.
+- Límites. La alerta no prueba que no quede rezago. Un ciclo fallido pudo borrar los lotes que confirmó, aunque reporte
+  0 filas. La revisión de la consulta fuera de Azure solo cubre sintaxis y tipos; queda pendiente un ensayo en el
+  piloto.
+- No cambian código de la aplicación, ningún texto de log, evento, ajuste, tabla, rol, permiso ni migración, ni el
+  algoritmo de la huella, el piso de 72 horas o la vida de las llaves. Ninguna compuerta cambia de estado.
+
 ## Alarma del piloto cuando el borrado automático deja de correr o termina topado (PRIVACY-RETENTION-ALARM-2026-12-27) — 2026-12-27
 
 - Respuestas literales del project owner (X30 y X31, hechas y contestadas el 2026-12-27 con AskUserQuestion),

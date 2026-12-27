@@ -76,6 +76,101 @@ objetos en cuarentena que nunca se aceptan los borra AI-08 OPS-006
 modificación, dentro de la pasada de validación de evidencias y solo con
 `PrivacyRetention:Enabled`; ver `docs/development/ops-006-retention-deletions.md`.
 
+## Huellas de solicitudes con texto escrito (X32)
+
+Respuesta del owner X32: "Pruebas y aviso (Recommended)". Tres scopes de `platform.idempotency_keys` guardan en
+`request_hash` un SHA-256 sin llave de un JSON canónico que incluye texto que escribió una persona:
+
+| Scope | Texto incluido | Vida de la llave |
+| --- | --- | --- |
+| `ORD-002:TRANSITION_ORDER` (`transitionOrder`) | el motivo (`OrderTransitionCanonicalizer`) | `Orders:IdempotencyLifetimeMinutes`: 1440 por defecto (1–10080) |
+| `INC-001:RESOLVE_INCIDENT` (`resolveIncident`) | el motivo de resolución | 24 h fijas |
+| `INC-001:OPEN_INCIDENT` (`openIncident`) | la descripción | 24 h fijas |
+
+La purga borra una fila cuando ya venció y además tiene más de 72 h. Con las vidas por defecto, la fila es elegible a
+las 72 h de creada. Con un job sano y capacidad suficiente se borra en el primer ciclo después de eso. **Por eso 72 h
++ 15 min es el tiempo esperado, no un máximo garantizado.** Lo alargan:
+
+- el tope de un ciclo: 10 lotes de 1,000 filas cada 900 s, compartidos por todos los scopes, de la expiración más
+  antigua a la más reciente; un rezago mayor espera a los ciclos siguientes;
+- el job detenido, ciclos fallidos o un bloqueo de fila que agota el tiempo del comando (30 s por lote);
+- una restauración que devuelve filas ya purgadas: el ciclo siguiente las vuelve a borrar;
+- el scheduler espera los 900 s después de terminar cada ciclo, así que un ciclo largo corre el siguiente;
+- con `Orders:IdempotencyLifetimeMinutes` mayor de 4320 (72 h), la fila vive hasta que vence: hasta 7 días con 10080.
+  El piloto usa 1440, pero el ajuste no está entre los que fija la plataforma.
+
+`OperationalCleanupReasonFingerprintPostgreSqlContractTests` lo prueba contra PostgreSQL real. Las filas las escriben
+los servicios reales de ORD-002 e INC-001, con reloj fijo en el pasado y sus vidas reales. Los rezagos grandes son
+copias hechas dentro de la base. Cada borrado pasa por el job, el gateway con el login del Worker y la función reales.
+Las pruebas solo leen conteos agregados: nunca imprimen ni registran huellas, motivos, llaves ni identificadores.
+
+| Caso | Resultado |
+| --- | --- |
+| fila vencida con más de 72 h de cada scope | se borra; la de ORD-002 es la huella canónica con el motivo |
+| vencida pero con menos de 72 h, con más de 72 h pero vigente (vida de 10080 min), reciente | se conservan |
+| 10,003 filas elegibles con la configuración del piloto | el primer ciclo borra 10,000 y termina `capped`; el siguiente borra 3 |
+| falla inyectada después de dos lotes confirmados | esos lotes quedan borrados; nada más cambia |
+| lote que falla dentro de PostgreSQL (fila bloqueada, tiempo agotado) | el lote se revierte completo; el anterior queda |
+| reinicio (job, gateway y pool nuevos) | el ciclo siguiente borra exactamente lo que faltaba |
+| filas purgadas que vuelven, como tras una restauración (se reinsertan; no es un PITR de Azure) | la función no guarda marca de avance; el ciclo siguiente las borra otra vez |
+| scheduler real | cada ciclo escribe 4602 con `Job=operations.cleanup.idempotency-keys`; tras un ciclo fallido, el siguiente termina |
+
+Límite conocido: un ciclo que falla después de confirmar lotes registra 0 filas en `operations.cleanup.rows` y no
+escribe su línea de conteos, aunque esos lotes quedaron borrados. Puede contar de menos, nunca dos veces.
+
+Fuera de alcance (comentarios del revisor en #410 y #411): no cambia el algoritmo de la huella; una versión con HMAC
+sería un contrato versionado aparte, compatible con las llaves ya guardadas. Tampoco cambian el piso de 72 h ni la vida
+de las llaves.
+
+### Alerta `sqr-pv-pilot-idempotency-purge`: la purga no terminó bien ningún ciclo en 1 hora (X33)
+
+Respuesta del owner X33: "Regla propia, 0.55 USD al mes (Recommended)" (`IDEMPOTENCY-PURGE-ALARM-2026-12-27`). Es la
+séptima alerta de OBS-002 del piloto y llega al mismo correo. Azure la revisa cada 15 minutos sobre la última hora, y
+manda un correo al dispararse y otro al resolverse. Se dispara si en esa hora no llegó ninguna línea 4602 del job
+`operations.cleanup.idempotency-keys` con `success`.
+
+Es una regla propia por dos razones. La alerta de fallas (`sqr-pv-pilot-job-failure`) puede estar ya disparada en modo
+conteo por `DRY_RUN_RECORDS_DUE`. Y la de X30 (`sqr-pv-pilot-privacy-retention`) se queda disparada mientras los ciclos
+terminan topados después de pasar a borrado real, y se quita o se deshabilita cuando se apaga `privacy.retention`. Una
+regla stateful ya disparada no manda correo por otra causa. Ni la regla de X30 ni la forma de apagar
+`privacy.retention` cambian. La guarda P21 exige esta regla, su ventana de 1 hora y su condición mientras el Worker
+corre la purga, y la rechaza si la purga está apagada.
+
+En el correo, abre la alerta y entra a *View query results*. El resultado es una fila con dos columnas: `Cycles`
+cuenta las líneas 4602 de la purga que llegaron en la hora, y `Successes`, las que dicen `success`.
+
+| `Cycles` | `Successes` | Qué pasó | Qué hacer |
+| --- | --- | --- | --- |
+| 0 | 0 | No llegó ninguna línea de ciclo en 1 hora. Por sí solo no prueba que la purga se detuvo: puede que sus líneas no lleguen al workspace. | Revisa que el Worker esté sano (suele llegar también `sqr-pv-pilot-readiness`) y que lleguen sus otras líneas (si no, se disparan también otras alertas, como `sqr-pv-pilot-outbox-lag`). Si el Worker está sano y la purga sigue sin ciclos, pásale la hora del último ciclo a quien mantiene el sistema. |
+| mayor que 0 | 0 | Todos los ciclos fallaron. | Con la consulta de abajo, mira el `ErrorClass` de la línea del job. Un bloqueo de fila agota los 30 s del lote; un fallo de permisos o de la función se repite. Si se repite, pásale el `ErrorClass` a quien mantiene el sistema. |
+
+La consulta, más recientes primero. Muestra las líneas 4602 de la purga y la línea del propio job, que solo se
+escribe cuando borró filas, terminó topada o falló. Las dos líneas de un mismo ciclo comparten `TraceId`.
+
+```kusto
+ContainerAppConsoleLogs_CL
+| where TimeGenerated > ago(24h)
+| where ContainerAppName_s == "ca-pv-pilot-worker"
+| where Log_s has "operations.cleanup.idempotency-keys" or Log_s has "idempotency_keys"
+| extend e = parse_json(Log_s)
+| extend EventId = toint(e.EventId), Job = tostring(e.State.Job), Outcome = tostring(e.State.Outcome),
+    Rows = tolong(e.State.Rows), ErrorClass = tostring(e.State.ErrorClass), TraceId = tostring(e.State.TraceId)
+| project TimeGenerated, EventId, Job, Outcome, Rows, ErrorClass, TraceId
+| order by TimeGenerated desc
+```
+
+Lo que la alerta no dice:
+
+- **Que se resuelva no prueba que no quede rezago.** Un ciclo `success` puede terminar topado (`capped` en la línea del
+  job) y dejar el resto para el siguiente. Hay rezago mientras los ciclos sigan topados. No queda nada elegible cuando
+  un ciclo termina `drained` o cuando su línea 4602 dice `success` y no hay línea del job con el mismo `TraceId` (no
+  encontró nada que borrar).
+- **Un ciclo fallido pudo borrar.** Los lotes que confirmó antes de fallar quedan borrados, aunque el ciclo reporta 0
+  filas. Los conteos se quedan cortos, nunca se cuentan dos veces.
+- **No es un aviso de plazo.** Avisa que la purga no termina bien, no cuánto tiempo lleva una fila elegible.
+- La consulta de la alerta solo se revisó fuera de Azure (sintaxis y tipos). Falta un ensayo en el piloto de la
+  consulta, el correo y esta guía.
+
 ## Rechazo en el servidor
 
 AI-05 `x-offline-operation-age`: `transitionOrder` y `createProofUploadSession`

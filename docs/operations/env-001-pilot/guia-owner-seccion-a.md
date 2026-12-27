@@ -670,10 +670,17 @@ este archivo y un redeploy. Las órdenes nuevas guardan la versión nueva; las a
 Fuente: README §10.2 y §10.3; decisiones `SCL-007-POSTGRES-CONNECTION-ALERT-2026-10-14` y
 `SCL-007-POSTGRES-RESOURCE-ALERTS-2026-10-20`.
 
-Además de las 6 alertas de OBS-002 (la sexta, `sqr-pv-pilot-privacy-retention`, avisa si el borrado automático no
-termina ningún ciclo en 3 horas o si un ciclo termina topado; qué hacer está en `borrados-automaticos-modo-conteo.md`
-§3), al mismo correo llegan 6 alertas de la base de datos del piloto (el servidor que
-nombra `PILOT_POSTGRES_SERVER_NAME`; mientras esté vacía, `pg-pv-pilot-<suffix>`; después de una restauración real las
+Además de las 7 alertas de OBS-002, al mismo correo llegan 6 alertas de la base de datos del piloto. De las de
+OBS-002:
+
+- la sexta, `sqr-pv-pilot-privacy-retention`, avisa si el borrado automático no termina ningún ciclo en 3 horas o si un
+  ciclo termina topado; qué hacer está en `borrados-automaticos-modo-conteo.md` §3;
+- la séptima, `sqr-pv-pilot-idempotency-purge` (X33, «Regla propia, 0.55 USD al mes (Recommended)»), avisa si la purga
+  de registros de reintento no termina bien ningún ciclo en 1 hora; qué hacer está en
+  `docs/development/ops-003-operational-cleanup.md`.
+
+Las alertas de OBS-002 cuestan 3.85 USD al mes en total. Las 6 de la base de datos vigilan el servidor que nombra
+`PILOT_POSTGRES_SERVER_NAME` (mientras esté vacía, `pg-pv-pilot-<suffix>`; después de una restauración real las
 alertas se pasan solas al servidor restaurado, paso 7.7). Cada una manda un correo cuando se dispara y otro cuando se
 resuelve. Las 2 de
 conexiones (aviso en 28 y crítico en 33) se atienden con README §10.2. Las otras 4 tienen un solo nivel, de
