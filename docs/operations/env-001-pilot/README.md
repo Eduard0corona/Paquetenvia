@@ -855,6 +855,25 @@ Consequences:
   - Never store the reason in plain text, erase a reason before its term or skip a hold to make a schema rollback
     possible. The step's Down runs only while no incident holds a reason, and it enforces that itself
     (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
+- **Order transition reason: fix-forward only (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26, X23; ADR-OPS-006).** Every
+  rule of the X22 item above applies to X23 too, reading "X22" as "X22 and X23". An earlier API writes the reason that
+  dispatch or an administrator types for a status change in plain text into `orders.order_events` and the
+  `ORDER_STATUS_CHANGED` audit again, both append-only, and accepts free text from drivers; an earlier Worker never
+  deletes the rows of `orders.order_transition_reasons`, so reasons would outlive their 90-day term. Only these points
+  differ:
+  - **Target check**, besides the X22 one, for the target SHA and, once X23 is adopted, for the SHA that serves now:
+    `git cat-file -e <sha>:src/Modules/Orders/Orders.Infrastructure/Persistence/Migrations/20261226000500_AddOrderTransitionReasons.cs`
+    and
+    `git cat-file -e <sha>:src/Modules/Orders/Orders.Infrastructure/Retention/OrderTransitionReasonRetentionStep.cs`
+    must both succeed. The first file comes with AI-08 OPS-006 part G and the second with part H; `main` receives
+    neither before both are in `development`.
+  - **First adoption.** By owner decision X28 ("Primer despliegue con X22 (Recommended)"), the first pilot deploy
+    comes from a SHA that already contains X22 and X23, so path (A) applies to both. Path (B) is the X22 one, with the
+    same gap in today's workflow; that workflow change stays a documented follow-up, done only if it is ever needed.
+  - If no X23-compatible version can serve, do not deploy an older SHA; the routing emergency above is the only
+    documented switch.
+  - The step's Down runs only while `orders.order_transition_reasons` holds no row, and it enforces that itself
+    (`ORD_TRANSITION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
 
 ### 6.4 Restore and restore drill
 

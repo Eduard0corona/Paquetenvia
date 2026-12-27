@@ -29,7 +29,7 @@ public sealed class NormativeBaselineTests
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(normativeRoot, "MANIFEST.json")));
         var root = document.RootElement;
         Assert.Equal(74, root.GetProperty("file_count").GetInt32());
-        Assert.Equal("febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a", root.GetProperty("canonical_sql_sha256").GetString());
+        Assert.Equal("f91b2e0d45fc73a6800abbb2077f25affc05b5bd0a86e7a5d6dd37676e902335", root.GetProperty("canonical_sql_sha256").GetString());
 
         var declaredPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in root.GetProperty("files").EnumerateArray())

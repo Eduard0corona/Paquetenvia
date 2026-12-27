@@ -626,6 +626,21 @@ GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executo
 --      GRANT SELECT ON custody.proof_object_erasures TO paqueteria_app;
 --    The audit row privacy.retention.photos_erased uses the existing INSERT on platform.audit_logs; no role, definer
 --    routine or cross-tenant step is added.
+-- Orders lane step 20261226000500_AddOrderTransitionReasons of AI-08 OPS-006 part G (declared by
+-- ORDER-TRANSITION-REASON-ERASABLE-2026-12-26, project owner: X23 "Guardarlo aparte, borrable (Recommended)" and X25
+-- "Cifrarlo (Recommended)"): the reason of an order status change made by a user who is not a DRIVER is kept only
+-- ADP-001 protected in orders.order_transition_reasons, one row per such change, under FORCE ROW LEVEL SECURITY by
+-- owner organization. The API inserts the row in the transaction of the change and never reads it; the Worker's
+-- orders_transition_reasons step deletes the rows of an order at the contact term in the owner's tenant transaction and
+-- reads only their identifiers, never the ciphertext. The step replaces the default module privileges with exactly
+-- these, so no runtime role can UPDATE or TRUNCATE a row, the API can neither read nor delete one, and the trigger
+-- function orders.check_order_transition_reason() (SECURITY INVOKER) is executable by no role but its owner:
+--      REVOKE ALL ON orders.order_transition_reasons FROM PUBLIC,paqueteria_app,paqueteria_worker;
+--      GRANT INSERT ON orders.order_transition_reasons TO paqueteria_app;
+--      GRANT SELECT (order_event_id,order_id,owner_org_id) ON orders.order_transition_reasons TO paqueteria_worker;
+--      GRANT DELETE ON orders.order_transition_reasons TO paqueteria_worker;
+--    The audit row privacy.retention.transition_reasons_erased uses the existing INSERT on platform.audit_logs; no
+--    role, definer routine or cross-tenant step is added.
 
 -- Mandatory deployment assertions:
 -- 1. API login SET ROLE paqueteria_app; Worker login SET ROLE paqueteria_worker. The API's realtime dispatcher login
@@ -674,3 +689,4 @@ GRANT SELECT (id) ON organizations.organizations TO paqueteria_retention_executo
 -- 43. paqueteria_retention_executor holds only USAGE on schema organizations and SELECT(id) on organizations.organizations, not grantable: no table-wide grant, no INSERT, UPDATE or DELETE, no CREATE, no other table, no outbox, bootstrap, lifecycle, cleanup, registration, session, master data, auto-close or purge privilege.
 -- 44. security.list_retention_organizations(uuid,integer) is STABLE SECURITY DEFINER with search_path=pg_catalog, organizations, pg_temp, contains no dynamic SQL and no RETURNING, accepts only a bounded limit, returns only organization identifiers, and only paqueteria_worker may EXECUTE it; PUBLIC, paqueteria_app, paqueteria_realtime and paqueteria_bootstrap may not.
 -- 45. once the Custody lane step 20261226000300_AddProofObjectErasures (RETENTION-DELETIONS-2026-12-26) is recorded, custody.proof_object_erasures is owned by paqueteria_migrator, has ENABLE and FORCE ROW LEVEL SECURITY with exactly its tenant policy proof_object_erasures_tenant (USING security.app_allowed_org(owner_org_id) OR security.app_allowed_org(operator_org_id), WITH CHECK security.app_allowed_org(owner_org_id)), the consistency trigger proof_object_erasures_match_proof on custody.check_proof_object_erasure() (SECURITY INVOKER, search_path=pg_catalog, pg_temp, executable by no other role) and the append-only trigger proof_object_erasures_append_only; paqueteria_worker holds exactly SELECT and INSERT and paqueteria_app exactly SELECT on it, and paqueteria_realtime and paqueteria_bootstrap hold nothing; no runtime role can UPDATE, DELETE or TRUNCATE a record. Its rollback refuses while any record exists.
+-- 46. once the Orders lane step 20261226000500_AddOrderTransitionReasons (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) is recorded, orders.order_transition_reasons is owned by paqueteria_migrator, has ENABLE and FORCE ROW LEVEL SECURITY with exactly its tenant policy order_transition_reasons_tenant (USING and WITH CHECK security.app_allowed_org(owner_org_id)), the consistency trigger order_transition_reasons_match_event on orders.check_order_transition_reason() (SECURITY INVOKER, search_path=pg_catalog, pg_temp, executable by no other role) and the update guard order_transition_reasons_no_update; paqueteria_app holds exactly INSERT and paqueteria_worker exactly SELECT on order_event_id, order_id and owner_org_id and DELETE on it, and paqueteria_realtime, paqueteria_bootstrap and paqueteria_retention_executor hold nothing; no runtime role can UPDATE or TRUNCATE a row or read reason_ciphertext or pii_key_version. Its rollback refuses while any row exists.

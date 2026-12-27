@@ -39,13 +39,13 @@ jobs:
         shell: bash
         run: |
           actual="$(sha256sum ./docs/normative/v0.6/database/AI-06_SCHEMA.sql | cut -d ' ' -f 1)"
-          test "$actual" = "febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a"
+          test "$actual" = "f91b2e0d45fc73a6800abbb2077f25affc05b5bd0a86e7a5d6dd37676e902335"
 
       - name: Verify AI-18 remains unchanged
         shell: bash
         run: |
           actual="$(sha256sum ./docs/normative/v0.6/database/AI-18_DATABASE_ROLE_MODEL.sql | cut -d ' ' -f 1)"
-          test "$actual" = "ba04b495ca83bc3b9117c44461e6d4dec17e832efcfdd3c6959ada0b92a0fbde"
+          test "$actual" = "d12b92998d8996e8d8fab48c9481f000e756ab3f20289e04b67ed654a8b93d0d"
 
       # AZR-001 v0.8 §28 static CI guards and §29 secret scan. Foundation keeps exactly 13 jobs;
       # these guards run as steps of the normative job and never contact Azure.

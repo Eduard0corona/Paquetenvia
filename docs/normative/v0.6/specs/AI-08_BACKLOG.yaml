@@ -2045,7 +2045,8 @@ items:
   - Bicep build and what-if
   approval_gate: GATE-004 and GATE-007
 - id: OPS-006
-  decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15)
+  decision: RETENTION-DELETIONS-2026-12-26 (project owner; X3 to X15); parts F to H
+    ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (project owner; X23 and X25 to X29)
   epic: Operations
   release: MVP-1
   title: Borrado automático por plazo de retención (aviso de privacidad, sección 7)
@@ -2057,6 +2058,7 @@ items:
   - INC-001
   - ADP-001
   - PRC-001
+  - ORD-002
   expected_outputs:
   - part A - the decision-log row, docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md, AI-04 rules and the AI-24
     privacy_retention contract; nothing built or configured
@@ -2073,6 +2075,17 @@ items:
   - part E - PrivacyRetention__Enabled=true and PrivacyRetention__DryRun=true on the pilot Worker, platform-managed in
     tools/azr-001/env001_pilot_guards.py (guard P19), the photo term guard against the blob soft delete and the runbook;
     a later change switches dry run off after the counts are reviewed with the owner
+  - part F - the decision-log row ORDER-TRANSITION-REASON-ERASABLE-2026-12-26, the ADR-OPS-006 amendment, the AI-04
+    driver codes and OrderTransitionReason, the AI-05 delta ORDER-TRANSITION-REASON-ERASABLE, the AI-06 and AI-18
+    declarations of orders.order_transition_reasons (assertion 46), the AI-24 step and the fix-forward rule of the
+    pilot runbook section 6.3; nothing built or configured
+  - part G - the Orders lane step 20261226000500_AddOrderTransitionReasons with exactly the AI-06 DDL and the AI-18
+    grants, the baseline assertions and the migrator lane rule; the Orders ADP-001 protector (Orders:PiiProtector,
+    purpose orders.transition_reason) with Orders__PiiProtector=AzureKeyVault on the pilot API (guard 16); the two-pass
+    transitionOrder write path and the DRIVER code rule, published in AI-05 transitionOrder, TransitionRequest.reason
+    and TransitionConflictProblem (INVALID_REQUEST); the operations screen hint of X27
+  - part H - the Worker step orders_transition_reasons with its audit action, dry-run counts, the runbook and the
+    development note; promotion to main waits for it, so no deployed version stores reasons it does not erase
   acceptance_criteria:
   - 'DECIDED RETENTION-DELETIONS-2026-12-26 (X3 "Borrados automáticos (Recommended)", X4 "Borrar al cumplir plazo
     (Recommended)", X5 "Cuando ya no cambia (Recommended)", X6 "Borrar a los 90 días (Recommended)", X7 "Centro de la
@@ -2099,6 +2112,18 @@ items:
     the only cross-tenant step returns organization identifiers; no seventh atomic flow
   - dry run counts what is due and what comes due within 14 days and changes nothing; while it is on, a due record fails
     the cycle; the pilot ships with dry run on
+  - 'DECIDED ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X23 "Guardarlo aparte, borrable (Recommended)", X25 "Cifrarlo
+    (Recommended)", X26 "Solo códigos fijos (Recommended)", X27 "Se borra a los 90 días (Recommended)", X28 "Primer
+    despliegue con X22 (Recommended)", X29 "Un código fijo por paso (Recommended)"): the reason a user who is not a
+    DRIVER types for an order status change is kept only ADP-001 protected in orders.order_transition_reasons, never in
+    the order history or the audit, and its rows are deleted 90 days after the order''s contact clock'
+  - a DRIVER reason is exactly the code AI-04 order_state_machine.driver_reason_codes maps to its edge; any other value,
+    DRIVER_COD_COLLECTED included, is 409 INVALID_REQUEST and writes nothing; the driver keeps its 14 edges and every
+    guard, and its code stays in the event and audit payloads without Key Vault
+  - no Key Vault call while a database transaction is held; a replay, a refused request and a DRIVER request never reach
+    Key Vault; while protection is unavailable a non-driver status change answers 503 and writes nothing; the
+    idempotency request hash and the replay of keys reserved before the change are unchanged
+  - the automatic close and the Dispatch flows keep their fixed texts and write no reason row; no seventh atomic flow
   required_tests:
   - boundaries at 89, 90 and 91 days (order contact, unused quote, unreferenced location, incident description), 329, 330
     and 331 days (photos) and 6, 7 and 8 days (quarantine)
@@ -2112,4 +2137,12 @@ items:
   - lane migrations Up, Down and Up again on PostgreSQL, Down refusing while erased data or erasure records exist
   - privilege catalog assertions of the discovery role and function
   - pilot static guard - the PrivacyRetention settings and the photo term
+  - parts G and H - every DRIVER edge with its code, another edge's code, free text and DRIVER_COD_COLLECTED (409
+    INVALID_REQUEST, nothing written, no protector call); a non-driver change writes one row, inserted with the event
+    in one transaction and rolled back with it, and no reason in the event or audit payload; protector failure (503,
+    nothing written); replay before and after the change; a role that changes between the two passes; the auto-close
+    and Dispatch flows write no row; the table privileges, policy and triggers of assertion 46; the Orders migration
+    Up, Down and Up again with Down refusing while a row exists; the orders_transition_reasons step at 89, 90 and 91
+    days, each hold, an idempotent and a concurrent run, dry run, tenant isolation and its audit row
+  - pilot static guard - Orders__PiiProtector=AzureKeyVault on the API
   approval_gate: owner_technology_operations

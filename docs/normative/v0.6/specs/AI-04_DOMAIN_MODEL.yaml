@@ -222,6 +222,25 @@ entities:
     rules:
     - private by default when public_event_code is null
     - public projection exposes code/time only and never raw payload
+    - ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 - an ORDER_STATUS_CHANGED payload carries a reason only when it is a
+      fixed text (a DRIVER code of order_state_machine.driver_reason_codes, the automatic close text or a Dispatch flow
+      code); the reason any other user types is never in the payload or the audit, only in OrderTransitionReason
+  OrderTransitionReason:
+    required:
+    - order_event_id
+    - order_id
+    - owner_org_id
+    - reason_ciphertext
+    - pii_key_version
+    rules:
+    - ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 - the reason of a status change made by a user who is not a DRIVER,
+      one row per such ORDER_STATUS_CHANGED event, written in the transaction of the change and stored exactly as sent
+      with the ADP-001 envelope (purpose orders.transition_reason, bound to owner_org_id and order_event_id); it is
+      never returned, logged, published or placed in an outbox payload
+    - the row is never updated; the OPS-006 retention step deletes it at the contact term (AI-24
+      privacy_retention.steps.orders_transition_reasons), and the deletion is its erasure
+    - row security by owner organization only; there is no operator organization, because only the owner transitions
+      an order (ORD-002-OPERATOR-DRIVER-EVENTS-2026-10-03)
   OutboxEvent:
     required:
     - id
@@ -438,6 +457,39 @@ order_state_machine:
       the system is no user, so the event and audit actor_id are null and the reason says "Cierre automático"
     - a closed order still accepts CLAIM_OPEN until claim_window_ends_at and is finalized after it exactly as a
       manually closed order; the manual close is unchanged and either close can happen first
+  driver_reason_codes:
+    decision: ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (project owner, X26 "Solo códigos fijos (Recommended)" and
+      X29 "Un código fijo por paso (Recommended)")
+    rules:
+    - a DRIVER's transitionOrder reason is exactly the code below of the (source, target) edge it takes; any other
+      value, DRIVER_COD_COLLECTED included (the cash collection changes no status), is refused with the coded 409
+      INVALID_REQUEST after the version, the matrix and the role rules and before the guards, and nothing is written
+    - the DRIVER keeps exactly these 14 edges and every guard of their targets, failed_attempt_dispatch_decides
+      included; a replay is decided before this rule
+    - the code stays in the event and audit payloads and is never protected with ADP-001, so a DRIVER status change
+      never depends on Key Vault; the driver app already sends the codes of its six edges
+    codes:
+      ASSIGNED:
+        AT_PICKUP: DRIVER_CHECK_IN
+      AT_PICKUP:
+        PICKED_UP: DRIVER_PICKUP_CONFIRMED
+        FAILED_ATTEMPT: DRIVER_PICKUP_FAILED_REPORTED
+      PICKED_UP:
+        IN_TRANSIT: DRIVER_TRANSIT_STARTED
+        RETURNING: DRIVER_RETURN_STARTED
+      IN_TRANSIT:
+        DELIVERING: DRIVER_DELIVERY_STARTED
+        FAILED_ATTEMPT: DRIVER_TRANSIT_FAILED_REPORTED
+        RETURNING: DRIVER_RETURN_STARTED
+      DELIVERING:
+        DELIVERED: DRIVER_DELIVERY_CONFIRMED
+        FAILED_ATTEMPT: DRIVER_DELIVERY_FAILED_REPORTED
+      FAILED_ATTEMPT:
+        RESCHEDULED: DRIVER_RESCHEDULE_REPORTED
+        RETURNING: DRIVER_RETURN_STARTED
+        DELIVERING: DRIVER_DELIVERY_RETRY_STARTED
+      RETURNING:
+        RETURNED: DRIVER_RETURN_COMPLETED
 decided_pending_translation:
   status: DECIDED_2026-09-26_27_TRANSLATION_PENDING
   source: decision-log D8-REASSIGNMENT-NEW-ASSIGNMENT (working session with the project owner via Claude Code)
@@ -497,6 +549,11 @@ privacy_invariants:
   incident (OPEN or INVESTIGATING) of the order; it delays an erasure and adds no time once it ends. Terms are constants,
   never settings. Every erasure writes one audit row per order, quote or location and kind of erasure, without personal
   data, in its own transaction; append-only rows are never changed
+- ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 - the reason typed for an order status change by a user who is not a
+  DRIVER is kept only ADP-001 protected in OrderTransitionReason and deleted 90 days after the order's contact clock,
+  with the clock and holds of RETENTION-DELETIONS-2026-12-26; the order history and the audit keep only fixed texts
+  (the DRIVER codes, the automatic close text and the Dispatch flow codes), and a DRIVER reason is always one of those
+  codes
 outbox_invariants:
 - financial/custody/order events use platform.outbox_events with priority
 - GPS uses platform.location_outbox_events and may publish only significant/throttled positions

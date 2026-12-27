@@ -9767,3 +9767,34 @@ x-pilot-contract-deltas:
       privacy.retention.incident_descriptions_erased); a 503 that opening already answered while protection is
       unavailable now also applies to resolving, with nothing written; the reason is never returned; no new table,
       index, role or grant, and audit rows written before the change keep their reason
+  - id: ORDER-TRANSITION-REASON-ERASABLE
+    status: DECIDED
+    decision: ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (project owner, 2026-12-26 and 2026-12-27 - X23 and X25 to
+      X29 recorded in decision-log.md; docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md)
+    literal: '"Cada cambio de estado de una orden hecho desde la pantalla de operación (confirmar, liberar, reprogramar,
+      devolver, cerrar, reclamar, resolver reclamación, cancelar) pide un motivo escrito. Se guarda en el historial de
+      la orden y en la auditoría, que nunca se pueden modificar; el aviso aprobado dice que ese historial guarda «solo
+      identificadores sin datos personales». La pantalla ya avisa que no se escriban datos personales y nada vuelve a
+      mostrar el motivo. ¿Qué hago?" - Guardarlo aparte, borrable (Recommended)'
+    option: 'El motivo va a una tabla propia que sí se puede borrar y se borra 90 días después de que el envío ya no
+      cambia, como los contactos. El historial y la auditoría ya no lo llevan. Es el cambio más grande: tabla nueva,
+      permisos, migración, paso de borrado y ADR.'
+    not_chosen: 'Texto fijo donde no aporta; Dejarlo como está'
+    design_answers: 'X25 "Cifrarlo (Recommended)"; X26 "Solo códigos fijos (Recommended)"; X27 "Se borra a los 90 días
+      (Recommended)"; X28 "Primer despliegue con X22 (Recommended)"; X29 "Un código fijo por paso (Recommended)"'
+    implementation: pending - AI-08 OPS-006 part G publishes this delta in transitionOrder, TransitionRequest.reason and
+      TransitionConflictProblem together with its code and tests, and part H adds the retention step; until then the
+      HTTP surface above is unchanged
+    delta: transitionOrder keeps its path, request shape (reason of 1 to 500 characters), response, status codes,
+      capability, rate limit and idempotency request hash; for a DRIVER the reason must be exactly the code that AI-04
+      order_state_machine.driver_reason_codes maps to the (source, target) edge, and any other value,
+      DRIVER_COD_COLLECTED included, is the coded 409 INVALID_REQUEST (a new value of TransitionConflictProblem.code),
+      decided after the version, the AI-04 matrix and the role rules and before the guards, with nothing written; the
+      code stays in the order event and audit payloads, and the driver's edges and guards do not change; for every other
+      user the reason is stored only as an ADP-001 ciphertext in orders.order_transition_reasons and erased 90 days
+      after the order's contact clock (audit code TRANSITION_REASON of privacy.retention.transition_reasons_erased), and
+      the event and audit payloads carry no reason; that reason is protected outside any transaction, after a read-only
+      pass has settled the replay, the order, its version and edge and the role rules, so a replay, a refused request
+      and a DRIVER request never need Key Vault, and while protection is unavailable the request answers the declared
+      503 and writes nothing; the reason is never returned; the automatic close and the Dispatch flows keep their fixed
+      texts; order events and audit rows written before the change keep their reason
