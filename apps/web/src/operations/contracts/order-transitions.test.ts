@@ -231,7 +231,7 @@ describe("transition rejection messages (ORD-002-GUARD-CODES-2026-10-05)", () =>
       problem.indexOf("          x-ord-002-guard-codes:"),
     );
     const published = [...enumBlock.matchAll(/^ {10}- ([A-Z_]+)$/gm)].map((match) => match[1]);
-    expect(published.length).toBe(25);
+    expect(published.length).toBe(26);
     expect([...transitionRejectionCodes]).toEqual(published);
   });
 

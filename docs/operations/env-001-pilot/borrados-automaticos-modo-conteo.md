@@ -38,6 +38,7 @@ compose o `appsettings` nombre la sección.
 | `locations_contacts` | `shipment_ended`, `no_activity`, `unused_quote`, `unreferenced_location` | 90 días desde el reloj de contacto de la orden, la creación de una cotización sin orden o la de una dirección que nada usa | direcciones con su contacto |
 | `pricing_quote_fingerprints` | la del registro de la cotización | cuando sus dos direcciones ya se borraron | huellas de cotización |
 | `custody_proof_objects` | `shipment_ended`, `no_activity` | 330 días desde el reloj de fotos de la orden | evidencias con archivo guardado |
+| `orders_transition_reasons` | `shipment_ended`, `no_activity` | 90 días desde el reloj de contacto de la orden | motivos escritos al cambiar el estado de una orden desde la pantalla de operación |
 
 Qué no esperar:
 
@@ -46,6 +47,9 @@ Qué no esperar:
   retención.
 - **Huellas.** En modo conteo `pricing_quote_fingerprints` cuenta 0: solo cuenta cotizaciones cuyas dos direcciones ya
   se borraron.
+- **Motivos.** `orders_transition_reasons` cuenta filas: una por cada cambio de estado con motivo escrito por despacho
+  o un administrador. Los códigos fijos del repartidor y el cierre automático no escriben fila, así que no cuentan.
+  Tampoco cuenta un cambio de estado anterior a esta versión: no tiene fila.
 - **Fotos con llave rara.** El conteo no detecta una foto cuya llave no es la que el sistema deriva (`KEY_MISMATCH`).
   Eso solo se descubre al borrar.
 
@@ -121,7 +125,8 @@ registros vencidos en modo conteo.
 el job solo cuenta. El ciclo termina como fallo a propósito, para que la alerta lo muestre. Se repite cada hora
 mientras esos registros sigan ahí.
 
-- **Direcciones, contactos y descripciones de incidencias** (90 días): esos registros ya pasaron el plazo del aviso.
+- **Direcciones, contactos, descripciones de incidencias y motivos de cambio de estado** (90 días): esos registros ya
+  pasaron el plazo del aviso.
 - **Fotos:** el plazo de 330 días ya descuenta los 30 días en que Blob guarda una copia recuperable de una foto
   borrada. Quedan solo 5 días de holgura antes de los 12 meses del aviso.
 
@@ -224,6 +229,8 @@ Antes de aprobarlo, revisa:
    - `locations_contacts` solo cuenta direcciones cuyo reloj tiene 76 días o más (90 menos los 14 de `upcoming`): el
      envío dejó de cambiar, o la cotización sin orden o la dirección guardada se crearon, hace 76 días o más;
    - `incidents_descriptions` solo cuenta si hubo incidencias resueltas hace 76 días o más;
+   - `orders_transition_reasons` solo cuenta motivos de órdenes cuyo reloj tiene 76 días o más, como
+     `locations_contacts`;
    - `custody_proof_objects` no debe contar nada antes de 316 días después de la primera foto de evidencia (330 menos
      14);
    - `pricing_quote_fingerprints` cuenta 0.
@@ -232,7 +239,8 @@ Antes de aprobarlo, revisa:
 5. **Cuarentena.** Sabes cuántos objetos de cuarentena se borrarán (§4).
 6. **Entiendes que no se puede deshacer:**
    - en la dirección queda «Dirección borrada», y el punto pasa a la zona o al área de servicio;
-   - se borran el contacto de la dirección y la descripción de la incidencia;
+   - se borran el contacto de la dirección, la descripción de la incidencia y el motivo de cambio de estado (la fila
+     entera; el historial de la orden no cambia);
    - el archivo de la foto se borra; el registro de la evidencia queda, pero la descarga interna la trata como
      inexistente;
    - la foto borrada queda recuperable 30 días en el borrado temporal de Blob, pero no se restaura (README §6.4);

@@ -105,19 +105,6 @@ public sealed class ProofPolicyTests
             out _));
     }
 
-    [Theory]
-    [InlineData(null, null, true)]
-    [InlineData(28.0, -106.0, true)]
-    [InlineData(28.0, null, false)]
-    [InlineData(null, -106.0, false)]
-    [InlineData(91.0, -106.0, false)]
-    [InlineData(28.0, -181.0, false)]
-    public void Coordinates_require_a_valid_pair(
-        double? latitude,
-        double? longitude,
-        bool expected) =>
-        Assert.Equal(expected, ProofLocationPolicy.IsValid(latitude, longitude));
-
     [Fact]
     public void Object_keys_are_deterministic_and_separate_quarantine_from_final()
     {

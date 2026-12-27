@@ -237,7 +237,11 @@ function CreateForm({
   );
 }
 
-function SettlementDetail({
+/**
+ * The selected settlement: its lines, its actions and the adjustment and void forms. Each reason's hint asks for no
+ * names, phones or health data.
+ */
+export function SettlementDetail({
   settlement,
   state,
   controller,
@@ -334,7 +338,12 @@ function SettlementDetail({
           <label>Monto en MXN (negativo para descontar)
             <input name="amount" inputMode="decimal" pattern="-?[0-9]+(\.[0-9]{1,2})?" required />
           </label>
-          <label>Motivo<textarea name="reason" maxLength={500} required /></label>
+          <label>Motivo
+            <textarea name="reason" maxLength={500} required aria-describedby="settlement-adjustment-reason-help" />
+          </label>
+          <p id="settlement-adjustment-reason-help" className="fieldHint">
+            No escribas nombres, teléfonos ni datos de salud.
+          </p>
           <button className="btn btnPrimary" type="submit" disabled={locked}>Agregar ajuste</button>
         </form>
       )}
@@ -350,7 +359,12 @@ function SettlementDetail({
         }}>
           <h3>Anular liquidación</h3>
           <p>Las líneas y el total se conservan; anular solo libera sus fuentes para otra liquidación.</p>
-          <label>Motivo<textarea name="reason" maxLength={500} required /></label>
+          <label>Motivo
+            <textarea name="reason" maxLength={500} required aria-describedby="settlement-void-reason-help" />
+          </label>
+          <p id="settlement-void-reason-help" className="fieldHint">
+            No escribas nombres, teléfonos ni datos de salud.
+          </p>
           <button className="btn btnDanger" type="submit" disabled={locked}>Anular</button>
         </form>
       )}

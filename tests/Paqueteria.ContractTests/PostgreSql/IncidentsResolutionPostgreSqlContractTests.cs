@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text;
 using System.Text.Json;
 using Incidents.Application.Incidents;
 using Incidents.Domain;
@@ -14,6 +15,7 @@ using Paqueteria.Application.Auditing;
 using Paqueteria.ContractTests.PostgreSql.Fixtures;
 using Paqueteria.Infrastructure;
 using Paqueteria.Infrastructure.Auditing;
+using Paqueteria.Infrastructure.Security.Pii;
 using Paqueteria.Infrastructure.Tenancy;
 
 namespace Paqueteria.ContractTests.PostgreSql;
@@ -22,7 +24,9 @@ namespace Paqueteria.ContractTests.PostgreSql;
 /// INC-001 incident resolution against a real PostgreSQL baseline and the runtime application
 /// role: the pending-to-terminal state machine, resolved_at, supervisory authorization, FORCE RLS,
 /// idempotent replay, the one-winner race, atomic rollback, and the guarantee that closing an
-/// incident never touches its order or its evidence.
+/// incident never touches its order or its evidence. INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26:
+/// the reason is stored only protected on the incident row, never in the audit, and is protected
+/// between a read-only pass and the writing pass.
 /// </summary>
 [Collection(PostgreSqlContractCollection.Name)]
 public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContractFixture fixture)
@@ -92,7 +96,6 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
                 order_id = incident.OrderId,
                 previous_status = pendingStatus,
                 outcome,
-                resolution_reason = ResolutionReason,
                 resolved_at = UtcMicrosecondPrecision.Normalize(ResolvedAt),
             },
             audit.Payload);
@@ -101,12 +104,23 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
             var root = payload.RootElement;
             Assert.Equal(pendingStatus, root.GetProperty("previous_status").GetString());
             Assert.Equal(outcome, root.GetProperty("outcome").GetString());
-            Assert.Equal(ResolutionReason, root.GetProperty("resolution_reason").GetString());
-            // The protected incident description never reaches the resolution evidence.
+            // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the audit records the outcome only; neither the
+            // reason nor the protected incident description reaches the resolution evidence.
+            Assert.False(root.TryGetProperty("resolution_reason", out _));
             Assert.False(root.TryGetProperty("description", out _));
         }
 
         Assert.DoesNotContain(Description, audit.Payload, StringComparison.Ordinal);
+        Assert.DoesNotContain(ResolutionReason, audit.Payload, StringComparison.Ordinal);
+
+        // The reason lives on the incident row, protected under its own purpose and the server's key version.
+        var stored = await ReadStoredReasonAsync(incident.Id);
+        Assert.Equal(MockReasonCiphertext(ResolutionReason), stored.Ciphertext);
+        Assert.Equal(IncidentsPostgreSqlContractTests.TestKeyVersion, stored.KeyVersion);
+        Assert.NotEqual(
+            new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion)
+                .Protect(ResolutionReason, IncidentsPostgreSqlContractTests.TestKeyVersion),
+            stored.Ciphertext);
 
         Assert.Equal(1, await CountResolutionReservationsAsync(scenario, completedWith: 200));
     }
@@ -137,8 +151,9 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
         Assert.Equal("INCIDENT_STATE_CONFLICT", conflict.Code);
         var state = await ReadIncidentStateAsync(incident.Id);
         Assert.Equal(firstOutcome, state.Status);
-        // resolved_at is written exactly once.
+        // resolved_at and the reason are written exactly once.
         Assert.Equal(UtcMicrosecondPrecision.Normalize(ResolvedAt), state.ResolvedAt);
+        Assert.Equal(MockReasonCiphertext(ResolutionReason), (await ReadStoredReasonAsync(incident.Id)).Ciphertext);
         Assert.Single(await ReadResolutionAuditsAsync(scenario, incident.Id));
         Assert.Equal(1, await CountResolutionReservationsAsync(scenario));
     }
@@ -642,6 +657,201 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
         Assert.False(await ReadHasUnresolvedIncidentAsync(scenario));
     }
 
+    // ---------------------------------------- INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26
+
+    [Theory]
+    [Trait("Category", "PostgreSqlContract")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unavailable_reason_protector_refuses_the_resolution_with_zero_effects(bool keyVault)
+    {
+        await using var scenario = new SyntheticOrderScenario(fixture);
+        var incident = await OpenIncidentAsync(scenario);
+        IIncidentPiiProtector unavailable = keyVault
+            ? new AzureKeyVaultIncidentPiiProtector(new PiiEnvelopeProtector(new Adp001FakeKeyVault { Unavailable = true }))
+            : new DisabledIncidentPiiProtector();
+        var command = ResolveCommand(scenario, incident.Id, IncidentContract.Resolved);
+
+        await using (var scope = CreateIncidentScope(ResolvedAt, piiProtector: unavailable))
+        {
+            // The endpoint publishes this as 503: no status, resolved_at, reason, reservation or audit entry.
+            await Assert.ThrowsAsync<IncidentInfrastructureException>(() =>
+                scope.Service.ResolveAsync(command, CancellationToken.None));
+        }
+
+        await AssertStillOpenWithoutResolutionEffectsAsync(scenario, incident.Id);
+
+        // The key stays free: the same request succeeds once protection is back.
+        await using var retry = CreateIncidentScope(ResolvedAt);
+        Assert.Equal(IncidentContract.Resolved, (await retry.Service.ResolveAsync(command, CancellationToken.None)).Status);
+        Assert.Equal(MockReasonCiphertext(ResolutionReason), (await ReadStoredReasonAsync(incident.Id)).Ciphertext);
+    }
+
+    [PostgreSqlContractFact]
+    [Trait("Category", "PostgreSqlContract")]
+    public async Task Refused_and_replayed_resolutions_never_reach_the_reason_protector()
+    {
+        await using var foreign = new SyntheticOrderScenario(fixture);
+        var foreignIncident = await OpenIncidentAsync(foreign);
+        await using var scenario = new SyntheticOrderScenario(fixture);
+        var incident = await OpenIncidentAsync(scenario);
+        var protector = new CountingIncidentPiiProtector(
+            new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion));
+        await using var scope = CreateIncidentScope(ResolvedAt, piiProtector: protector);
+        var command = ResolveCommand(scenario, incident.Id, IncidentContract.Resolved);
+
+        // A malformed request, a foreign incident and a forbidden actor are refused before Key Vault is called.
+        await Assert.ThrowsAsync<IncidentConflictException>(() =>
+            scope.Service.ResolveAsync(command with { Reason = " padded" }, CancellationToken.None));
+        await Assert.ThrowsAsync<IncidentNotFoundException>(() =>
+            scope.Service.ResolveAsync(command with { IncidentId = foreignIncident.Id }, CancellationToken.None));
+        await scenario.ExecuteAdminAsync(
+            "UPDATE organizations.organization_memberships SET role='VIEWER' WHERE user_id=@user;",
+            SyntheticOrderScenario.P("user", scenario.UserId));
+        await Assert.ThrowsAsync<IncidentForbiddenException>(() =>
+            scope.Service.ResolveAsync(command, CancellationToken.None));
+        await scenario.ExecuteAdminAsync(
+            "UPDATE organizations.organization_memberships SET role='DISPATCHER' WHERE user_id=@user;",
+            SyntheticOrderScenario.P("user", scenario.UserId));
+        Assert.Equal(0, protector.ResolutionReasonCalls);
+
+        // The resolution protects its reason exactly once...
+        var first = await scope.Service.ResolveAsync(command, CancellationToken.None);
+        Assert.Equal(1, protector.ResolutionReasonCalls);
+
+        // ...a replay returns the stored response without protecting it again, and a terminal incident is
+        // refused before the protector is reached.
+        var replayed = await scope.Service.ResolveAsync(command, CancellationToken.None);
+        Assert.Equal(JsonSerializer.Serialize(first), JsonSerializer.Serialize(replayed));
+        var conflict = await Assert.ThrowsAsync<IncidentConflictException>(() =>
+            scope.Service.ResolveAsync(
+                ResolveCommand(scenario, incident.Id, IncidentContract.Rejected, reason: "Otro cierre."),
+                CancellationToken.None));
+        Assert.Equal("INCIDENT_STATE_CONFLICT", conflict.Code);
+        Assert.Equal(1, protector.ResolutionReasonCalls);
+        Assert.Equal(0, protector.DescriptionCalls);
+        await AssertStillOpenWithoutResolutionEffectsAsync(foreign, foreignIncident.Id);
+    }
+
+    [Theory]
+    [Trait("Category", "PostgreSqlContract")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_resolution_committed_while_the_reason_is_protected_decides_the_outcome(bool sameKey)
+    {
+        await using var scenario = new SyntheticOrderScenario(fixture);
+        var incident = await OpenIncidentAsync(scenario);
+        var late = ResolveCommand(scenario, incident.Id, IncidentContract.Resolved);
+        var winner = sameKey
+            ? late
+            : ResolveCommand(scenario, incident.Id, IncidentContract.Rejected, reason: "Cierre concurrente.");
+        IncidentResult? committed = null;
+        // Between the read-only pass and the writing pass, another request closes the incident and commits.
+        var protector = new CountingIncidentPiiProtector(
+            new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion),
+            async () =>
+            {
+                await using var other = CreateIncidentScope(ResolvedAt);
+                committed = await other.Service.ResolveAsync(winner, CancellationToken.None);
+            });
+        await using var scope = CreateIncidentScope(ResolvedAt.AddMinutes(1), piiProtector: protector);
+
+        if (sameKey)
+        {
+            // The same key completed first: the writing pass replays it, and the reason protected here is discarded.
+            var replayed = await scope.Service.ResolveAsync(late, CancellationToken.None);
+            Assert.Equal(JsonSerializer.Serialize(committed), JsonSerializer.Serialize(replayed));
+        }
+        else
+        {
+            // Another key won: the writing pass reads the committed terminal status under the row lock.
+            var conflict = await Assert.ThrowsAsync<IncidentConflictException>(() =>
+                scope.Service.ResolveAsync(late, CancellationToken.None));
+            Assert.Equal("INCIDENT_STATE_CONFLICT", conflict.Code);
+        }
+
+        Assert.Equal(1, protector.ResolutionReasonCalls);
+        var state = await ReadIncidentStateAsync(incident.Id);
+        Assert.Equal(winner.Outcome, state.Status);
+        Assert.Equal(UtcMicrosecondPrecision.Normalize(ResolvedAt), state.ResolvedAt);
+        Assert.Equal(MockReasonCiphertext(winner.Reason), (await ReadStoredReasonAsync(incident.Id)).Ciphertext);
+        Assert.Single(await ReadResolutionAuditsAsync(scenario, incident.Id));
+        Assert.Equal(1, await CountResolutionReservationsAsync(scenario, completedWith: 200));
+        Assert.Equal(1, await CountResolutionReservationsAsync(scenario));
+    }
+
+    [PostgreSqlContractFact]
+    [Trait("Category", "PostgreSqlContract")]
+    public async Task Key_vault_reasons_have_their_own_purpose_and_key_version_bound_to_the_incident()
+    {
+        // ADP-001-PII-KEYVAULT-ENVELOPE with a fake key-encryption key: the description is protected under
+        // version N when the incident opens, the reason under N+1 after a rotation, each under its own purpose.
+        var vault = new Adp001FakeKeyVault();
+        var envelope = new PiiEnvelopeProtector(vault);
+        var protector = new AzureKeyVaultIncidentPiiProtector(envelope);
+        await using var scenario = new SyntheticOrderScenario(fixture);
+        await scenario.InitializeAsync(orderStatus: "DELIVERING");
+        var proofId = await InsertProofAsync(scenario);
+        IncidentResult incident;
+        await using (var opening = CreateIncidentScope(OpenedAt, piiProtector: protector))
+        {
+            incident = await opening.Service.OpenAsync(OpenCommand(scenario, proofId), CancellationToken.None);
+        }
+
+        var versionN = vault.CurrentVersion;
+        var versionNext = vault.Rotate();
+        await using (var scope = CreateIncidentScope(ResolvedAt, piiProtector: protector))
+        {
+            await scope.Service.ResolveAsync(
+                ResolveCommand(scenario, incident.Id, IncidentContract.Resolved),
+                CancellationToken.None);
+        }
+
+        await using var read = fixture.AdminDataSource.CreateCommand(
+            """
+            SELECT owner_org_id,pii_key_version,resolution_reason_ciphertext,resolution_reason_pii_key_version
+            FROM incidents.incidents WHERE id=@incident
+            """);
+        read.Parameters.AddWithValue("incident", incident.Id);
+        await using var reader = await read.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        var binding = new PiiBinding(reader.GetGuid(0), incident.Id);
+        Assert.Equal(versionN, reader.GetString(1));
+        var ciphertext = reader.GetFieldValue<byte[]>(2);
+        Assert.Equal(versionNext, reader.GetString(3));
+        Assert.True(ciphertext.AsSpan().IndexOf(Encoding.UTF8.GetBytes(ResolutionReason)) < 0);
+
+        Assert.Equal(
+            ResolutionReason,
+            await envelope.UnprotectAsync(
+                binding,
+                AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose,
+                ciphertext,
+                versionNext,
+                default));
+        // The reason never decrypts as a description, nor as another incident's reason.
+        await Assert.ThrowsAsync<PiiCiphertextRejectedException>(() =>
+            envelope.UnprotectAsync(
+                binding,
+                AzureKeyVaultIncidentPiiProtector.DescriptionPurpose,
+                ciphertext,
+                versionNext,
+                default));
+        await Assert.ThrowsAsync<PiiCiphertextRejectedException>(() =>
+            envelope.UnprotectAsync(
+                binding with { EntityId = Guid.NewGuid() },
+                AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose,
+                ciphertext,
+                versionNext,
+                default));
+        Assert.Equal(
+            0L,
+            await Adp001FakeKeyVault.CountPlaintextInAuditAndOutboxAsync(
+                fixture.AdminDataSource,
+                scenario.OrganizationId,
+                [ResolutionReason]));
+    }
+
     // -------------------------------------------------------------------------------- helpers
 
     private static ResolveIncidentCommand ResolveCommand(
@@ -757,6 +967,27 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
         return (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetFieldValue<DateTimeOffset>(1));
     }
 
+    private async Task<(byte[]? Ciphertext, string? KeyVersion)> ReadStoredReasonAsync(Guid incidentId)
+    {
+        await using var verify = fixture.AdminDataSource.CreateCommand(
+            """
+            SELECT resolution_reason_ciphertext,resolution_reason_pii_key_version
+            FROM incidents.incidents WHERE id=@incident;
+            """);
+        verify.Parameters.AddWithValue("incident", incidentId);
+        await using var reader = await verify.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return (
+            reader.IsDBNull(0) ? null : reader.GetFieldValue<byte[]>(0),
+            reader.IsDBNull(1) ? null : reader.GetString(1));
+    }
+
+    private static byte[] MockReasonCiphertext(string reason) =>
+        new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion).Protect(
+            IncidentPiiField.ResolutionReason,
+            reason,
+            IncidentsPostgreSqlContractTests.TestKeyVersion);
+
     private async Task<IReadOnlyList<(string Action, Guid ActorId, string Payload, DateTimeOffset OccurredAt)>> ReadResolutionAuditsAsync(
         SyntheticOrderScenario scenario,
         Guid incidentId)
@@ -829,6 +1060,9 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
         var state = await ReadIncidentStateAsync(incidentId);
         Assert.Equal(IncidentContract.Open, state.Status);
         Assert.Null(state.ResolvedAt);
+        var reason = await ReadStoredReasonAsync(incidentId);
+        Assert.Null(reason.Ciphertext);
+        Assert.Null(reason.KeyVersion);
         Assert.Empty(await ReadResolutionAuditsAsync(scenario, incidentId));
         Assert.Equal(expectedReservations, await CountResolutionReservationsAsync(scenario));
     }
@@ -904,7 +1138,10 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
         }
     }
 
-    private IncidentScope CreateIncidentScope(DateTimeOffset now, bool failAfterAudit = false)
+    private IncidentScope CreateIncidentScope(
+        DateTimeOffset now,
+        bool failAfterAudit = false,
+        IIncidentPiiProtector? piiProtector = null)
     {
         var state = new TenantDatabaseExecutionState();
         var options = new DbContextOptionsBuilder<IncidentsDbContext>()
@@ -924,7 +1161,7 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
             new TenantTransactionContext<IncidentsDbContext>(context, state),
             auditWriter,
             new AuditPayloadRedactor(),
-            new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion),
+            piiProtector ?? new DeterministicMockIncidentPiiProtector(IncidentsPostgreSqlContractTests.TestKeyVersion),
             Options.Create(new IncidentsOptions
             {
                 PiiProtector = IncidentPiiProtectorKind.Mock,
@@ -962,4 +1199,39 @@ public sealed class IncidentsResolutionPostgreSqlContractTests(PostgreSqlContrac
     }
 
     private sealed class InjectedResolutionFailure() : Exception("Injected failure after the resolution audit.");
+
+    /// <summary>
+    /// Counts the protector calls per field and, on the first reason call, runs <paramref name="duringFirstReason"/>
+    /// before protecting: a moment where the service holds no transaction.
+    /// </summary>
+    private sealed class CountingIncidentPiiProtector(
+        IIncidentPiiProtector inner,
+        Func<Task>? duringFirstReason = null) : IIncidentPiiProtector
+    {
+        public int DescriptionCalls { get; private set; }
+
+        public int ResolutionReasonCalls { get; private set; }
+
+        public async Task<ProtectedIncidentValue> ProtectAsync(
+            IncidentPiiBinding binding,
+            IncidentPiiField field,
+            string plaintext,
+            CancellationToken cancellationToken)
+        {
+            if (field == IncidentPiiField.ResolutionReason)
+            {
+                ResolutionReasonCalls++;
+                if (ResolutionReasonCalls == 1 && duringFirstReason is not null)
+                {
+                    await duringFirstReason();
+                }
+            }
+            else
+            {
+                DescriptionCalls++;
+            }
+
+            return await inner.ProtectAsync(binding, field, plaintext, cancellationToken);
+        }
+    }
 }

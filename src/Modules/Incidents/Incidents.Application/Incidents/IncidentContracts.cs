@@ -23,8 +23,10 @@ public sealed record OpenIncidentCommand(
     string? RequestId);
 
 /// <summary>
-/// Closes a pending incident into one terminal outcome. The reason is the operator's rationale
-/// and is kept only as append-only audit evidence.
+/// Closes a pending incident into one terminal outcome. The reason is the operator's rationale. It
+/// is stored only protected on the incident row, beside the protected description, and erased with
+/// it by the OPS-006 retention step; the append-only audit records only the outcome
+/// (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26).
 /// </summary>
 public sealed record ResolveIncidentCommand(
     Guid ActorId,
@@ -132,7 +134,7 @@ public static class IncidentRequestPolicy
 
     /// <summary>
     /// The resolution reason is bounded plain text. Surrounding whitespace is rejected rather than
-    /// trimmed, so the audit records exactly what the operator sent, and control characters are
+    /// trimmed, so the protected value is exactly what the operator sent, and control characters are
     /// rejected because the rationale is a single human-readable statement, not formatted content.
     /// </summary>
     public static bool IsValidResolutionReason(string? value) =>
@@ -164,31 +166,45 @@ public sealed class IncidentInfrastructureException(string message, Exception? i
     : Exception(message, innerException);
 
 /// <summary>
-/// Protects the mandatory incident description before it reaches the store. INC-001 owns this
-/// abstraction rather than borrowing another module's concrete protector, so the Incidents module
-/// keeps no dependency on Locations; the shape follows the established GEO-001 precedent.
+/// Protects the incident's free text before it reaches the store: the mandatory description and the
+/// resolution reason. INC-001 owns this abstraction rather than borrowing another module's concrete
+/// protector, so the Incidents module keeps no dependency on Locations; the shape follows the
+/// established GEO-001 precedent.
 /// </summary>
 public interface IIncidentPiiProtector
 {
     /// <summary>
-    /// Returns the ciphertext AI-06 persists in <c>description_ciphertext</c> together with the key
-    /// version the protector selected for <c>pii_key_version</c> (ADP-001: the server chooses it,
-    /// never the client). An implementation that cannot protect the value throws
+    /// Returns the ciphertext of <paramref name="field"/> together with the key version the
+    /// protector selected (ADP-001: the server chooses it, never the client): AI-06
+    /// <c>description_ciphertext</c> and <c>pii_key_version</c> for the description, the Incidents
+    /// lane's <c>resolution_reason_ciphertext</c> and <c>resolution_reason_pii_key_version</c> for the
+    /// reason. An implementation that cannot protect the value throws
     /// <see cref="IncidentPiiProtectionUnavailableException"/> instead of returning plaintext.
     /// </summary>
-    Task<ProtectedIncidentDescription> ProtectAsync(
+    Task<ProtectedIncidentValue> ProtectAsync(
         IncidentPiiBinding binding,
+        IncidentPiiField field,
         string plaintext,
         CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// The incident row a protected description belongs to: the order owner organization (the
+/// The incident's protected free-text values. Each is bound to its own purpose, so a ciphertext of one
+/// can never be read as the other (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26).
+/// </summary>
+public enum IncidentPiiField
+{
+    Description,
+    ResolutionReason,
+}
+
+/// <summary>
+/// The incident row a protected value belongs to: the order owner organization (the
 /// incident's <c>owner_org_id</c>) and the incident id. Production protectors authenticate both.
 /// </summary>
 public readonly record struct IncidentPiiBinding(Guid OwnerOrganizationId, Guid IncidentId);
 
-public sealed record ProtectedIncidentDescription(byte[] Ciphertext, string KeyVersion);
+public sealed record ProtectedIncidentValue(byte[] Ciphertext, string KeyVersion);
 
 public sealed class IncidentPiiProtectionUnavailableException(Exception? innerException = null)
     : Exception("Incident PII protection is unavailable.", innerException);

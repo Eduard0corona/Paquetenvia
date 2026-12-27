@@ -11,6 +11,7 @@ import {
   maximumReasonLength,
   nextStepActions,
   transitionConfirmation,
+  transitionReasonHint,
   type AllowedTransition,
   type NextStepAction,
 } from "../contracts/order-transitions";
@@ -154,7 +155,7 @@ export function OperationsNextStep({
         >
           <Field
             label={selected.reasonLabel}
-            hint="Queda en el historial de la orden. No escribas datos personales."
+            hint={transitionReasonHint}
             error={inputError}
           >
             {(control) => (

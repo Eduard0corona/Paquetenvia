@@ -39,6 +39,45 @@ public sealed class CustodyOpenApiImplementationTests
         Assert.Contains("captured_at", RequiredPropertyNames(schemas.Mapping("FinalizeProofRequest")));
     }
 
+    /// <summary>
+    /// PROOF-LOCATION-REJECTED-2026-12-26: AI-05 admits lat and lng only as null, records the delta, and the endpoint
+    /// refuses a number at its request validation while keeping both members to see it.
+    /// </summary>
+    [Fact]
+    public void Finalize_proof_admits_lat_and_lng_only_as_null_and_the_endpoint_refuses_a_number()
+    {
+        var properties = Schemas().Mapping("FinalizeProofRequest").Mapping("properties");
+        foreach (var name in new[] { "lat", "lng" })
+        {
+            var property = properties.Mapping(name);
+            Assert.Equal("null", property.Scalar("type"));
+            Assert.Equal(
+                "Must be absent or null; since PROOF-LOCATION-REJECTED-2026-12-26 a number is refused with 409 " +
+                "INVALID_REQUEST and custody.proofs.captured_point stays NULL.",
+                property.Scalar("description"));
+        }
+
+        Assert.DoesNotContain("lat", RequiredPropertyNames(Schemas().Mapping("FinalizeProofRequest")));
+        Assert.DoesNotContain("lng", RequiredPropertyNames(Schemas().Mapping("FinalizeProofRequest")));
+        var delta = Assert.Single(
+            YamlNodes.LoadMapping(RepositoryPaths.Normative("contracts", "AI-05_OPENAPI.yaml"))
+                .Mapping("x-pilot-contract-deltas").Sequence("entries").Children.Cast<YamlMappingNode>(),
+            entry => entry.Scalar("id") == "PROOF-LOCATION-REJECTED");
+        Assert.Equal("DECIDED", delta.Scalar("status"));
+        Assert.StartsWith("PROOF-LOCATION-REJECTED-2026-12-26 ", delta.Scalar("decision"), StringComparison.Ordinal);
+
+        var source = EndpointSource();
+        Assert.Contains("[property: JsonPropertyName(\"lat\")] double? Latitude,", source, StringComparison.Ordinal);
+        Assert.Contains("[property: JsonPropertyName(\"lng\")] double? Longitude,", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "!ProofRequestPolicy.TryParseSha256(request.Sha256, out var sha256) ||\n            CarriesLocation(request))",
+            source.ReplaceLineEndings("\n"),
+            StringComparison.Ordinal);
+        Assert.Contains("request.Latitude is not null || request.Longitude is not null", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("validRequest.Latitude", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("validRequest.Longitude", source, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Both_proof_operations_declare_the_coded_409_the_endpoints_emit()
     {

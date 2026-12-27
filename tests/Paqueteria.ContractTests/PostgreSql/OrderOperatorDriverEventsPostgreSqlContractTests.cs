@@ -170,8 +170,9 @@ public sealed partial class OrderAttemptCustodyPostgreSqlContractTests
         await using (var migrator = await TenantTransaction.BeginAsync(
             fixture.AdminDataSource, "paqueteria_migrator", world.Scenario.UserId, [world.Scenario.OrganizationId]))
         {
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a dispatcher's reason row references its event.
             await using var events = new Npgsql.NpgsqlCommand(
-                "DELETE FROM orders.order_events WHERE order_id=@order;",
+                "DELETE FROM orders.order_transition_reasons WHERE order_id=@order; DELETE FROM orders.order_events WHERE order_id=@order;",
                 migrator.Connection,
                 migrator.Transaction);
             events.Parameters.AddWithValue("order", world.Scenario.OrderId);

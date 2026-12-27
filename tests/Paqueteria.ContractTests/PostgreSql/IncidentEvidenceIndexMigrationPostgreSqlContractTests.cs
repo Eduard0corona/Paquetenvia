@@ -19,9 +19,10 @@ public sealed class IncidentEvidenceIndexMigrationPostgreSqlContractTests(Postgr
     [PostgreSqlContractFact]
     public async Task The_shared_fixture_carries_the_evidence_index_in_the_incidents_lane()
     {
-        // The evidence index is no longer the lane's latest step: INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11 follows.
+        // The evidence index is no longer the lane's latest step: INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11 and
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 follow.
         var verified = Assert.Single(ModuleMigrationCoordinator.VerifySources(), state => state.Module == Module);
-        Assert.Equal(AllowDispatchDecidedNextAction.MigrationId, verified.MigrationId);
+        Assert.Equal(AddIncidentResolutionReason.MigrationId, verified.MigrationId);
 
         var applied = Assert.Single(
             await new ModuleMigrationCoordinator().AssertAsync(fixture.DeploymentConnectionString, CancellationToken.None),
@@ -52,12 +53,17 @@ public sealed class IncidentEvidenceIndexMigrationPostgreSqlContractTests(Postgr
                     AdoptCanonicalIncidentsBaseline.MigrationId,
                     IndexIncidentEvidenceByOrderProof.MigrationId,
                     AllowDispatchDecidedNextAction.MigrationId,
+                    AddIncidentResolutionReason.MigrationId,
                 ],
                 await IncidentsLaneMigrations.HistoryAsync(connectionString));
             Assert.True(await UsesIndexAsync(connectionString));
 
-            // Down, newest step first: the dispatch decision step (no incident leaves its decision to dispatch
-            // here, so it rolls back), then the index; the adoption and its evidence table stay.
+            // Down, newest step first: the resolution reason step (no incident holds a reason here), the dispatch
+            // decision step (no incident leaves its decision to dispatch here, so it rolls back), then the index;
+            // the adoption and its evidence table stay.
+            await IncidentsLaneMigrations.RollBackAsMigratorAsync(
+                connectionString,
+                AddIncidentResolutionReason.MigrationId);
             await IncidentsLaneMigrations.RollBackAsMigratorAsync(
                 connectionString,
                 AllowDispatchDecidedNextAction.MigrationId);

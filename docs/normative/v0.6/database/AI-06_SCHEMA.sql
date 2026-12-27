@@ -447,6 +447,47 @@ CREATE INDEX order_events_operator_time_idx ON orders.order_events(operator_org_
 -- DP-INDEXES-ORDERS-DISPATCH-2026-10-20: one actor's status changes in a time range (the driver's completed_today
 -- count reads one day of its own changes, not the tenant's history).
 CREATE INDEX order_events_actor_status_time_idx ON orders.order_events(actor_id,occurred_at) WHERE actor_id IS NOT NULL AND event_type='ORDER_STATUS_CHANGED';
+-- ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (project owner: X23 "Guardarlo aparte, borrable (Recommended)", X25
+-- "Cifrarlo (Recommended)", X26 "Solo códigos fijos (Recommended)", X29 "Un código fijo por paso (Recommended)"; AI-05
+-- x-pilot-contract-deltas ORDER-TRANSITION-REASON-ERASABLE; AI-24 privacy_retention.steps.orders_transition_reasons;
+-- docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md). The reason a user who is not a DRIVER gives for an order status change
+-- is kept only here, never in orders.order_events or the audit: one row per such ORDER_STATUS_CHANGED event, written in
+-- the transaction of the change, with the ADP-001 ciphertext (purpose orders.transition_reason, bound to owner_org_id
+-- and order_event_id) and its key version; no text in clear. A DRIVER code and the fixed texts of the automatic close
+-- and the Dispatch flows stay in the event payload and get no row. Installed by the Orders lane step
+-- 20261226000500_AddOrderTransitionReasons of AI-08 OPS-006 part G, which holds the DDL (Up, Down and Up again tested
+-- on PostgreSQL; its Down refuses while any row exists and otherwise drops only the table and its trigger function):
+-- row security admits only the owner organization, the BEFORE INSERT trigger refuses a row that does not match a
+-- visible status change of the same order and owner made by a user, the update guard refuses UPDATE, and the OPS-006
+-- step orders_transition_reasons deletes the rows of an order at the contact term (the deletion is the erasure). AI-18
+-- declares its privileges (retention deletions, Orders lane step) and deployment assertion 46.
+--   CREATE TABLE orders.order_transition_reasons (
+--     order_event_id uuid PRIMARY KEY REFERENCES orders.order_events(id),
+--     order_id uuid NOT NULL REFERENCES orders.orders(id),
+--     owner_org_id uuid NOT NULL REFERENCES organizations.organizations(id),
+--     reason_ciphertext bytea NOT NULL CONSTRAINT order_transition_reasons_ciphertext_check CHECK (octet_length(reason_ciphertext) BETWEEN 16 AND 4096),
+--     pii_key_version text NOT NULL CONSTRAINT order_transition_reasons_key_version_check CHECK (pii_key_version ~ '^[!-~]{1,200}$')
+--   );
+--   CREATE INDEX order_transition_reasons_tenant_order_idx ON orders.order_transition_reasons(owner_org_id,order_id);
+--   ALTER TABLE orders.order_transition_reasons ENABLE ROW LEVEL SECURITY;
+--   ALTER TABLE orders.order_transition_reasons FORCE ROW LEVEL SECURITY;
+--   CREATE POLICY order_transition_reasons_tenant ON orders.order_transition_reasons USING (security.app_allowed_org(owner_org_id)) WITH CHECK (security.app_allowed_org(owner_org_id));
+--   CREATE FUNCTION orders.check_order_transition_reason() RETURNS trigger
+--   LANGUAGE plpgsql SET search_path=pg_catalog, pg_temp AS $$
+--   BEGIN
+--     IF NOT EXISTS (
+--       SELECT 1 FROM orders.order_events e
+--       WHERE e.id=NEW.order_event_id AND e.order_id=NEW.order_id AND e.owner_org_id=NEW.owner_org_id
+--         AND e.event_type='ORDER_STATUS_CHANGED' AND e.actor_id IS NOT NULL) THEN
+--       RAISE EXCEPTION 'orders.order_transition_reasons row does not match a visible status change' USING ERRCODE='23514';
+--     END IF;
+--     RETURN NEW;
+--   END $$;
+--   REVOKE ALL ON FUNCTION orders.check_order_transition_reason() FROM PUBLIC;
+--   CREATE TRIGGER order_transition_reasons_match_event BEFORE INSERT ON orders.order_transition_reasons
+--     FOR EACH ROW EXECUTE FUNCTION orders.check_order_transition_reason();
+--   CREATE TRIGGER order_transition_reasons_no_update BEFORE UPDATE ON orders.order_transition_reasons
+--     FOR EACH ROW EXECUTE FUNCTION platform.reject_runtime_mutation();
 
 -- TRK-002-AUTO-LINK: a link is derived as HMAC-SHA256(key, "paquetenvia-trk-v1|key_version|order_id|generation")
 -- and only the SHA-256 of the token is stored. generation starts at 1 and a revoked generation is never derived
@@ -743,6 +784,18 @@ CREATE TABLE incidents.incidents (
   resolved_at timestamptz
 );
 CREATE INDEX incidents_tenant_order_idx ON incidents.incidents(owner_org_id,order_id,status);
+-- INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (AI-05 x-pilot-contract-deltas INCIDENT-RESOLUTION-REASON-ERASABLE;
+-- AI-24 privacy_retention.steps.incidents_descriptions). incidents.incidents evolves in the Incidents lane, whose INC-001
+-- baseline adopts the columns above one by one, so these stay lane-owned. Installed by the Incidents lane step
+-- 20261226000400_AddIncidentResolutionReason, which holds the DDL (Up, Down and Up again tested on PostgreSQL; its Down
+-- refuses while any incident holds a resolution reason and otherwise drops exactly what it added):
+--   resolution_reason_ciphertext bytea (nullable): the ADP-001 ciphertext of the reason given by resolveIncident, purpose
+--     incidents.resolution_reason, bound to owner_org_id and id; resolution_reason_pii_key_version text (nullable): the
+--     key version chosen when the incident was closed, independent of pii_key_version.
+--   incidents_resolution_reason_check: both null or both present, and present only when status is RESOLVED or REJECTED
+--     with resolved_at, an octet_length of 16 to 4096 and a key version matching ^[!-~]{1,200}$.
+--   The OPS-006 retention step clears both with description_ciphertext and pii_key_version 90 days after resolved_at; no
+--     grant, policy, index or trigger changes (the API and the Worker already write the table under RLS).
 
 -- Finance ----------------------------------------------------------------------
 CREATE TABLE finance.cod_transactions (

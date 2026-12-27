@@ -1,9 +1,10 @@
 # ADR-OPS-006: borrado automático por plazo de retención
 
-- Estado: aceptado (RETENTION-DELETIONS-2026-12-26)
+- Estado: aceptado (RETENTION-DELETIONS-2026-12-26); enmiendas INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22) y
+  ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X23, X25 a X29)
 - Fecha: 2026-12-26
-- Alcance: Worker, rol de base de datos para el descubrimiento, módulos Locations, Pricing, Incidents y Custody,
-  almacenamiento de fotos; AI-08 OPS-006
+- Alcance: Worker, rol de base de datos para el descubrimiento, módulos Locations, Pricing, Incidents, Custody y, desde
+  X23, Orders, almacenamiento de fotos; AI-08 OPS-006
 
 ## Contexto
 
@@ -60,8 +61,8 @@ Restricciones que la solución debe respetar:
 2. **Un job, pasos por módulo.** El job `privacy.retention` del Worker corre detrás de `IJobScheduler` (ADR-034), con
    un intervalo de una hora por omisión (de 60 a 3600 segundos), y está apagado por omisión.
    - Por cada página de organizaciones ejecuta, en orden, los pasos que registra cada módulo: descripciones de
-     incidentes (Incidents), contacto de las ubicaciones (Locations), huella de la cotización (Pricing) y objetos de
-     las fotos (Custody).
+     incidentes (Incidents), contacto de las ubicaciones (Locations), huella de la cotización (Pricing), objetos de
+     las fotos (Custody) y, desde X23, motivos de cambio de estado (Orders).
    - Cada paso usa transacciones tenant explícitas de su propio módulo: `BEGIN`, `set_config(..., true)` con solo esa
      organización en `app.current_org_ids` como `uuid[]`, `SET LOCAL ROLE paqueteria_worker`.
    - Cada paso escribe solo su esquema y `platform.audit_logs`. Lee otros esquemas y bloquea `FOR SHARE`, en su propia
@@ -93,8 +94,38 @@ Restricciones que la solución debe respetar:
        solo admite "con datos" o "borrada".
    - **Huella de la cotización (90 días).** `pricing.quotes.input_hash` se reemplaza por un valor fijo cuando las dos
      ubicaciones de su cotización ya se borraron. Nada la lee después de crear la cotización.
-   - **Descripción de incidentes (90 días después de `resolved_at`).** `description_ciphertext` y su llave quedan en
-     `NULL`. Las columnas ya aceptan `NULL`.
+   - **Descripción y motivo de resolución de incidentes (90 días después de `resolved_at`).** `description_ciphertext`
+     y su llave quedan en `NULL`. Las columnas ya aceptan `NULL`.
+     - Desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22), el mismo paso y la misma sentencia también dejan en
+       `NULL` `resolution_reason_ciphertext` y `resolution_reason_pii_key_version`: el motivo que se escribe al resolver
+       o rechazar la incidencia, cifrado con ADP-001 (carril Incidents `20261226000400_AddIncidentResolutionReason`).
+     - La fila de auditoría nombra `INCIDENT_DESCRIPTION` si alguna incidencia borrada de la orden aún tenía
+       descripción e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo (un reporte del repartidor puede no tener
+       descripción).
+     - **Rollback desde X22: solo hacia adelante.** La migración `20261226000400_AddIncidentResolutionReason` se queda.
+       Una vez desplegado X22, ninguna versión anterior a X22 puede atender `resolveIncident` ni correr el job de
+       retención:
+       - la API anterior vuelve a escribir el motivo en claro en la auditoría, que es de solo inserción, así que ese
+         motivo ya no se podría borrar;
+       - el Worker anterior no borra `resolution_reason_ciphertext` ni su llave, así que los motivos pasarían su plazo.
+       - Lo mismo vale durante un despliegue con versiones mezcladas: ninguna revisión anterior a X22 recibe tráfico ni
+         corre el job (el runbook del piloto, §6.3, dice cómo se comprueba).
+       - Si hay que retroceder por disponibilidad, se usa una versión compatible con X22. Si no hay ninguna, se bloquean
+         la resolución y el rechazo de incidencias hasta tenerla, y el job de retención se deja apagado en vez de
+         correrlo con un Worker anterior (no correr solo retrasa el borrado). Nunca se guarda el motivo en claro, ni se
+         borra antes de plazo, ni se salta una retención (hold) para hacer posible un rollback.
+       - El Down del esquema solo procede si ninguna incidencia guarda un motivo; el propio Down lo exige
+         (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
+       - Primera adopción (runbook del piloto, §6.3):
+         - (A) Piloto vacío, el caso de hoy porque nunca se ha desplegado: X22 desde la primera revisión, y solo se
+           comprueba el SHA destino.
+         - (B) Entorno que ya sirve una revisión anterior a X22: se detienen los escritores, se revisan todas las
+           revisiones de la API y el Worker, y se despliega la migración con una API y un Worker certificados por
+           digest. Se reabre solo con ambos sanos y sin escritor anterior. Si falla, se queda cerrado sin reactivar la
+           versión anterior.
+         - El flujo de despliegue actual reactiva una última revisión detenida antes de la etapa 4, así que (B) necesita
+           antes un cambio en ese flujo.
+         - Una vez adoptado X22, la comprobación del SHA que sirve rige cada despliegue o rollback.
    - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
      `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
      - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
@@ -110,17 +141,64 @@ Restricciones que la solución debe respetar:
      - Sin fecha no se borra. Ningún objeto de esa edad puede aceptarse ya: finalizar después de 72 horas es
        `OFFLINE_OPERATION_EXPIRED`.
      - Solo telemetría, sin auditoría.
+   - **Motivos de cambio de estado (90 días después del reloj del contacto).** Desde
+     ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X23 "Guardarlo aparte, borrable (Recommended)", con X25 a X29), el
+     motivo que escribe despacho o un administrador al cambiar el estado de una orden ya no va al historial
+     (`orders.order_events`) ni a la auditoría, que son de solo inserción.
+     - Se guarda tal como se envió, sin el filtro de la auditoría, cifrado con ADP-001 (propósito
+       `orders.transition_reason`, ligado a la organización dueña y al evento, X25). Va en una fila de la tabla nueva
+       `orders.order_transition_reasons`, escrita en la misma transacción que el evento.
+     - La tabla tiene seguridad por filas solo de la dueña: solo la dueña cambia el estado de una orden. La API solo
+       inserta; el Worker solo lee los identificadores y borra. Ningún rol lee el texto cifrado.
+     - Ninguna llamada a Key Vault ocurre con una transacción o un candado abiertos:
+       - Una primera pasada, en una transacción que no reserva la llave de idempotencia, no escribe nada y termina antes
+         de cifrar, evalúa con el mismo código (no una copia) todas las revisiones y reglas de la transacción que
+         escribe, en el mismo orden de rechazo: repetición, visibilidad, versión, arista, permisos, código del
+         repartidor y reglas de ORD-002. Una repetición o un rechazo que detecta se contesta sin cifrar, y un
+         repartidor nunca cifra.
+       - Si todo pasa, se cifra el motivo, ligado a la organización dueña y al evento que escribirá la segunda pasada.
+       - La transacción que escribe repite todo bajo el candado de idempotencia y el de la orden, incluidos los permisos
+         y esa liga, con su propia hora ordenada después de las incidencias y pruebas confirmadas, como hoy. Si en
+         medio otro escritor ganó (la misma llave, otra versión, otro rol u otra evidencia), contesta lo que encuentra,
+         descarta el texto cifrado y no escribe motivo, evento ni auditoría. Un cambio de estado nunca se confirma sin
+         su motivo cifrado.
+       - Si Key Vault no responde, el cambio contesta 503 y no escribe nada. Reintentar con la misma llave es seguro y
+         repite cualquier resultado ya confirmado. No se relee antes del 503, igual que en X22: ese caso solo ocurre si
+         otra solicitud con la misma llave cifró justo antes de que Key Vault fallara, y el reintento ya lo cubre.
+     - El repartidor solo manda el código fijo de cada arista (X26 y X29; AI-04 `driver_reason_codes`): 12 códigos para
+       sus 14 aristas. Cualquier otro texto, `DRIVER_COD_COLLECTED` incluido, es 409 `INVALID_REQUEST`. El código se
+       queda en el historial sin cifrar, así que recolecciones y entregas no dependen de Key Vault. El repartidor
+       conserva sus aristas y sus reglas, y la app no cambia.
+     - El cierre automático y los flujos de Dispatch conservan su texto fijo en el historial y no escriben fila.
+     - El paso `orders_transition_reasons` (Orders) borra las filas de una orden con el reloj, el plazo de 90 días y
+       los bloqueos del contacto: `SHIPMENT_ENDED` si la orden terminó y `NO_ACTIVITY` si no. Borrar la fila descarta
+       el texto cifrado junto con su llave de datos.
+     - Por lote toma las órdenes `FOR SHARE` en su propia sentencia y borra revisando de nuevo el predicado. No usa
+       candado consultivo porque no hay almacén externo: un cambio de estado bloquea la orden `FOR UPDATE` y mueve
+       `updated_at`, así que la segunda revisión la descarta, y un segundo Worker espera las mismas filas y ya no
+       encuentra nada.
+     - La pantalla de operación dice junto al motivo «Se borra 90 días después de que la orden ya no cambia. No
+       escribas nombres, teléfonos ni datos de salud.» (X27).
+     - **Rollback desde X23: solo hacia adelante**, con la regla de X22 del paso de incidentes (arriba) y del runbook
+       del piloto, §6.3, leyendo "X22" como "X22 y X23". Una API anterior volvería a escribir el motivo en claro en el
+       historial y en la auditoría, y aceptaría texto libre del repartidor; un Worker anterior no borraría las filas.
+       El Down de `20261226000500_AddOrderTransitionReasons` (carril Orders) solo procede si no queda ninguna fila; el
+       propio Down lo exige (`ORD_TRANSITION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
+     - Primera adopción: por la decisión X28 ("Primer despliegue con X22 (Recommended)"), el primer despliegue del
+       piloto sale de un SHA que ya contiene X22 y X23, así que aplica el camino (A). El cambio del flujo de despliegue
+       que necesita el camino (B) queda documentado como pendiente y solo se hace si algún día hace falta.
 5. **Constancia (X11).** Cada borrado escribe una fila de `platform.audit_logs` por orden, cotización o ubicación y por
    tipo de borrado, en la misma transacción, con `actor_id` nulo.
-   - Acciones: `privacy.retention.contact_erased`, `privacy.retention.incident_descriptions_erased` y
-     `privacy.retention.photos_erased`.
+   - Acciones: `privacy.retention.contact_erased`, `privacy.retention.incident_descriptions_erased`,
+     `privacy.retention.photos_erased` y, desde X23, `privacy.retention.transition_reasons_erased` (código
+     `TRANSITION_REASON` y `reason_count`).
    - La carga lleva la decisión, la regla (`SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` o
      `INCIDENT_CLOSED`), el plazo, el reloj y los códigos de lo borrado. Nunca lleva valores, textos ni llaves de
      objeto.
 6. **Modo conteo (X9).** `PrivacyRetention:DryRun` vale `true` por omisión.
    - Cuenta lo vencido y lo que vence en 14 días, sin cambiar, auditar ni borrar nada.
-   - Mientras está encendido, un registro de contacto, cotización, incidente o foto ya vencido deja el ciclo como
-     fallido (`DRY_RUN_RECORDS_DUE`, alerta OBS-002). La cuarentena no lo hace.
+   - Mientras está encendido, un registro de contacto, cotización, incidente, foto o motivo de cambio de estado ya
+     vencido deja el ciclo como fallido (`DRY_RUN_RECORDS_DUE`, alerta OBS-002). La cuarentena no lo hace.
    - El piloto arranca así. Un cambio posterior apaga el modo conteo cuando el owner revisa los números.
 
 ## Consecuencias
@@ -145,6 +223,14 @@ Restricciones que la solución debe respetar:
   OBS-002).
 - La telemetría (`Paquetenvia.Privacy.Retention`) solo cuenta; no lleva identificadores ni datos personales.
 - `orders.orders.archived_at` sigue sin usarse: la marca del borrado es `pii_erased_at` de cada ubicación.
+- Desde X23 el historial de la orden y la auditoría de `ORDER_STATUS_CHANGED` guardan solo textos fijos: el código del
+  repartidor, el del cierre automático y los de Dispatch. Nada leía el motivo (ni pantallas, ni reportes, ni el
+  seguimiento público), así que nada muestra algo distinto. Los eventos y filas de auditoría escritos antes conservan
+  su motivo filtrado (solo inserción); el piloto no se había desplegado, así que solo pueden ser datos sintéticos o de
+  desarrollo. La frase del aviso sobre cancelar («dejar solo identificadores sin datos personales» en el historial y la
+  bitácora) ahora también se cumple para los motivos escritos.
+- Cada cambio de estado de despacho o de un administrador depende de Key Vault, como ya pasa al cotizar o al abrir una
+  incidencia (X25).
 
 ## Alternativas descartadas
 
@@ -168,10 +254,19 @@ Restricciones que la solución debe respetar:
   las ubicaciones se ligan al `created_at` de la reserva, así que una reserva nueva crea ubicaciones nuevas. Desde #398
   (X17), `createLocation` también usa identificadores aleatorios ligados a su llave. El diseño sigue borrando por
   ubicación, y una ubicación borrada que se intentara volver a usar falla cerrada (503).
-- **`custody.proofs.captured_point`.** La API lo acepta aunque la app del repartidor no lo envía, y quedaría en claro en
-  una fila de solo inserción.
-- **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y
-  `orders.package_items.description` pueden contener nombres; el filtro actúa por nombre de campo.
+- **`custody.proofs.captured_point` (corregido).** Desde PROOF-LOCATION-REJECTED-2026-12-26 (X18), la API rechaza `lat`
+  y `lng` al finalizar una foto con 409 `INVALID_REQUEST` y la columna queda siempre vacía, así que ninguna coordenada
+  llega a esa fila de solo inserción. La app del repartidor nunca las envió.
+- **Texto libre.** `orders.package_items.description` puede contener nombres; el filtro actúa por nombre de campo, y
+  el owner decidió dejar solo el aviso en pantalla (X24). El motivo de resolución de incidentes ya no va a la auditoría
+  (corregido): desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22) se guarda cifrado en la incidencia y se borra
+  con la descripción. El motivo de los cambios de estado ya no va al historial ni a la auditoría (corregido): desde
+  ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X23) se guarda cifrado en su propia tabla y se borra a los 90 días. Las
+  filas escritas antes conservan su motivo; el piloto no se había desplegado, así que solo pueden ser datos sintéticos
+  o de desarrollo.
+- **Huella de idempotencia.** La huella SHA-256 sin llave de cada solicitud de `resolveIncident` y de `transitionOrder`
+  incluye el motivo y vive en `platform.idempotency_keys` hasta la purga de OPS-003 (al menos 72 horas). No cambia para
+  que una llave reservada antes siga repitiendo su respuesta.
 - **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.
 
 ## Despliegue y rollback
@@ -182,12 +277,18 @@ Restricciones que la solución debe respetar:
   - C: Locations y Pricing;
   - D: Custody;
   - E: ajustes del piloto en modo conteo;
-  - después, el cambio que apaga el modo conteo.
-- AI-06 y AI-18 cambian con cada migración y sus aserciones de línea base.
+  - después, el cambio que apaga el modo conteo;
+  - desde X23: F, contratos del motivo de cambio de estado; G, tabla, cifrado, escritura y códigos del repartidor; H,
+    paso de borrado. La promoción a `main` espera a H, para que ninguna versión desplegada guarde motivos que no borra.
+- AI-06 y AI-18 cambian con cada migración y sus aserciones de línea base. Excepción: la tabla de X23 se declara en la
+  parte F, como comentario, y la parte G instala exactamente esa DDL con sus permisos y aserciones.
 - Azure: si la base del piloto ya existe cuando llegue la parte B, un administrador crea
   `paqueteria_retention_executor NOLOGIN BYPASSRLS` con `SET` para el rol de despliegue antes de que corra el lane
   Organizations. Es lo mismo que con el ejecutor del cierre automático. Sin eso, el puente E-002 se detiene con
   `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` antes de escribir nada.
+- Rollback de código una vez desplegado X22: solo hacia adelante, con una versión compatible con X22 (ver el paso de
+  incidentes en «Decisión»). Una vez desplegado X23, la versión también debe ser compatible con X23 (ver el paso de
+  motivos de cambio de estado en «Decisión»).
 - Rollback operativo: `PrivacyRetention:Enabled=false` y reiniciar el Worker. Para que la base deje de exponer el
   descubrimiento: `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM
   paqueteria_worker;`. Lo borrado queda borrado.

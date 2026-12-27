@@ -1024,7 +1024,8 @@ public sealed class RecipientNoticeDeliveryPostgreSqlContractTests(PostgreSqlCon
                 new AuditPayloadRedactor(),
                 new NoOpOrderTransitionFailureInjector(),
                 Options.Create(OrdersRuntimeOptions),
-                new SystemClock());
+                new SystemClock(),
+                new DeterministicMockOrderTransitionReasonProtector());
         }
 
         public Task SetStatusAsync(NpgsqlConnection admin, Guid order, string status) =>

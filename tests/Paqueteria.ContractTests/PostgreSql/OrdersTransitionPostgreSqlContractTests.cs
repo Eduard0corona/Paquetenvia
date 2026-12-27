@@ -17,7 +17,7 @@ using Paqueteria.Infrastructure.Tenancy;
 namespace Paqueteria.ContractTests.PostgreSql;
 
 [Collection(PostgreSqlContractCollection.Name)]
-public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFixture fixture)
+public sealed partial class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFixture fixture)
 {
     [PostgreSqlContractFact]
     [Trait("Category", "PostgreSqlContract")]
@@ -191,7 +191,17 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
                       AND (x.payload->>'occurred_at')::timestamptz=e.occurred_at),
                   (SELECT payload::text FROM platform.outbox_events x
                     WHERE x.aggregate_id=o.id AND x.aggregate_version=@version
-                      AND x.topic='orders.recipient-notice-requested')
+                      AND x.topic='orders.recipient-notice-requested'),
+                  (SELECT count(*) FROM orders.order_transition_reasons r WHERE r.order_id=o.id),
+                  (SELECT e.id FROM orders.order_events e
+                    WHERE e.order_id=o.id AND e.aggregate_version=@version),
+                  (SELECT r.order_event_id FROM orders.order_transition_reasons r
+                    WHERE r.order_id=o.id AND r.owner_org_id=o.owner_org_id),
+                  (SELECT r.reason_ciphertext FROM orders.order_transition_reasons r WHERE r.order_id=o.id),
+                  (SELECT r.pii_key_version FROM orders.order_transition_reasons r WHERE r.order_id=o.id),
+                  (SELECT response_body::text FROM platform.idempotency_keys i
+                    WHERE i.owner_org_id=o.owner_org_id AND i.scope='ORD-002:TRANSITION_ORDER'
+                      AND i.idempotency_key=@key)
                 FROM orders.orders o WHERE o.id=@order;
                 """);
             verify.Parameters.AddWithValue("order", scenario.OrderId);
@@ -249,7 +259,25 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
                 Assert.True(reader.IsDBNull(16));
             }
 
-            foreach (var ordinal in notice is null ? new[] { 9, 10, 11 } : new[] { 9, 10, 11, 16 })
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the DISPATCHER's reason is stored exactly as typed only as one
+            // protected row bound to the owner and this event (the synthetic protector's bytes, its key version), and
+            // neither the event, the audit, the outbox nor the stored response carries it or a redacted copy of it.
+            Assert.Equal(1L, reader.GetInt64(17));
+            var eventId = reader.GetGuid(18);
+            Assert.Equal(eventId, reader.GetGuid(19));
+            Assert.Equal(
+                DeterministicMockOrderTransitionReasonProtector.Protect(
+                    new OrderTransitionReasonBinding(scenario.OrganizationId, eventId),
+                    "hidden@example.test Avenida Universidad 1234 token=super-secret",
+                    DeterministicMockOrderTransitionReasonProtector.DefaultKeyVersion),
+                reader.GetFieldValue<byte[]>(20));
+            Assert.Equal(DeterministicMockOrderTransitionReasonProtector.DefaultKeyVersion, reader.GetString(21));
+            foreach (var ordinal in new[] { 9, 10, 11, 22 })
+            {
+                Assert.DoesNotContain("reason", reader.GetString(ordinal), StringComparison.OrdinalIgnoreCase);
+            }
+
+            foreach (var ordinal in notice is null ? new[] { 9, 10, 11, 22 } : new[] { 9, 10, 11, 16, 22 })
             {
                 var json = reader.GetString(ordinal);
                 Assert.DoesNotContain("hidden@example.test", json, StringComparison.OrdinalIgnoreCase);
@@ -920,10 +948,15 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
                     CancellationToken.None));
 
             await InsertAssignmentAsync(assigned, assigned.UserId);
+            // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the assigned DRIVER sends only the code of its edge.
+            await AssertRejectionCodeAsync(
+                scope, Command(assigned, OrderStatus.AtPickup, 1, Key()), OrderTransitionRejectionCodes.InvalidRequest);
+            await AssertNoTransitionArtifactsAsync(assigned, OrderStatus.Assigned);
             var result = await scope.Service.TransitionAsync(
-                Command(assigned, OrderStatus.AtPickup, 1, Key()),
+                Command(assigned, OrderStatus.AtPickup, 1, Key(), reason: "DRIVER_CHECK_IN"),
                 CancellationToken.None);
             Assert.Equal("AT_PICKUP", result.Status);
+            Assert.Equal(0L, await ReasonRowCountAsync(assigned));
         }
 
         await using var foreignActor = new SyntheticOrderScenario(fixture);
@@ -1121,7 +1154,14 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
         await InsertAssignmentAsync(owner, owner.UserId);
         await AssertRejectionCodeAsync(scope, Command(owner, OrderStatus.PickedUp, 7, Key()), "VERSION_CONFLICT");
         await AssertRejectionCodeAsync(scope, Command(owner, OrderStatus.Delivered, 1, Key()), "TRANSITION_NOT_ALLOWED");
-        await AssertRejectionCodeAsync(scope, Command(owner, OrderStatus.PickedUp, 1, Key()), "PICKUP_PROOF_REQUIRED");
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the DRIVER code rule comes after the version, the matrix and the
+        // role rules and before the guards.
+        await AssertRejectionCodeAsync(
+            scope, Command(owner, OrderStatus.PickedUp, 1, Key()), OrderTransitionRejectionCodes.InvalidRequest);
+        await AssertRejectionCodeAsync(
+            scope,
+            Command(owner, OrderStatus.PickedUp, 1, Key(), reason: "DRIVER_PICKUP_CONFIRMED"),
+            "PICKUP_PROOF_REQUIRED");
         // A valid edge outside the driver list stays the 403 it was.
         await Assert.ThrowsAsync<OrderTransitionForbiddenException>(() =>
             scope.Service.TransitionAsync(Command(owner, OrderStatus.Cancelled, 1, Key()), CancellationToken.None));
@@ -1160,7 +1200,8 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
 
     private TransitionScope CreateScope(
         DateTimeOffset? now = null,
-        IOrderTransitionFailureInjector? failureInjector = null)
+        IOrderTransitionFailureInjector? failureInjector = null,
+        IOrderTransitionReasonProtector? reasonProtector = null)
     {
         var state = new TenantDatabaseExecutionState();
         var dbOptions = new DbContextOptionsBuilder<OrdersDbContext>()
@@ -1193,7 +1234,8 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
                 ClaimWindowHours = 72,
                 TransitionMetadataMaximumBytes = 4_096,
             }),
-            now is { } utcNow ? new FixedClock(utcNow) : new SystemClock());
+            now is { } utcNow ? new FixedClock(utcNow) : new SystemClock(),
+            reasonProtector ?? new DeterministicMockOrderTransitionReasonProtector());
         return new TransitionScope(context, service);
     }
 
@@ -1519,7 +1561,8 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
               (SELECT count(*) FROM platform.audit_logs
                 WHERE entity_id=@order AND action='ORDER_STATUS_CHANGED'),
               (SELECT count(*) FROM platform.idempotency_keys
-                WHERE owner_org_id=@org AND scope='ORD-002:TRANSITION_ORDER')
+                WHERE owner_org_id=@org AND scope='ORD-002:TRANSITION_ORDER'),
+              (SELECT count(*) FROM orders.order_transition_reasons WHERE order_id=@order)
             FROM orders.orders WHERE id=@order;
             """);
         verify.Parameters.AddWithValue("order", scenario.OrderId);
@@ -1528,7 +1571,7 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.True(await reader.ReadAsync());
         Assert.Equal(expectedStatus.ToContractValue(), reader.GetString(0));
         Assert.Equal(1, reader.GetInt32(1));
-        for (var ordinal = 2; ordinal <= 5; ordinal++)
+        for (var ordinal = 2; ordinal <= 6; ordinal++)
         {
             Assert.Equal(0L, reader.GetInt64(ordinal));
         }
@@ -1539,7 +1582,8 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
         long events,
         long outbox,
         long audit,
-        long idempotency)
+        long idempotency,
+        long? reasons = null)
     {
         await using var verify = fixture.AdminDataSource.CreateCommand(
             """
@@ -1549,7 +1593,8 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
               (SELECT count(*) FROM platform.audit_logs
                 WHERE entity_id=@order AND action='ORDER_STATUS_CHANGED'),
               (SELECT count(*) FROM platform.idempotency_keys
-                WHERE owner_org_id=@org AND scope='ORD-002:TRANSITION_ORDER' AND response_status=200);
+                WHERE owner_org_id=@org AND scope='ORD-002:TRANSITION_ORDER' AND response_status=200),
+              (SELECT count(*) FROM orders.order_transition_reasons WHERE order_id=@order);
             """);
         verify.Parameters.AddWithValue("order", scenario.OrderId);
         verify.Parameters.AddWithValue("org", scenario.OrganizationId);
@@ -1559,6 +1604,9 @@ public sealed class OrdersTransitionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.Equal(outbox, reader.GetInt64(1));
         Assert.Equal(audit, reader.GetInt64(2));
         Assert.Equal(idempotency, reader.GetInt64(3));
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the scenario user is a DISPATCHER, so by default every
+        // committed status change of this suite holds exactly one protected reason row.
+        Assert.Equal(reasons ?? audit, reader.GetInt64(4));
     }
 
     private async Task<long> RecipientNoticeRequestCountAsync(SyntheticOrderScenario scenario)

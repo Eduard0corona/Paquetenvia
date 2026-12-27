@@ -517,8 +517,6 @@ public sealed class SecureProofReplayAuthorizationTests :
             sha,
             DateTimeOffset.UtcNow.AddMinutes(-1),
             null,
-            null,
-            null,
             "pod001-finalization-replay");
         var proof = await FinalizeAsync(apiProvider, finalization);
         var finalizedCounts = await ReadTableCountsAsync();
@@ -543,6 +541,107 @@ public sealed class SecureProofReplayAuthorizationTests :
             finalizedSessionSnapshot,
             await ReadSessionSnapshotAsync(upload.Id));
         Assert.Equal(1, storage.CreateUploadGrantCalls);
+    }
+
+    /// <summary>
+    /// PROOF-LOCATION-REJECTED-2026-12-26 over HTTP on PostgreSQL and MinIO: a finalize request that carries a number in
+    /// lat or lng is 409 INVALID_REQUEST and writes no proof, idempotency row, session change or audit row. The same
+    /// READY session then finalizes with the same Idempotency-Key and explicit nulls, and the stored proof has no
+    /// capture point.
+    /// </summary>
+    [Theory]
+    [InlineData("\"lat\":24.8")]
+    [InlineData("\"lng\":-107.4")]
+    [InlineData("\"lat\":24.8,\"lng\":-107.4")]
+    [InlineData("\"lat\":0,\"lng\":0")]
+    public async Task Http_finalization_refuses_a_capture_location_with_zero_effects_and_stores_no_point(string location)
+    {
+        await PrepareFixturesAsync();
+        await ClearAssignmentsAsync();
+        await ClearQuarantineAsync();
+        var storage = new CountingProofObjectStorage(minio.Storage);
+        await using var application = CreateProofWebApplication(storage);
+        using var client = application.CreateClient();
+        var sha256 = Convert.ToHexString(SHA256.HashData(Png)).ToLowerInvariant();
+
+        using var create = UploadRequest(
+            OrderId,
+            $"pod001-location-upload-{Guid.NewGuid():N}",
+            MockIdentityProfiles.ActiveDispatcher,
+            OrganizationId,
+            $$"""{"proof_type":"DELIVERY_PHOTO","content_type":"image/png","size_bytes":8,"sha256":"{{sha256}}"}""");
+        using var created = await client.SendAsync(create);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdJson = JsonDocument.Parse(await created.Content.ReadAsByteArrayAsync());
+        var sessionId = createdJson.RootElement.GetProperty("id").GetGuid();
+        using (var put = await PutAsync(GrantFrom(createdJson.RootElement), Png))
+        {
+            Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        }
+
+        await using (var workerProvider = BuildProvider(postgres.WorkerConnectionString, storage))
+        await using (var workerScope = workerProvider.CreateAsyncScope())
+        {
+            await workerScope.ServiceProvider
+                .GetRequiredService<IProofValidationProcessor>()
+                .ProcessAvailableAsync(default);
+        }
+
+        var readySession = await ReadSessionSnapshotAsync(sessionId);
+        using (var ready = JsonDocument.Parse(readySession))
+        {
+            Assert.Equal("READY", ready.RootElement.GetProperty("status").GetString());
+        }
+
+        var readyCounts = await ReadTableCountsAsync();
+        var key = $"pod001-location-finalize-{Guid.NewGuid():N}";
+        var capturedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
+            .ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        string Body(string members) =>
+            $$"""{"upload_session_id":"{{sessionId:D}}","proof_type":"DELIVERY_PHOTO","captured_at":"{{capturedAt}}","sha256":"{{sha256}}",{{members}}}""";
+
+        using var refused = FinalizeRequest(OrderId, key, MockIdentityProfiles.ActiveDispatcher, OrganizationId, Body(location));
+        using var refusedResponse = await client.SendAsync(refused);
+        Assert.Equal(HttpStatusCode.Conflict, refusedResponse.StatusCode);
+        using (var problem = JsonDocument.Parse(await refusedResponse.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("INVALID_REQUEST", problem.RootElement.GetProperty("code").GetString());
+        }
+
+        Assert.Equal(readyCounts, await ReadTableCountsAsync());
+        Assert.Equal(readySession, await ReadSessionSnapshotAsync(sessionId));
+
+        using var accepted = FinalizeRequest(
+            OrderId,
+            key,
+            MockIdentityProfiles.ActiveDispatcher,
+            OrganizationId,
+            Body("\"lat\":null,\"lng\":null"));
+        using var acceptedResponse = await client.SendAsync(accepted);
+        Assert.Equal(HttpStatusCode.Created, acceptedResponse.StatusCode);
+        using var proof = JsonDocument.Parse(await acceptedResponse.Content.ReadAsStringAsync());
+        var proofId = proof.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal(
+            readyCounts with
+            {
+                IdempotencyKeys = readyCounts.IdempotencyKeys + 1,
+                Audits = readyCounts.Audits + 1,
+                Proofs = readyCounts.Proofs + 1,
+            },
+            await ReadTableCountsAsync());
+        using (var consumed = JsonDocument.Parse(await ReadSessionSnapshotAsync(sessionId)))
+        {
+            Assert.Equal("CONSUMED", consumed.RootElement.GetProperty("status").GetString());
+        }
+
+        await using var connection = new NpgsqlConnection(postgres.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var point = new NpgsqlCommand(
+            "SELECT captured_point IS NULL FROM custody.proofs WHERE id=@proof AND upload_session_id=@session;",
+            connection);
+        point.Parameters.AddWithValue("proof", proofId);
+        point.Parameters.AddWithValue("session", sessionId);
+        Assert.True(Assert.IsType<bool>(await point.ExecuteScalarAsync()));
     }
 
     private WebApplicationFactory<Program> CreateProofWebApplication(
@@ -966,6 +1065,25 @@ public sealed class SecureProofReplayAuthorizationTests :
         var request = new HttpRequestMessage(
             HttpMethod.Post,
             $"/api/v1/orders/{orderId:D}/proof-upload-sessions")
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", profile);
+        request.Headers.Add("X-Organization-Id", organizationId.ToString("D"));
+        request.Headers.Add("Idempotency-Key", key);
+        return request;
+    }
+
+    private static HttpRequestMessage FinalizeRequest(
+        Guid orderId,
+        string key,
+        string profile,
+        Guid organizationId,
+        string body)
+    {
+        var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/v1/orders/{orderId:D}/proofs")
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
         };

@@ -160,7 +160,11 @@ function incidentOptionLabel(incident: Incident): string {
   ].join(" · ");
 }
 
-function ResolveForm({ state, controller }: { readonly state: IncidentsState; readonly controller: IncidentsController }) {
+/**
+ * "Resolver incidencia": the pending incident, the outcome and the reason. The reason's hint asks for no names, phones
+ * or health data.
+ */
+export function ResolveForm({ state, controller }: { readonly state: IncidentsState; readonly controller: IncidentsController }) {
   const pending = state.incidents.filter(isPending);
   return (
     <form className="opsForm" autoComplete="off" onSubmit={(event) => {
@@ -193,9 +197,18 @@ function ResolveForm({ state, controller }: { readonly state: IncidentsState; re
             {incidentOutcomes.map((value) => <option key={value} value={value}>{incidentOutcomeLabels[value]}</option>)}
           </select>
         </label>
-        <label>Motivo (máximo 500 caracteres; queda en auditoría)
-          <textarea name="reason" rows={3} maxLength={500} required />
+        <label>Motivo (máximo 500 caracteres; se borra 90 días después del cierre)
+          <textarea
+            name="reason"
+            rows={3}
+            maxLength={500}
+            required
+            aria-describedby="incident-resolution-reason-help"
+          />
         </label>
+        <p id="incident-resolution-reason-help" className="fieldHint">
+          No escribas nombres, teléfonos ni datos de salud.
+        </p>
         <button className="btn btnPrimary" type="submit" disabled={state.busy || pending.length === 0}>
           Registrar resolución
         </button>

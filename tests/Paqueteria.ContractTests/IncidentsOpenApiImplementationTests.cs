@@ -558,21 +558,69 @@ public sealed partial class IncidentsOpenApiImplementationTests
         var service = ReadRepositoryFile(
             "src", "Modules", "Incidents", "Incidents.Infrastructure", "Incidents",
             "PostgreSqlIncidentService.Resolution.cs");
-        int[] order =
+
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: no Key Vault call while a transaction is held. The first,
+        // read-only pass settles capability before any persisted state, then replay, visibility and state; the reason
+        // is protected between the passes; the writing pass repeats every check under the locks before it writes.
+        var protect = service.IndexOf("await ProtectResolutionReasonAsync(", StringComparison.Ordinal);
+        Assert.True(protect > 0);
+        Assert.Equal(protect, service.LastIndexOf("await ProtectResolutionReasonAsync(", StringComparison.Ordinal));
+        var firstPass = service[..protect];
+        var secondPass = service[protect..];
+        int[] first =
         [
-            service.IndexOf("IncidentRequestPolicy.IsValidResolveCommandShape(command)", StringComparison.Ordinal),
-            service.IndexOf("transactionContext.ExecuteAsync", StringComparison.Ordinal),
-            service.IndexOf("IncidentsSql.ReadResolutionCapabilityAsync", StringComparison.Ordinal),
-            service.IndexOf("IncidentsSql.AcquireIdempotencyLockAsync", StringComparison.Ordinal),
-            service.IndexOf("await ReadResolutionReplayAsync", StringComparison.Ordinal),
-            service.IndexOf("IncidentsSql.ReadIncidentForUpdateAsync", StringComparison.Ordinal),
-            service.IndexOf("IncidentResolutionPolicy.CanResolve", StringComparison.Ordinal),
-            service.IndexOf("await CloseIncidentAsync", StringComparison.Ordinal),
-            service.IndexOf("await WriteResolutionAuditAsync", StringComparison.Ordinal),
-            service.IndexOf("await CompleteReservationAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("IncidentRequestPolicy.IsValidResolveCommandShape(command)", StringComparison.Ordinal),
+            firstPass.IndexOf("transactionContext.ExecuteAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("IncidentsSql.ReadResolutionCapabilityAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("IncidentsSql.AcquireIdempotencyLockAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("await ReadResolutionReplayAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("IncidentsSql.ReadResolvableIncidentAsync", StringComparison.Ordinal),
+            firstPass.IndexOf("IncidentResolutionPolicy.CanResolve", StringComparison.Ordinal),
+            firstPass.IndexOf("if (check.Replay is { } replayed)", StringComparison.Ordinal),
         ];
-        Assert.All(order, index => Assert.True(index >= 0));
-        Assert.Equal(order.Order().ToArray(), order);
+        Assert.All(first, index => Assert.True(index >= 0));
+        Assert.Equal(first.Order().ToArray(), first);
+        Assert.DoesNotContain("InsertReservationAsync", firstPass, StringComparison.Ordinal);
+        Assert.DoesNotContain("await CloseIncidentAsync", firstPass, StringComparison.Ordinal);
+        Assert.DoesNotContain("await WriteResolutionAuditAsync", firstPass, StringComparison.Ordinal);
+        Assert.DoesNotContain("FOR UPDATE", firstPass, StringComparison.Ordinal);
+
+        int[] second =
+        [
+            0,
+            secondPass.IndexOf("transactionContext.ExecuteAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("IncidentsSql.ReadResolutionCapabilityAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("IncidentsSql.AcquireIdempotencyLockAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("await ReadResolutionReplayAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("IncidentsSql.ReadIncidentForUpdateAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("IncidentResolutionPolicy.CanResolve", StringComparison.Ordinal),
+            secondPass.IndexOf("incident.OwnerOrganizationId != check.OwnerOrganizationId", StringComparison.Ordinal),
+            secondPass.IndexOf("await InsertReservationAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("await CloseIncidentAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("await WriteResolutionAuditAsync", StringComparison.Ordinal),
+            secondPass.IndexOf("await CompleteReservationAsync", StringComparison.Ordinal),
+        ];
+        Assert.All(second, index => Assert.True(index >= 0));
+        Assert.Equal(second.Order().ToArray(), second);
+
+        // The reason reaches the store only as ciphertext and never reaches the append-only audit.
+        Assert.Contains(
+            "resolution_reason_ciphertext=@reason,resolution_reason_pii_key_version=@reason_key_version",
+            service,
+            StringComparison.Ordinal);
+        Assert.Contains("IncidentPiiField.ResolutionReason", service, StringComparison.Ordinal);
+        Assert.DoesNotContain("resolution_reason =", service, StringComparison.Ordinal);
+        Assert.DoesNotContain("redactor.Redact(command.Reason", service, StringComparison.Ordinal);
+        // The plaintext is used twice only: the unchanged request hash and the protector.
+        Assert.Equal(2, Regex.Matches(service, @"command\.Reason\b").Count);
+        Assert.Contains(
+            "writer.WriteBase64String(\"reason\", Encoding.UTF8.GetBytes(command.Reason));",
+            service,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "new IncidentPiiBinding(check.OwnerOrganizationId, command.IncidentId),\n                command.Reason,",
+            service,
+            StringComparison.Ordinal);
 
         // Resolution never writes the order the incident belongs to, nor anything outside incidents.
         Assert.DoesNotMatch(@"(?i)\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+orders\.", service);
@@ -581,6 +629,43 @@ public sealed partial class IncidentsOpenApiImplementationTests
             Regex.Matches(service, @"\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+[a-z_]+\.[a-z_]+")
                 .Select(match => match.Value)
                 .ToArray());
+    }
+
+    [Fact]
+    public void AI05_publishes_the_erasable_protected_reason_the_resolution_stores()
+    {
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the contract no longer promises an append-only audit copy.
+        var operation = ResolveIncidentOperation().Scalar("description");
+        var reason = Schema("ResolveIncidentRequest").Mapping("properties").Mapping("reason").Scalar("description");
+        foreach (var text in new[] { operation, reason })
+        {
+            Assert.Contains("INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("kept only as append-only audit evidence", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("kept as append-only audit evidence", text, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("90 days after resolved_at by the OPS-006", operation, StringComparison.Ordinal);
+        Assert.Contains("answers 503", operation, StringComparison.Ordinal);
+        Assert.Equal(
+            "#/components/responses/ServiceUnavailable",
+            ResolveIncidentOperation().Mapping("responses").Mapping("503").Scalar("$ref"));
+
+        var delta = Assert.Single(
+            Contract().Mapping("x-pilot-contract-deltas").Sequence("entries").Children.Cast<YamlMappingNode>(),
+            entry => entry.Scalar("id") == "INCIDENT-RESOLUTION-REASON-ERASABLE");
+        Assert.Equal("DECIDED", delta.Scalar("status"));
+        Assert.StartsWith(
+            Incidents.Infrastructure.Persistence.Migrations.AddIncidentResolutionReason.DecisionId + " ",
+            delta.Scalar("decision"),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            Incidents.Infrastructure.Persistence.Migrations.AddIncidentResolutionReason.MigrationId,
+            delta.Scalar("implementation"),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            Incidents.Infrastructure.Incidents.AzureKeyVaultIncidentPiiProtector.ResolutionReasonPurpose,
+            delta.Scalar("implementation"),
+            StringComparison.Ordinal);
     }
 
     // ------------------------------------------------ API-INC-LIST-PROOFS-2026-09-29 reads

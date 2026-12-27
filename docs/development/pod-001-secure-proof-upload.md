@@ -73,15 +73,24 @@ cliente.
   "upload_session_id": "00000000-0000-0000-0000-000000000000",
   "proof_type": "DELIVERY_PHOTO",
   "captured_at": "2026-07-25T12:00:00Z",
-  "sha256": "4c4b6a3be1314ab86138bef4314dde0226b8b492db1c14f3dd807acd74709a5b",
-  "lat": 28.6353,
-  "lng": -106.0889
+  "sha256": "4c4b6a3be1314ab86138bef4314dde0226b8b492db1c14f3dd807acd74709a5b"
 }
 ```
 
 La respuesta `201` contiene `id`, `proof_type`, `sha256` y `captured_at`.
-Campos desconocidos, hashes no canónicos, coordenadas incompletas o fuera de
-rango y tipos no exactos se rechazan.
+Campos desconocidos, hashes no canónicos y tipos no exactos se rechazan.
+
+`lat` y `lng` solo se admiten ausentes o `null`. Desde
+PROOF-LOCATION-REJECTED-2026-12-26 (X18), un número en cualquiera de los dos,
+0 incluido, es `409 INVALID_REQUEST` en la misma validación del endpoint, antes
+del servicio: no crea evidencia, fila de idempotencia, cambio de sesión ni
+auditoría, y la sesión se puede finalizar después sin ubicación. El comando y
+el resultado ya no llevan coordenadas, el `INSERT` escribe
+`custody.proofs.captured_point` como `NULL` literal y
+`CustodyArchitectureTests.No_source_writes_a_proof_capture_point` lo vigila. La
+huella de idempotencia conserva un campo vacío por cada coordenada, así que una
+solicitud sin ubicación da la misma huella que antes
+(`ProofFinalizationRequestHashTests`).
 
 `recipient_name` se rechaza de forma fail-closed con
 `PII_PROTECTION_UNAVAILABLE`: AI-06 exige ciphertext y versión de llave, pero

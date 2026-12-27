@@ -382,6 +382,13 @@ var apiEnv = concat(productionEnv, proofStorageEnv, dataProtectionEnv, apiKeyVau
     name: 'Incidents__PiiProtector'
     value: 'AzureKeyVault'
   }
+  // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X25 "Cifrarlo (Recommended)"): the reason a dispatcher or an
+  // administrator types for an order status change is stored only ADP-001 protected (purpose orders.transition_reason)
+  // with the same Key Vault key; without it such a change answers 503. A driver's fixed code never uses Key Vault.
+  {
+    name: 'Orders__PiiProtector'
+    value: 'AzureKeyVault'
+  }
   {
     name: 'PiiProtection__AzureKeyVault__KeyId'
     value: piiKeyUri

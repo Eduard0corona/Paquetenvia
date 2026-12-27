@@ -316,7 +316,8 @@ public sealed partial class DispatchPostgreSqlContractTests
             new AuditPayloadRedactor(),
             new NoOpOrderTransitionFailureInjector(),
             Options.Create(OrdersRuntimeOptions()),
-            new FixedClock(now));
+            new FixedClock(now),
+            new DeterministicMockOrderTransitionReasonProtector());
     }
 
     private PostgreSqlRouteService CreateRouteService(bool requireDimensions) =>

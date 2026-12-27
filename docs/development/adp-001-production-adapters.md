@@ -5,7 +5,7 @@ behind the seams that GEO-001, INC-001, POD-001 and SCL-001 left fail-closed:
 
 | Owner decision | Adapter |
 | --- | --- |
-| ADP-001-PII-KEYVAULT-ENVELOPE | `AzureKeyVault` PII protector for Locations and Incidents: envelope encryption, one fresh AES-256-GCM data key per value, wrapped with an RSA key in Azure Key Vault reached through managed identity |
+| ADP-001-PII-KEYVAULT-ENVELOPE | `AzureKeyVault` PII protector for Locations, Incidents and the order transition reason (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26): envelope encryption, one fresh AES-256-GCM data key per value, wrapped with an RSA key in Azure Key Vault reached through managed identity |
 | ADP-001-POD-BLOB-DEFENDER | `AzureBlob` proof object storage (user-delegation SAS upload) and `DefenderForStorage` threat scanner that reads the Microsoft Defender for Storage malware-scanning verdict |
 | ENV-001 / SCL-001 prerequisite | optional `AzureKeyVault` key-encryption protector for the PostgreSQL Data Protection key ring |
 
@@ -99,12 +99,13 @@ migrator job only to its migration connection.
 | --- | --- | --- |
 | `Locations__PiiProtector` | `AzureKeyVault` | yes, to enable production location PII |
 | `Incidents__PiiProtector` | `AzureKeyVault` | yes, to enable production incident PII |
-| `PiiProtection__AzureKeyVault__KeyId` | `https://<vault>.vault.azure.net/keys/<pii-key-name>` — **versionless** key URI | yes when either selector above is `AzureKeyVault` |
+| `Orders__PiiProtector` | `AzureKeyVault` | yes, to store the reason a dispatcher or an administrator types for an order status change (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26); while it is `Disabled` such a change answers `503`, and a driver's fixed code never needs it |
+| `PiiProtection__AzureKeyVault__KeyId` | `https://<vault>.vault.azure.net/keys/<pii-key-name>` — **versionless** key URI | yes when any selector above is `AzureKeyVault` |
 | `PiiProtection__AzureKeyVault__CurrentVersionRefreshSeconds` | `300` (default; 30–3600) | no |
 | `PiiProtection__AzureKeyVault__HealthCacheSeconds` | `300` (default; 30–3600) | no |
 
-`Incidents__PiiKeyVersion` is ignored by the `AzureKeyVault` protector: the server takes the
-key version from Key Vault, never from configuration or the client.
+`Incidents__PiiKeyVersion` and `Orders__PiiKeyVersion` are ignored by the `AzureKeyVault` protector: the server takes
+the key version from Key Vault, never from configuration or the client. They only label the synthetic `Mock`.
 
 ### Recipient-notice key (NTF-002, API wraps only)
 
@@ -211,7 +212,9 @@ PII key.
 2. A fresh 256-bit data key per value encrypts it with AES-256-GCM. The associated data binds the
    ciphertext to the owning organization (tenant), the row id (location or incident id), the column
    (`locations.address_text`, `locations.contact_name`, `locations.phone`,
-   `incidents.description`) and the key version, so a value cannot be moved to another tenant,
+   `incidents.description`, and `incidents.resolution_reason` since
+   INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26; `orders.transition_reason`, bound to the order event id, since
+   ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) and the key version, so a value cannot be moved to another tenant,
    another row or another column, or relabelled with another version.
 3. The data key is wrapped with `RSA-OAEP-256` under that exact version
    (`CryptographyClient.WrapKey`) and zeroed from memory.
@@ -236,6 +239,28 @@ an unavailable vault ends in `503` with no row, idempotency reservation, audit e
 event, and no Key Vault call is made while a transaction is held. The quote-location path
 (PRC-001) no longer pins the synthetic label `PRC-001-SYNTHETIC-V1`; it uses the protector's
 version like location creation. The mocks keep their exact bytes and labels.
+
+Resolving an incident follows the same rule since INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: a
+read-only transaction settles capability, replay, visibility and state and reads the incident's
+owner; the reason is protected (field `ResolutionReason`, purpose `incidents.resolution_reason`)
+with no transaction held; the writing transaction repeats the checks under the locks and stores the
+ciphertext with its own key version. An unavailable vault ends in `503` with nothing written. The
+mock gives the reason its own prefix (`INC-001-MOCK-RESOLUTION-REASON`), so the description bytes
+are unchanged.
+
+An order status change follows it too since ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part G). A
+driver sends only the fixed code of the step (AI-04 `driver_reason_codes`), which stays in the event and the audit
+and never reaches Key Vault; any other value is refused with `409 INVALID_REQUEST` before any protection. For a
+dispatcher or an administrator, a first transaction repeats the idempotency lock, the order row lock and every
+check of the writing transaction, writes nothing and commits; the event id is chosen before it. The reason is then
+protected with no transaction or lock held (purpose `orders.transition_reason`, binding the owner organization and
+that event id), and the writing transaction repeats the checks, inserts the event and stores the ciphertext and its
+key version in `orders.order_transition_reasons` (migration `20261226000500_AddOrderTransitionReasons`, the one schema
+change of this path), with no reason in the event or audit payload. An unavailable vault ends in `503` with nothing
+written; a retry with the same key runs again. If the order or the caller's role changed during protection the
+ciphertext is discarded and nothing extra is written. The Worker's auto-close and the Dispatch flows keep their fixed
+texts and never protect. The mock (`ORD-002-MOCK-TRANSITION-REASON`) hashes the binding, its key version and the
+reason.
 
 The ciphertext is not deterministic. That is safe for idempotency: location replays are keyed by
 the derived location id and incident replays hash the plaintext request, never the ciphertext.
@@ -304,6 +329,7 @@ be present in the host configuration (environment variables), not in a later-add
 | --- | --- | --- | --- |
 | `Locations:PiiProtector` | `Disabled` | `AzureKeyVault` | `PiiProtection` when selected |
 | `Incidents:PiiProtector` | `Disabled` | `AzureKeyVault` | `PiiProtection` when selected |
+| `Orders:PiiProtector` | `Disabled` | `AzureKeyVault` (API) | `PiiProtection` when selected; `Mock` only in Development, Testing or a DEV_SYNTHETIC_ONLY host; `Orders:PiiKeyVersion` printable ASCII, 1–64 characters |
 | `ProofStorage:Provider` | `Disabled` | `AzureBlob` | `ProofStorage:AzureBlob` |
 | `ProofStorage:ThreatScanner` | `Disabled` | `DefenderForStorage` | tag options; requires `AzureBlob` |
 | `DataProtection:KeyEncryption:Provider` | `None` | `AzureKeyVault` | versionless key URI; requires `PostgreSql` |
@@ -316,10 +342,11 @@ nothing Azure-related is constructed unless it is selected. Ready checks: `pii_k
 
 | AI-08 ADP-001 requirement | Tests |
 | --- | --- |
-| protector unavailable returns 503 without effects | `Adp001IncidentKeyVaultHttpTests.An_unavailable_key_vault_answers_503_without_effects_or_plaintext_logs` (API + PostgreSQL); `LocationsPostGisContractTests.An_unavailable_key_vault_protector_fails_closed_with_zero_effects`; `IncidentsPostgreSqlContractTests.An_unavailable_key_vault_fails_closed_with_zero_effects`; `Adp001KeyVaultWrapClientHttpTests.A_denied_or_disabled_key_fails_closed` |
+| protector unavailable returns 503 without effects | `Adp001IncidentKeyVaultHttpTests.An_unavailable_key_vault_answers_503_without_effects_or_plaintext_logs` (API + PostgreSQL); `LocationsPostGisContractTests.An_unavailable_key_vault_protector_fails_closed_with_zero_effects`; `IncidentsPostgreSqlContractTests.An_unavailable_key_vault_fails_closed_with_zero_effects`; `Adp001KeyVaultWrapClientHttpTests.A_denied_or_disabled_key_fails_closed`; `Adp001OrderTransitionKeyVaultHttpTests.An_unavailable_key_vault_answers_503_without_effects_and_a_same_key_retry_commits_then_replays` (API + PostgreSQL); `OrdersTransitionPostgreSqlContractTests.Key_vault_down_answers_unavailable_with_nothing_written_and_a_same_key_retry_commits_then_replays` |
 | key rotation round-trip | `Adp001KeyVaultWrapClientHttpTests.The_server_reads_the_current_version_from_key_vault_and_rotation_keeps_old_rows_readable` (real Key Vault SDK over an in-process fake REST surface); `LocationsPostGisContractTests.Key_vault_envelopes_persist_under_the_server_version_and_stay_readable_after_rotation`; `IncidentsPostgreSqlContractTests.Key_vault_descriptions_use_the_server_version_and_survive_a_key_rotation`; `Adp001PiiEnvelopeTests.Key_rotation_keeps_data_protected_under_the_previous_version_readable` |
 | infected upload stays quarantined | `Adp001AzureBlobDefenderPipelineTests.Infected_upload_is_rejected_and_stays_quarantined` (session service, real Worker processor, PostgreSQL); `Unscanned_upload_stays_quarantined_and_the_session_is_untouched`; `Adp001AzureBlobProofStorageTests.Defender_verdict_rules_fail_closed` |
 | no plaintext PII in logs, outbox, audit or snapshots | the contract tests above search `platform.audit_logs` and `platform.outbox_events` (text and Base64) and the stored ciphertexts; the HTTP tests capture every API log entry; the new paths write no snapshot |
+| order transition reason (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) | `Adp001OrderTransitionKeyVaultHttpTests.A_reachable_key_vault_stores_the_reason_under_the_server_chosen_version_and_nowhere_else`; the `OrdersTransitionPostgreSqlContractTests` reason tests (`OrdersTransitionPostgreSqlContractTests.Reasons.cs`: DRIVER codes with Key Vault down, refusals and replays with zero protector calls, concurrency, changes during protection, binding, rollback); `OrderTransitionReasonsMigrationPostgreSqlContractTests` (Up, Down and Up again, assertion 46, privileges); `OrderTransitionReasonTests` (protectors and start validation); `OrderTransitionReasonArchitectureTests` |
 
 Azure SDK clients are exercised without Azure: the Key Vault client runs the real SDK over a fake
 HTTP transport (challenge authentication, get key, wrap/unwrap); the Blob adapter runs over an
@@ -328,9 +355,9 @@ not exercised against a real storage account here.
 
 ```bash
 CI=true MSBUILDDISABLENODEREUSE=1 dotnet build Paqueteria.sln
-dotnet test tests/Paqueteria.UnitTests/Paqueteria.UnitTests.csproj --filter "FullyQualifiedName~Adp001"
+dotnet test tests/Paqueteria.UnitTests/Paqueteria.UnitTests.csproj --filter "FullyQualifiedName~Adp001|FullyQualifiedName~OrderTransitionReasonTests"
 dotnet test tests/Paqueteria.ArchitectureTests/Paqueteria.ArchitectureTests.csproj
-dotnet test tests/Paqueteria.ContractTests/Paqueteria.ContractTests.csproj --filter "FullyQualifiedName~LocationsPostGisContractTests|FullyQualifiedName~IncidentsPostgreSqlContractTests"
+dotnet test tests/Paqueteria.ContractTests/Paqueteria.ContractTests.csproj --filter "FullyQualifiedName~LocationsPostGisContractTests|FullyQualifiedName~IncidentsPostgreSqlContractTests|FullyQualifiedName~OrdersTransitionPostgreSqlContractTests|FullyQualifiedName~OrderTransitionReasonsMigrationPostgreSqlContractTests"
 dotnet test tests/Paqueteria.IntegrationTests/Paqueteria.IntegrationTests.csproj --filter "FullyQualifiedName~Adp001|Category=SecureProofUpload"
 ```
 
@@ -354,9 +381,10 @@ dotnet test tests/Paqueteria.IntegrationTests/Paqueteria.IntegrationTests.csproj
 
 ## Rollback
 
-Set the selectors back to their defaults (`Locations:PiiProtector` / `Incidents:PiiProtector` =
-`Disabled`, `ProofStorage:Provider` = `Disabled` or `S3Compatible`,
-`DataProtection:KeyEncryption:Provider` = `None`) and redeploy; then revert the ADP-001 commits.
+Set the selectors back to their defaults (`Locations:PiiProtector` / `Incidents:PiiProtector` /
+`Orders:PiiProtector` = `Disabled`, `ProofStorage:Provider` = `Disabled` or `S3Compatible`,
+`DataProtection:KeyEncryption:Provider` = `None`) and redeploy; then revert the ADP-001 commits. With
+`Orders:PiiProtector` = `Disabled`, a status change with a typed reason answers `503`.
 Rows already protected under Key Vault need the key to be read, and ring entries written with the
 KEK need the KEK: never delete the keys or their versions as part of a rollback. No migration is
 involved.

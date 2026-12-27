@@ -84,7 +84,8 @@ public static class DependencyInjection
                 IncidentPiiProtectorKind.AzureKeyVault);
         services.AddSingleton<AzureKeyVaultIncidentPiiProtector>();
         // Unconfigured means unprotected, and unprotected means INC-001 refuses to persist a
-        // description at all, so the absent setting fails closed instead of leaking plaintext.
+        // description or a resolution reason at all, so the absent setting fails closed instead of
+        // leaking plaintext.
         services.AddScoped<IIncidentPiiProtector>(serviceProvider =>
             serviceProvider.GetRequiredService<IOptions<IncidentsOptions>>().Value.PiiProtector switch
             {

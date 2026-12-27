@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
@@ -24,6 +25,9 @@ public enum OrderTransitionStage
     OrderLocked,
     OrderUpdated,
     EventInserted,
+
+    /// <summary>ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the protected reason row, after its event.</summary>
+    ReasonInserted,
     OutboxInserted,
     TimelineOutboxInserted,
     RecipientNoticeOutboxInserted,
@@ -63,6 +67,17 @@ public sealed class DisabledOrderTransitionService : IOrderTransitionService
 /// <see cref="TransitionAsync"/>; only the actor differs: no membership is read, the event and audit rows carry no
 /// actor, and the transaction runs under the transaction runner of the host that composed the service (the Worker
 /// composes it with <c>paqueteria_worker</c>).
+/// <para>
+/// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (docs/adr/ADR-OPS-006-RETENTION-DELETIONS.md; AI-05 x-pilot-contract-deltas
+/// ORDER-TRANSITION-REASON-ERASABLE): the reason a user who is not a DRIVER types is stored only ADP-001 protected in
+/// <c>orders.order_transition_reasons</c>, never in the event or audit payload, and no Key Vault call is made while a
+/// database transaction or lock is held. A user's transition therefore runs <see cref="TransitionWithinTransactionAsync"/>
+/// twice: a first pass that reserves no idempotency key, writes nothing and commits before protection, then, after the
+/// reason was protected outside any transaction, the writing pass, which repeats every check under the locks. Both
+/// passes are the same code with the same refusal order; only <see cref="TransitionPass"/> decides whether a stage
+/// writes. A DRIVER sends the fixed code of its edge (<see cref="OrderTransitionDriverReasonCodes"/>), which stays in the
+/// payloads and is never protected, and the system actor keeps one writing pass with its fixed text.
+/// </para>
 /// </remarks>
 public sealed class PostgreSqlOrderTransitionService(
     ITenantTransactionRunner<OrdersDbContext> transactionContext,
@@ -80,7 +95,8 @@ public sealed class PostgreSqlOrderTransitionService(
     IAuditPayloadRedactor auditRedactor,
     IOrderTransitionFailureInjector failureInjector,
     IOptions<OrdersOptions> options,
-    IClock clock) : IOrderTransitionService, IOrderSystemTransitionService
+    IClock clock,
+    IOrderTransitionReasonProtector reasonProtector) : IOrderTransitionService, IOrderSystemTransitionService
 {
     internal const string IdempotencyScope = "ORD-002:TRANSITION_ORDER";
     internal const string OutboxTopic = "orders.status-changed";
@@ -146,22 +162,53 @@ public sealed class PostgreSqlOrderTransitionService(
             throw new OrderTransitionConflictException(OrderTransitionConflictCode.InvalidRequest);
         }
 
-        var occurredAt = UtcMicrosecondPrecision.Normalize(clock.UtcNow);
         var requestHash = OrderTransitionCanonicalizer.ComputeSha256(command, target, metadata);
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the event id is chosen before any pass, so the reason can be
+        // bound to the exact event the writing pass inserts.
+        var eventId = Guid.NewGuid();
         try
         {
-            return await transactionContext.ExecuteAsync(
-                new TenantDatabaseExecutionContext(command.ActorId, [command.OrganizationId]),
-                (dbContext, token) => TransitionWithinTransactionAsync(
-                    dbContext,
+            if (actor == TransitionActor.System)
+            {
+                // ORD-AUTO-CLOSE-2026-10-10: the system actor writes only the fixed automatic close text, so its one
+                // writing pass never needs a protected reason.
+                return (await RunPassAsync(
+                        TransitionPass.Write, command, actor, target, metadata, requestHash, eventId, null, cancellationToken))
+                    .Result!;
+            }
+
+            // First pass. It takes the idempotency lock and the order row lock (FOR UPDATE) exactly as the writing pass
+            // does, but reserves no idempotency key and writes nothing, and its transaction commits, releasing both
+            // locks, before the reason is protected: no Key Vault call is ever made while a transaction or lock is
+            // held. A replay or a refusal it finds is answered here, without protection, and a DRIVER code is never
+            // protected.
+            var check = await RunPassAsync(
+                TransitionPass.Check, command, actor, target, metadata, requestHash, eventId, null, cancellationToken);
+            if (check.Result is { } replayed)
+            {
+                return replayed;
+            }
+
+            var protectedReason = check.ReasonHandling == OrderTransitionReasonHandling.Protected
+                ? await ProtectReasonAsync(
+                    new OrderTransitionReasonBinding(check.OwnerOrganizationId, eventId),
+                    command.Reason!,
+                    cancellationToken)
+                : null;
+
+            // Writing pass: everything again under the locks, with its own occurrence time, because anything may have
+            // changed while the reason was protected. When it ends in a replay or a refusal the ciphertext is dropped.
+            return (await RunPassAsync(
+                    TransitionPass.Write,
                     command,
                     actor,
                     target,
                     metadata,
                     requestHash,
-                    occurredAt,
-                    token),
-                cancellationToken);
+                    eventId,
+                    protectedReason,
+                    cancellationToken))
+                .Result!;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -192,14 +239,87 @@ public sealed class PostgreSqlOrderTransitionService(
         }
     }
 
-    private async Task<OrderResult> TransitionWithinTransactionAsync(
+    /// <summary>One pass in its own tenant transaction, timed when it starts (ORD-002-ATTEMPT-BOUNDARY then sequences it).</summary>
+    private Task<TransitionPassOutcome> RunPassAsync(
+        TransitionPass pass,
+        TransitionOrderCommand command,
+        TransitionActor actor,
+        OrderStatus target,
+        NormalizedTransitionMetadata metadata,
+        byte[] requestHash,
+        Guid eventId,
+        ProtectedOrderTransitionReason? protectedReason,
+        CancellationToken cancellationToken)
+    {
+        var occurredAt = UtcMicrosecondPrecision.Normalize(clock.UtcNow);
+        return transactionContext.ExecuteAsync(
+            new TenantDatabaseExecutionContext(command.ActorId, [command.OrganizationId]),
+            (dbContext, token) => TransitionWithinTransactionAsync(
+                dbContext,
+                pass,
+                command,
+                actor,
+                target,
+                metadata,
+                requestHash,
+                occurredAt,
+                eventId,
+                protectedReason,
+                token),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: protects the reason exactly as sent, outside any transaction. A
+    /// failure, or a protector that answers without a ciphertext or key version, is the declared 503 with nothing
+    /// written; the request is not re-read first (the X22 rule), so a same-key retry replays whatever was committed.
+    /// The exception carries no reason text.
+    /// </summary>
+    private async Task<ProtectedOrderTransitionReason> ProtectReasonAsync(
+        OrderTransitionReasonBinding binding,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var protectedReason = await reasonProtector.ProtectAsync(binding, reason, cancellationToken);
+            if (protectedReason is not { Ciphertext.Length: > 0 } ||
+                string.IsNullOrWhiteSpace(protectedReason.KeyVersion))
+            {
+                throw new OrderTransitionReasonProtectionUnavailableException();
+            }
+
+            return protectedReason;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            throw new OrderTransitionInfrastructureException(
+                "The transition reason could not be protected.",
+                exception);
+        }
+    }
+
+    /// <summary>
+    /// The one ORD-002 evaluation, for both passes. Every check runs in the same order in both: replay, visibility,
+    /// version, AI-04 matrix, role rules, the DRIVER code rule and the AI-04 guards. Only the writing pass reserves the
+    /// idempotency key, runs the failure injector and writes; the first pass returns the owner organization and the
+    /// reason handling instead.
+    /// </summary>
+    private async Task<TransitionPassOutcome> TransitionWithinTransactionAsync(
         OrdersDbContext dbContext,
+        TransitionPass pass,
         TransitionOrderCommand command,
         TransitionActor actor,
         OrderStatus target,
         NormalizedTransitionMetadata metadata,
         byte[] requestHash,
         DateTimeOffset occurredAt,
+        Guid eventId,
+        ProtectedOrderTransitionReason? protectedReason,
         CancellationToken cancellationToken)
     {
         var connection = (NpgsqlConnection)dbContext.Database.GetDbConnection();
@@ -256,7 +376,9 @@ public sealed class PostgreSqlOrderTransitionService(
 
                 // ORD-ORDER-CREATED-AT-2026-10-12: a response stored before Order.created_at existed lacks it; the
                 // replay reads the order's creation instant, which never changes, in this same transaction.
-                return replay.CreatedAt == default
+                // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a replay writes nothing, so a protected reason the
+                // writing pass carries is dropped here.
+                return TransitionPassOutcome.Replayed(replay.CreatedAt == default
                     ? replay with
                     {
                         CreatedAt = await ReadCreatedAtAsync(
@@ -266,10 +388,10 @@ public sealed class PostgreSqlOrderTransitionService(
                             replay.Id,
                             cancellationToken),
                     }
-                    : replay;
+                    : replay);
             }
         }
-        else
+        else if (pass == TransitionPass.Write)
         {
             await InsertIdempotencyReservationAsync(
                 connection,
@@ -294,7 +416,11 @@ public sealed class PostgreSqlOrderTransitionService(
             throw new OrderTransitionConflictException(OrderTransitionConflictCode.OrderUnavailable);
         }
 
-        await failureInjector.OnStageAsync(OrderTransitionStage.OrderLocked, cancellationToken);
+        if (pass == TransitionPass.Write)
+        {
+            await failureInjector.OnStageAsync(OrderTransitionStage.OrderLocked, cancellationToken);
+        }
+
         occurredAt = await SequenceAfterCommittedIncidentsAndProofsAsync(
             connection,
             transaction,
@@ -355,6 +481,21 @@ public sealed class PostgreSqlOrderTransitionService(
         if (!authorized)
         {
             throw new OrderTransitionForbiddenException();
+        }
+
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-04 order_state_machine.driver_reason_codes): after the
+        // version, the matrix and the role rules and before the guards, a DRIVER's reason must be exactly the code of
+        // its edge. Reached only after IsAuthorized, so the caller holds the capability and the code is disclosed.
+        var reasonHandling = OrderTransitionReasonPolicy.HandlingFor(
+            actor == TransitionActor.System,
+            authorization.ActiveRole);
+        if (actor == TransitionActor.User &&
+            OrderTransitionReasonPolicy.RequiresDriverCode(authorization.ActiveRole) &&
+            !OrderTransitionDriverReasonCodes.IsExpected(source, target, command.Reason))
+        {
+            throw new OrderTransitionConflictException(
+                OrderTransitionConflictCode.InvalidRequest,
+                rejectionCode: OrderTransitionRejectionCodes.InvalidRequest);
         }
 
         var quoteAcceptance = new QuoteAcceptanceGuardSnapshot(false, false);
@@ -439,6 +580,21 @@ public sealed class PostgreSqlOrderTransitionService(
                 OrderTransitionRejectionCodes.ForGuard(guard.Code));
         }
 
+        if (pass == TransitionPass.Check)
+        {
+            return TransitionPassOutcome.Proceed(order.OwnerOrganizationId, reasonHandling);
+        }
+
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: a status change is never committed without its protected reason.
+        // The writing pass needs one exactly when its own actor snapshot calls for it (a caller who stopped being a
+        // DRIVER during protection has none), and only one sealed for this owner and this event id.
+        if (reasonHandling == OrderTransitionReasonHandling.Protected &&
+            (protectedReason is null ||
+             protectedReason.Binding != new OrderTransitionReasonBinding(order.OwnerOrganizationId, eventId)))
+        {
+            throw new OrderTransitionConflictException(OrderTransitionConflictCode.ConcurrencyConflict);
+        }
+
         var newVersion = checked(order.Version + 1);
         var claimWindowEndsAt = order.ClaimWindowEndsAt;
         if (target == OrderStatus.Delivered && claimWindowEndsAt is null)
@@ -466,9 +622,12 @@ public sealed class PostgreSqlOrderTransitionService(
         }
 
         await failureInjector.OnStageAsync(OrderTransitionStage.OrderUpdated, cancellationToken);
-        var reasonRedacted = RedactReason(command.Reason!);
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: only a fixed text (a DRIVER code or the automatic close text)
+        // reaches the event and audit payloads; a typed reason is in neither, not even as a marker.
+        var reasonRedacted = reasonHandling == OrderTransitionReasonHandling.FixedText
+            ? RedactReason(command.Reason!)
+            : null;
         var publicEventCode = OrderPublicEventCodePolicy.Map(target);
-        var eventId = Guid.NewGuid();
         // ORD-AUTO-CLOSE-2026-10-10: the system actor is no user, so its event and audit rows carry no actor.
         var recordedActorId = actor == TransitionActor.System ? (Guid?)null : command.ActorId;
         await InsertEventAsync(
@@ -487,6 +646,11 @@ public sealed class PostgreSqlOrderTransitionService(
             occurredAt,
             cancellationToken);
         await failureInjector.OnStageAsync(OrderTransitionStage.EventInserted, cancellationToken);
+        if (reasonHandling == OrderTransitionReasonHandling.Protected)
+        {
+            await InsertReasonAsync(connection, transaction, eventId, order, protectedReason!, cancellationToken);
+            await failureInjector.OnStageAsync(OrderTransitionStage.ReasonInserted, cancellationToken);
+        }
 
         var driverAudience = await ReadDriverAudienceCandidateAsync(
             connection,
@@ -545,16 +709,21 @@ public sealed class PostgreSqlOrderTransitionService(
             OrderTransitionStage.RecipientNoticeOutboxInserted,
             cancellationToken);
 
-        var auditPayload = JsonSerializer.SerializeToElement(new
+        var auditPayloadObject = new JsonObject
         {
-            order_id = order.Id,
-            previous_status = source.ToContractValue(),
-            new_status = target.ToContractValue(),
-            previous_version = order.Version,
-            new_version = newVersion,
-            reason_redacted = reasonRedacted,
-            request_id = command.RequestId,
-        }, JsonOptions);
+            ["order_id"] = order.Id,
+            ["previous_status"] = source.ToContractValue(),
+            ["new_status"] = target.ToContractValue(),
+            ["previous_version"] = order.Version,
+            ["new_version"] = newVersion,
+        };
+        if (reasonRedacted is not null)
+        {
+            auditPayloadObject["reason_redacted"] = reasonRedacted;
+        }
+
+        auditPayloadObject["request_id"] = command.RequestId;
+        var auditPayload = JsonSerializer.SerializeToElement(auditPayloadObject, JsonOptions);
         await auditWriter.WriteAsync(
             connection,
             transaction,
@@ -590,7 +759,7 @@ public sealed class PostgreSqlOrderTransitionService(
             responseJson,
             occurredAt.AddMinutes(options.Value.IdempotencyLifetimeMinutes),
             cancellationToken);
-        return result;
+        return TransitionPassOutcome.Committed(result);
     }
 
     private string RedactReason(string reason)
@@ -878,37 +1047,36 @@ public sealed class PostgreSqlOrderTransitionService(
         OrderStatus target,
         int newVersion,
         string? publicEventCode,
-        string reasonRedacted,
+        string? reasonRedacted,
         NormalizedTransitionMetadata metadata,
         IncidentGuardSnapshot incidents,
         DateTimeOffset occurredAt,
         CancellationToken cancellationToken)
     {
-        object payloadValue = target == OrderStatus.FailedAttempt
-            ? new
-            {
-                previous_status = source.ToContractValue(),
-                new_status = target.ToContractValue(),
-                reason_redacted = reasonRedacted,
-                incident_id = metadata.IncidentId,
-                attempt_stage = source.ToContractValue(),
-                custody_acquired = incidents.RequestedIncidentCustodyAcquired,
-            }
-            : source == OrderStatus.Draft && target == OrderStatus.Confirmed
-                ? new
-                {
-                    previous_status = source.ToContractValue(),
-                    new_status = target.ToContractValue(),
-                    reason_redacted = reasonRedacted,
-                    restricted_goods_acknowledged = metadata.RestrictedGoodsAcknowledged,
-                }
-                : new
-                {
-                    previous_status = source.ToContractValue(),
-                    new_status = target.ToContractValue(),
-                    reason_redacted = reasonRedacted,
-                };
-        var payload = JsonSerializer.Serialize(payloadValue, JsonOptions);
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: reason_redacted only for a fixed text; a typed reason leaves no
+        // member at all.
+        var payloadValue = new JsonObject
+        {
+            ["previous_status"] = source.ToContractValue(),
+            ["new_status"] = target.ToContractValue(),
+        };
+        if (reasonRedacted is not null)
+        {
+            payloadValue["reason_redacted"] = reasonRedacted;
+        }
+
+        if (target == OrderStatus.FailedAttempt)
+        {
+            payloadValue["incident_id"] = metadata.IncidentId;
+            payloadValue["attempt_stage"] = source.ToContractValue();
+            payloadValue["custody_acquired"] = incidents.RequestedIncidentCustodyAcquired;
+        }
+        else if (source == OrderStatus.Draft && target == OrderStatus.Confirmed)
+        {
+            payloadValue["restricted_goods_acknowledged"] = metadata.RestrictedGoodsAcknowledged;
+        }
+
+        var payload = payloadValue.ToJsonString(JsonOptions);
         await using var command = CreateCommand(
             connection,
             transaction,
@@ -929,6 +1097,35 @@ public sealed class PostgreSqlOrderTransitionService(
         command.Parameters.Add(P("actor", NpgsqlDbType.Uuid, actorId));
         command.Parameters.Add(P("occurred", NpgsqlDbType.TimestampTz, occurredAt));
         RequireOne(await command.ExecuteNonQueryAsync(cancellationToken), "The transition event was not inserted.");
+    }
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the one protected reason row of the event just inserted, in the same
+    /// transaction. paqueteria_app holds only INSERT on the table, so there is no RETURNING; the AI-06 trigger refuses
+    /// a row that does not match a status change of this order and owner made by a user.
+    /// </summary>
+    private async Task InsertReasonAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid eventId,
+        OrderRow order,
+        ProtectedOrderTransitionReason protectedReason,
+        CancellationToken cancellationToken)
+    {
+        await using var command = CreateCommand(
+            connection,
+            transaction,
+            """
+            INSERT INTO orders.order_transition_reasons(
+              order_event_id,order_id,owner_org_id,reason_ciphertext,pii_key_version)
+            VALUES (@event,@order,@owner,@ciphertext,@key_version)
+            """);
+        command.Parameters.Add(P("event", NpgsqlDbType.Uuid, eventId));
+        command.Parameters.Add(P("order", NpgsqlDbType.Uuid, order.Id));
+        command.Parameters.Add(P("owner", NpgsqlDbType.Uuid, order.OwnerOrganizationId));
+        command.Parameters.Add(P("ciphertext", NpgsqlDbType.Bytea, protectedReason.Ciphertext));
+        command.Parameters.Add(P("key_version", NpgsqlDbType.Text, protectedReason.KeyVersion));
+        RequireOne(await command.ExecuteNonQueryAsync(cancellationToken), "The transition reason was not inserted.");
     }
 
     private async Task InsertOutboxAsync(
@@ -1373,6 +1570,32 @@ public sealed class PostgreSqlOrderTransitionService(
     {
         User,
         System,
+    }
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the first pass reserves no idempotency key and writes nothing; the
+    /// writing pass is the transaction ORD-002 always ran.
+    /// </summary>
+    private enum TransitionPass
+    {
+        Check,
+        Write,
+    }
+
+    /// <summary>A pass's answer: the response (a replay, or what the writing pass committed), or the first pass's go-ahead.</summary>
+    private sealed record TransitionPassOutcome(
+        OrderResult? Result,
+        Guid OwnerOrganizationId,
+        OrderTransitionReasonHandling ReasonHandling)
+    {
+        public static TransitionPassOutcome Replayed(OrderResult result) =>
+            new(result, Guid.Empty, OrderTransitionReasonHandling.FixedText);
+
+        public static TransitionPassOutcome Committed(OrderResult result) =>
+            new(result, Guid.Empty, OrderTransitionReasonHandling.FixedText);
+
+        public static TransitionPassOutcome Proceed(Guid ownerOrganizationId, OrderTransitionReasonHandling handling) =>
+            new(null, ownerOrganizationId, handling);
     }
 
     private sealed record IdempotencyRow(

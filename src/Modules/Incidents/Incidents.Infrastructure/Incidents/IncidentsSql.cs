@@ -37,9 +37,16 @@ internal sealed record AuthorizedOrder(
 
 internal sealed record ResolutionCapability(bool IsActiveDispatcher, bool IsActivePlatformAdmin);
 
+/// <summary>
+/// What the resolution checks before it protects the reason, in its read-only first transaction: the
+/// incident's owner organization (the reason's ADP-001 binding) and its status.
+/// </summary>
+internal sealed record ResolvableIncident(Guid OwnerOrganizationId, string Status);
+
 /// <summary>An incident as the resolution reads it, locked for the rest of the transaction.</summary>
 internal sealed record LockedIncident(
     Guid Id,
+    Guid OwnerOrganizationId,
     Guid OrderId,
     string Status,
     string Severity,
@@ -240,6 +247,34 @@ internal static class IncidentsSql
     }
 
     /// <summary>
+    /// Reads, without locking, the owner organization and status of an incident the organization
+    /// can see, with the same tenant predicate as <see cref="ReadIncidentForUpdateAsync"/>, so a
+    /// missing and a foreign incident are the same uniform not-found.
+    /// </summary>
+    internal static async Task<ResolvableIncident?> ReadResolvableIncidentAsync(
+        DbContext context,
+        Guid incidentId,
+        Guid organizationId,
+        CancellationToken cancellationToken)
+    {
+        var (connection, transaction) = Database(context);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT i.owner_org_id,i.status
+            FROM incidents.incidents i
+            WHERE i.id=@incident AND (i.owner_org_id=@organization OR i.operator_org_id=@organization)
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add(P("incident", NpgsqlDbType.Uuid, incidentId));
+        command.Parameters.Add(P("organization", NpgsqlDbType.Uuid, organizationId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new ResolvableIncident(reader.GetGuid(0), reader.GetString(1))
+            : null;
+    }
+
+    /// <summary>
     /// Locks the incident for the rest of the transaction. FORCE RLS already hides every other
     /// tenant's incident; the explicit tenant predicate keeps a missing and a foreign incident on
     /// the same plan, so both are the same uniform not-found.
@@ -255,7 +290,7 @@ internal static class IncidentsSql
         await using (var command = new NpgsqlCommand(
             """
             SELECT i.order_id,i.status,i.severity,i.incident_type,i.reason_code,i.next_action,
-                   i.custody_acquired,i.occurred_at,i.sla_due_at
+                   i.custody_acquired,i.occurred_at,i.sla_due_at,i.owner_org_id
             FROM incidents.incidents i
             WHERE i.id=@incident AND (i.owner_org_id=@organization OR i.operator_org_id=@organization)
             FOR UPDATE
@@ -273,6 +308,7 @@ internal static class IncidentsSql
 
             incident = new LockedIncident(
                 incidentId,
+                reader.GetGuid(9),
                 reader.GetGuid(0),
                 reader.GetString(1),
                 reader.GetString(2),

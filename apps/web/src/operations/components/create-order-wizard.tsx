@@ -394,7 +394,7 @@ function WhatStep({ state, controller }: { readonly state: CreateOrderState; rea
             <Field
               id={id("description")}
               label="Descripción"
-              hint="Qué contiene, por ejemplo documentos o ropa."
+              hint="Qué contiene, por ejemplo documentos o ropa. No escribas nombres, teléfonos ni datos de salud."
               error={error("description")}
             >
               {(control) => (

@@ -177,6 +177,14 @@ export function nextStepActions(
 
 export const maximumReasonLength = 500;
 
+/**
+ * ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X27 "Se borra a los 90 días (Recommended)"): what the screen says next to
+ * the reason. The server keeps it protected in its own table and erases it 90 days after the order stops changing; it
+ * no longer stays in the order history.
+ */
+export const transitionReasonHint =
+  "Se borra 90 días después de que la orden ya no cambia. No escribas nombres, teléfonos ni datos de salud.";
+
 export interface TransitionRequestBody {
   readonly target_status: OrderStatus;
   readonly reason: string;
@@ -251,6 +259,9 @@ export const transitionRejectionMessages = Object.freeze({
   CUSTODY_NOT_ACQUIRED: "El paquete aún no ha sido recolectado.",
   NEXT_ACTION_MISMATCH: "La incidencia registrada indica otro siguiente paso.",
   DISPATCH_DECISION_REQUIRED: "El siguiente paso de este intento fallido lo decide el despacho.",
+  // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: only a driver whose phone sent a reason other than the fixed code of
+  // the step gets it; the app sends the right code, so it means an outdated or altered client.
+  INVALID_REQUEST: "El servidor no aceptó el motivo de este cambio desde el teléfono. Actualiza la app y avisa a despacho.",
 } as const);
 
 export type TransitionRejectionCode = keyof typeof transitionRejectionMessages;

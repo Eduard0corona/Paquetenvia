@@ -51,14 +51,14 @@ internal sealed class ModuleMigrationCoordinator
             "src/Modules/Drivers/Drivers.Infrastructure/Persistence/Migrations/20261102000100_AddInPersonDriverDocuments.cs"),
         ("Pricing", "__ef_migrations_history_pricing", ResolveDriverIdentitySubjectInMasterDataLoader.MigrationId,
             "src/Modules/Pricing/Pricing.Infrastructure/Persistence/Migrations/20261106000100_ResolveDriverIdentitySubjectInMasterDataLoader.cs"),
-        ("Orders", "__ef_migrations_history_orders", AddRecipientNoticeConsents.MigrationId,
-            "src/Modules/Orders/Orders.Infrastructure/Persistence/Migrations/20261023000200_AddRecipientNoticeConsents.cs"),
+        ("Orders", "__ef_migrations_history_orders", AddOrderTransitionReasons.MigrationId,
+            "src/Modules/Orders/Orders.Infrastructure/Persistence/Migrations/20261226000500_AddOrderTransitionReasons.cs"),
         ("Dispatch", "__ef_migrations_history_dispatch", AddAssignmentReadIndexes.MigrationId,
             "src/Modules/Dispatch/Dispatch.Infrastructure/Persistence/Migrations/20261020000100_AddAssignmentReadIndexes.cs"),
         ("Custody", "__ef_migrations_history_custody", AddProofObjectErasures.MigrationId,
             "src/Modules/Custody/Custody.Infrastructure/Persistence/Migrations/20261226000300_AddProofObjectErasures.cs"),
-        ("Incidents", "__ef_migrations_history_incidents", AllowDispatchDecidedNextAction.MigrationId,
-            "src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261011000100_AllowDispatchDecidedNextAction.cs"),
+        ("Incidents", "__ef_migrations_history_incidents", AddIncidentResolutionReason.MigrationId,
+            "src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261226000400_AddIncidentResolutionReason.cs"),
         ("Finance", "__ef_migrations_history_finance", EnforceSettlementLedgerIntegrity.MigrationId,
             "src/Modules/Finance/Finance.Infrastructure/Persistence/Migrations/20260925000100_EnforceSettlementLedgerIntegrity.cs"),
         ("Notifications", "__ef_migrations_history_notifications", AddRecipientNoticeReceipts.MigrationId,
@@ -121,12 +121,13 @@ internal sealed class ModuleMigrationCoordinator
                     !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
                     !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
                     !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal),
-                // NTF-RECIPIENT-NOTICES-2026-10-20 (AI-08 NTF-004): the lane's latest step only creates the append-only
-                // WhatsApp consent table with its FORCE RLS policy, trigger and exact runtime privileges; its rollback
-                // refuses while any consent exists and otherwise drops only that table. DP-INDEXES-ORDERS-DISPATCH and
-                // ORD-AUTO-CLOSE are verified below with their own rules; ORD-SERVICE-WINDOW-OPTIONAL, TRK-002-AUTO-LINK
-                // and LIF-001 with their fail-closed rollbacks.
-                "Orders" => IsRecipientNoticeConsentsSource(source),
+                // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part G): the lane's latest step only
+                // creates the table of protected transition reasons with its index, FORCE RLS policy, consistency
+                // trigger and function, update guard and exact runtime privileges; its rollback refuses while any row
+                // exists and otherwise drops only that table and function. NTF-RECIPIENT-NOTICES-2026-10-20,
+                // DP-INDEXES-ORDERS-DISPATCH and ORD-AUTO-CLOSE are verified below with their own rules;
+                // ORD-SERVICE-WINDOW-OPTIONAL, TRK-002-AUTO-LINK and LIF-001 with their fail-closed rollbacks.
+                "Orders" => IsOrderTransitionReasonsSource(source),
                 // RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006 part D): the lane's latest step only creates the
                 // append-only record of deleted proof objects with its FORCE RLS policy, its two triggers, its trigger
                 // function and exact runtime privileges; its rollback refuses while any record exists and otherwise
@@ -158,11 +159,11 @@ internal sealed class ModuleMigrationCoordinator
                 // otherwise drops exactly those. NTF-RECIPIENT-NOTICES-2026-10-20 is verified below with its own rule and
                 // the GEO-001 adoption before it as an adoption.
                 "Locations" => IsLocationPiiErasureSource(source),
-                // INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11: the lane's latest step only lets
-                // incidents.incidents.next_action be NULL (dispatch decides); its rollback restores NOT NULL and
-                // refuses while any incident leaves the decision to dispatch. The evidence index before it is
-                // verified below with its own rule.
-                "Incidents" => IsIncidentDispatchDecisionSource(source),
+                // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the lane's latest step only adds the two nullable
+                // resolution reason columns of incidents.incidents and their check; its rollback refuses while any
+                // incident holds a reason and otherwise drops exactly those. INC-FAILED-ATTEMPT-DISPATCH-DECIDES-2026-10-11
+                // and the evidence index before it are verified below with their own rules.
+                "Incidents" => IsIncidentResolutionReasonSource(source),
                 // SCL-001: dropping the shared key ring invalidates every payload protected by any
                 // replica, so the lane is additive and its rollback fails closed.
                 "DataProtection" =>
@@ -192,6 +193,11 @@ internal sealed class ModuleMigrationCoordinator
                 "VERIFIED"));
         }
 
+        VerifyOrdersSource(
+            root,
+            AddRecipientNoticeConsents.MigrationId,
+            "src/Modules/Orders/Orders.Infrastructure/Persistence/Migrations/20261023000200_AddRecipientNoticeConsents.cs",
+            IsRecipientNoticeConsentsSource);
         VerifyOrdersSource(
             root,
             AddOrderReadIndexes.MigrationId,
@@ -390,6 +396,11 @@ internal sealed class ModuleMigrationCoordinator
             AddOperatorOwnerOutboxExecutor.MigrationId,
             "src/Modules/Dispatch/Dispatch.Infrastructure/Persistence/Migrations/20261003000100_AddOperatorOwnerOutboxExecutor.cs",
             IsOperatorOwnerOutboxSource);
+        VerifyIncidentsSource(
+            root,
+            AllowDispatchDecidedNextAction.MigrationId,
+            "src/Modules/Incidents/Incidents.Infrastructure/Persistence/Migrations/20261011000100_AllowDispatchDecidedNextAction.cs",
+            IsIncidentDispatchDecisionSource);
         VerifyIncidentsSource(
             root,
             IndexIncidentEvidenceByOrderProof.MigrationId,
@@ -625,6 +636,7 @@ internal sealed class ModuleMigrationCoordinator
                     AddOrderAutoCloseDiscovery.MigrationId,
                     AddOrderReadIndexes.MigrationId,
                     AddRecipientNoticeConsents.MigrationId,
+                    AddOrderTransitionReasons.MigrationId,
                 ],
             "Notifications" =>
                 [
@@ -662,6 +674,7 @@ internal sealed class ModuleMigrationCoordinator
                     AdoptCanonicalIncidentsBaseline.MigrationId,
                     IndexIncidentEvidenceByOrderProof.MigrationId,
                     AllowDispatchDecidedNextAction.MigrationId,
+                    AddIncidentResolutionReason.MigrationId,
                 ],
             "Dispatch" =>
                 [
@@ -863,6 +876,62 @@ internal sealed class ModuleMigrationCoordinator
         !source.Contains("UPDATE custody", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("GRANT UPDATE", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("GRANT DELETE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("WITH GRANT OPTION", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
+
+    /// <summary>ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (Orders lane, AI-08 OPS-006 part G): one new table,
+    /// <c>orders.order_transition_reasons</c>, with its one index, FORCE RLS, its one owner policy, its consistency trigger
+    /// and function, the AI-06 update guard and exactly INSERT for paqueteria_app and SELECT on the three identifiers and
+    /// DELETE for paqueteria_worker; its rollback refuses while any row exists and otherwise drops only that table and
+    /// function. No other table, column, role or row is added, dropped or rewritten, and no role gains UPDATE, a grant
+    /// option, a definer routine or a read of the ciphertext.</summary>
+    private static bool IsOrderTransitionReasonsSource(string source) =>
+        source.Contains(AddOrderTransitionReasons.DecisionId, StringComparison.Ordinal) &&
+        source.Contains(AddOrderTransitionReasons.DowngradeBlockedMessage, StringComparison.Ordinal) &&
+        source.Contains("ADD CONSTRAINT order_transition_reasons_downgrade_guard CHECK (false);", StringComparison.Ordinal) &&
+        source.Split("CREATE TABLE", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("CREATE TABLE orders.order_transition_reasons (", StringComparison.Ordinal) &&
+        // The one index statement, and the same index as pg_get_indexdef renders it in the step's own verification.
+        source.Split("CREATE INDEX", StringSplitOptions.None).Length - 1 == 2 &&
+        source.Contains(
+            "CREATE INDEX order_transition_reasons_tenant_order_idx ON orders.order_transition_reasons(owner_org_id,order_id);",
+            StringComparison.Ordinal) &&
+        source.Contains(
+            "\"order_transition_reasons_tenant_order_idx:CREATE INDEX order_transition_reasons_tenant_order_idx ON orders.order_transition_reasons USING btree (owner_org_id, order_id)\"",
+            StringComparison.Ordinal) &&
+        source.Split("CREATE FUNCTION", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("CREATE FUNCTION orders.check_order_transition_reason() RETURNS trigger", StringComparison.Ordinal) &&
+        source.Split("DROP TABLE", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("DROP TABLE orders.order_transition_reasons;", StringComparison.Ordinal) &&
+        source.Split("DROP FUNCTION", StringSplitOptions.None).Length - 1 == 1 &&
+        source.Contains("DROP FUNCTION orders.check_order_transition_reason();", StringComparison.Ordinal) &&
+        source.Contains(
+            "CREATE TRIGGER order_transition_reasons_no_update BEFORE UPDATE ON orders.order_transition_reasons",
+            StringComparison.Ordinal) &&
+        source.Contains("FOR EACH ROW EXECUTE FUNCTION platform.reject_runtime_mutation();", StringComparison.Ordinal) &&
+        source.Contains("GRANT INSERT ON orders.order_transition_reasons TO paqueteria_app;", StringComparison.Ordinal) &&
+        source.Contains(
+            "GRANT SELECT (order_event_id,order_id,owner_org_id) ON orders.order_transition_reasons TO paqueteria_worker;",
+            StringComparison.Ordinal) &&
+        source.Contains("GRANT DELETE ON orders.order_transition_reasons TO paqueteria_worker;", StringComparison.Ordinal) &&
+        source.Split("GRANT ", StringSplitOptions.None).Length - 1 == 3 &&
+        source.Split("GRANT DELETE", StringSplitOptions.None).Length - 1 == 1 &&
+        !source.Contains("SECURITY DEFINER", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP COLUMN", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("CREATE ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("CREATE OR REPLACE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("BYPASSRLS", StringComparison.Ordinal) &&
+        !source.Contains("NO FORCE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DISABLE ROW LEVEL SECURITY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("UPDATE orders", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("GRANT UPDATE", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("WITH GRANT OPTION", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
         !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
@@ -1435,6 +1504,39 @@ internal sealed class ModuleMigrationCoordinator
         !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("INSERT INTO", StringComparison.OrdinalIgnoreCase) &&
         !source.Contains("UPDATE organizations", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
+        !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);
+
+    /// <summary>INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the two nullable resolution reason columns of
+    /// incidents.incidents and their check only; the rollback is guarded by
+    /// <c>INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT</c>, drops exactly those two columns and that check, and no
+    /// table, role, function, policy, index, trigger or row.</summary>
+    private static bool IsIncidentResolutionReasonSource(string source) =>
+        source.Contains(AddIncidentResolutionReason.DecisionId, StringComparison.Ordinal) &&
+        source.Contains(AddIncidentResolutionReason.DowngradeBlockedMessage, StringComparison.Ordinal) &&
+        source.Contains("ALTER TABLE incidents.incidents", StringComparison.Ordinal) &&
+        source.Split("DROP COLUMN", StringSplitOptions.None).Length - 1 == 2 &&
+        source.Contains("DROP COLUMN resolution_reason_pii_key_version,", StringComparison.Ordinal) &&
+        source.Contains("DROP COLUMN resolution_reason_ciphertext;", StringComparison.Ordinal) &&
+        source.Split("DROP CONSTRAINT", StringSplitOptions.None).Length - 1 == 2 &&
+        source.Contains("DROP CONSTRAINT incidents_resolution_reason_downgrade_guard,", StringComparison.Ordinal) &&
+        source.Contains("DROP CONSTRAINT incidents_resolution_reason_check,", StringComparison.Ordinal) &&
+        !source.Contains("drop column", StringComparison.Ordinal) &&
+        !source.Contains("drop constraint", StringComparison.Ordinal) &&
+        !source.Contains("DROP TABLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP ROLE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP POLICY", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP FUNCTION", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DROP TRIGGER", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("ROW LEVEL SECURITY;", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("TRUNCATE", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("DELETE FROM", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("INSERT INTO", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("UPDATE incidents", StringComparison.OrdinalIgnoreCase) &&
+        !source.Contains("GRANT ", StringComparison.Ordinal) &&
+        !source.Contains("REVOKE ", StringComparison.Ordinal) &&
         !source.Contains("migrationBuilder.CreateTable", StringComparison.Ordinal) &&
         !source.Contains("migrationBuilder.Alter", StringComparison.Ordinal) &&
         !source.Contains("migrationBuilder.DropTable", StringComparison.Ordinal);

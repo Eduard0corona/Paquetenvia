@@ -30,6 +30,11 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
     private const int ExpectedTotalOutboxPerOrder = 18;
     private const string PoisonSentinel = "OPS001_SECRET_SENTINEL";
     private const string TransitionReason = "OPS-001 synthetic workflow";
+
+    // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the dispatcher's seven status changes of each order
+    // (CONFIRMED, READY_FOR_PICKUP, AT_PICKUP, PICKED_UP, IN_TRANSIT, DELIVERING, DELIVERED) each keep
+    // their reason protected in orders.order_transition_reasons; the assignment's change (Dispatch) keeps none.
+    private const int ExpectedTransitionReasonsPerOrder = 7;
     private static readonly byte[] SyntheticPng = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
     private static readonly byte[] SyntheticPngSha256 = SHA256.HashData(SyntheticPng);
@@ -701,8 +706,6 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
             SyntheticPngSha256,
             capturedAt,
             null,
-            null,
-            null,
             $"ops001-r{data.RunNumber:D2}-{operation}-finalize");
         ProofResult proof;
         await using (var scope = apiServices.CreateAsyncScope())
@@ -1089,12 +1092,28 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
             """,
             cancellationToken,
             P("org", organizationId));
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26: the typed reason is kept only protected in its own
+        // table, never in an event, the outbox, the audit, a log or the report.
+        var eventAndOutboxText = await ScalarAsync<string>(
+            connection,
+            """
+            SELECT COALESCE((
+              SELECT string_agg(payload::text,E'\n' ORDER BY occurred_at)
+              FROM orders.order_events WHERE owner_org_id=@org),'')
+              || COALESCE((
+              SELECT string_agg(payload::text,E'\n' ORDER BY created_at)
+              FROM platform.outbox_events WHERE owner_org_id=@org),'')
+            """,
+            cancellationToken,
+            P("org", organizationId));
+        Assert.DoesNotContain(TransitionReason, eventAndOutboxText, StringComparison.OrdinalIgnoreCase);
         var logText = string.Join(Environment.NewLine, logMessages);
         var sensitiveValues = orders.Select(order => order.TrackingToken)
             .Append(Convert.ToHexString(SyntheticPngSha256).ToLowerInvariant())
             .Append("quarantine/")
             .Append("proofs/")
             .Append(PoisonSentinel)
+            .Append(TransitionReason)
             .ToArray();
         foreach (var value in sensitiveValues)
         {
@@ -1881,6 +1900,20 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
                                  SELECT count(*)::integer
                                  FROM custody.proofs p
                                  WHERE p.owner_org_id=@org AND p.order_id=@order
+                               ),
+                               (
+                                 SELECT count(*)::integer
+                                 FROM orders.order_transition_reasons r
+                                 JOIN orders.order_events e ON e.id=r.order_event_id
+                                 WHERE r.owner_org_id=@org AND r.order_id=@order
+                                   AND e.order_id=@order AND e.event_type='ORDER_STATUS_CHANGED'
+                                   AND e.aggregate_version<>4
+                                   AND NOT (e.payload ? 'reason_redacted')
+                               ),
+                               (
+                                 SELECT count(*)::integer
+                                 FROM orders.order_transition_reasons r
+                                 WHERE r.owner_org_id=@org AND r.order_id=@order
                                )
                              """,
                              connection))
@@ -1896,6 +1929,8 @@ internal sealed class Ops001ScenarioRunner(Ops001DeliverySimulationFixture fixtu
                 Assert.Equal(1, reader.GetInt32(2));
                 Assert.Equal(1, reader.GetInt32(3));
                 Assert.Equal(2, reader.GetInt32(4));
+                Assert.Equal(ExpectedTransitionReasonsPerOrder, reader.GetInt32(5));
+                Assert.Equal(ExpectedTransitionReasonsPerOrder, reader.GetInt32(6));
             }
 
             await using var events = new NpgsqlCommand(

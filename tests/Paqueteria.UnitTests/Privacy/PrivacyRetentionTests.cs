@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Incidents.Infrastructure;
 using Incidents.Infrastructure.Retention;
 using Locations.Infrastructure.Retention;
@@ -10,6 +11,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Orders.Infrastructure;
+using Orders.Infrastructure.Persistence;
+using Orders.Infrastructure.Retention;
 using Paqueteria.Application.Auditing;
 using Paqueteria.Application.Privacy.Retention;
 using Paqueteria.Application.Scheduling;
@@ -22,8 +26,9 @@ namespace Paqueteria.UnitTests.Privacy;
 /// <summary>
 /// RETENTION-DELETIONS-2026-12-26 (AI-08 OPS-006): the terms, the cycle (discovery paging, step order, failures and
 /// validation), the job outcomes (DRY_RUN_RECORDS_DUE and PRIVACY_RETENTION_RECORDS_SKIPPED), the settings, the audit
-/// payload, the Worker composition, the shared clock SQL and the SQL of the incidents_descriptions, locations_contacts
-/// and pricing_quote_fingerprints steps. Whether a record is due is decided in SQL and tested against PostgreSQL.
+/// payload, the Worker composition, the shared clock SQL and the SQL of the incidents_descriptions, locations_contacts,
+/// pricing_quote_fingerprints and orders_transition_reasons steps. Whether a record is due is decided in SQL and tested
+/// against PostgreSQL.
 /// </summary>
 public sealed class PrivacyRetentionTests
 {
@@ -670,17 +675,20 @@ public sealed class PrivacyRetentionTests
     }
 
     [Fact]
-    public void The_incident_step_sql_reads_its_own_owner_checks_every_hold_and_writes_only_the_description_and_key()
+    public void The_incident_step_sql_reads_its_own_owner_checks_every_hold_and_writes_only_the_description_reason_and_keys()
     {
         Assert.Equal("incidents_descriptions", IncidentDescriptionRetentionStep.StepName);
         Assert.Equal("INCIDENT_DESCRIPTION", IncidentDescriptionRetentionStep.ErasedCode);
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is erased by the same step and statement.
+        Assert.Equal("INCIDENT_RESOLUTION_REASON", IncidentDescriptionRetentionStep.ResolutionReasonErasedCode);
         var predicate = IncidentDescriptionRetentionStep.CandidatePredicate;
         foreach (var fragment in new[]
                  {
                      "i.owner_org_id=@org",
                      "i.status IN ('RESOLVED','REJECTED')",
                      "i.resolved_at IS NOT NULL",
-                     "(i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL)",
+                     "(i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL\n" +
+                     "    OR i.resolution_reason_ciphertext IS NOT NULL OR i.resolution_reason_pii_key_version IS NOT NULL)",
                      // The holds are the shared AI-24 text, negated.
                      "AND NOT " + PrivacyRetentionClockSql.OrderHeld,
                  })
@@ -692,10 +700,24 @@ public sealed class PrivacyRetentionTests
         Assert.Contains("ORDER BY o.id", IncidentDescriptionRetentionStep.LockOrdersSql, StringComparison.Ordinal);
         var erase = IncidentDescriptionRetentionStep.EraseSql;
         Assert.Contains("UPDATE incidents.incidents i", erase, StringComparison.Ordinal);
-        Assert.Contains("SET description_ciphertext=NULL,pii_key_version=NULL", erase, StringComparison.Ordinal);
+        Assert.Contains(
+            "SET description_ciphertext=NULL,pii_key_version=NULL,\n" +
+            "    resolution_reason_ciphertext=NULL,resolution_reason_pii_key_version=NULL\n",
+            erase,
+            StringComparison.Ordinal);
         Assert.Contains(predicate, erase, StringComparison.Ordinal);
         Assert.Contains("i.resolved_at <= @due_cutoff", erase, StringComparison.Ordinal);
-        Assert.Contains("RETURNING i.order_id,i.resolved_at", erase, StringComparison.Ordinal);
+        Assert.Contains(
+            "RETURNING i.order_id,i.resolved_at,\n" +
+            "  (old.description_ciphertext IS NOT NULL OR old.pii_key_version IS NOT NULL),\n" +
+            "  (old.resolution_reason_ciphertext IS NOT NULL OR old.resolution_reason_pii_key_version IS NOT NULL);",
+            erase,
+            StringComparison.Ordinal);
+        // The previous values are read only for whether they were present, never returned.
+        Assert.Equal(4, Occurrences(erase, "old."));
+        Assert.All(
+            Regex.Matches(erase, @"old\.[a-z_]+(?<present> IS NOT NULL)?").Cast<Match>(),
+            match => Assert.True(match.Groups["present"].Success, match.Value));
         Assert.Equal(1, Occurrences(erase, "UPDATE "));
         foreach (var sql in new[]
                  {
@@ -710,11 +732,155 @@ public sealed class PrivacyRetentionTests
             Assert.DoesNotContain("clock_timestamp", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("interval", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("SELECT i.description_ciphertext", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("SELECT i.resolution_reason_ciphertext", sql, StringComparison.Ordinal);
             Assert.DoesNotContain("DELETE", sql, StringComparison.OrdinalIgnoreCase);
         }
 
         Assert.Equal(0, Occurrences(IncidentDescriptionRetentionStep.CountSql, "UPDATE "));
         Assert.Equal(0, Occurrences(IncidentDescriptionRetentionStep.SelectOrdersSql, "UPDATE "));
+    }
+
+    [Fact]
+    public void The_incident_step_audit_names_only_what_the_erased_incidents_held()
+    {
+        var early = new DateTimeOffset(2026, 9, 1, 8, 0, 0, TimeSpan.Zero);
+        var late = early.AddDays(3);
+        var descriptionOnly = new IncidentDescriptionRetentionStep.ErasedIncidents(1, late, Description: true, ResolutionReason: false);
+        var both = new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, Description: true, ResolutionReason: true);
+        var reasonOnly = new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, Description: false, ResolutionReason: true);
+
+        // An incident closed before INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 holds no reason.
+        Assert.Equal(["INCIDENT_DESCRIPTION"], descriptionOnly.Codes());
+        Assert.Equal(["INCIDENT_DESCRIPTION", "INCIDENT_RESOLUTION_REASON"], both.Codes());
+        Assert.Equal(["INCIDENT_RESOLUTION_REASON"], reasonOnly.Codes());
+
+        // One order's incidents add up: the count, the latest resolved_at as the clock, and every kind erased.
+        var order = descriptionOnly.Add(reasonOnly);
+        Assert.Equal(2, order.Count);
+        Assert.Equal(late, order.Clock);
+        Assert.Equal(["INCIDENT_DESCRIPTION", "INCIDENT_RESOLUTION_REASON"], order.Codes());
+        Assert.Empty(new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, false, false).Codes());
+
+        var payload = PrivacyRetentionAuditPayload.Create(
+            PrivacyRetentionRules.IncidentClosed,
+            PrivacyRetentionTerms.IncidentDescriptionDays,
+            order.Clock,
+            order.Codes(),
+            new Dictionary<string, int>(StringComparer.Ordinal) { ["incident_count"] = order.Count });
+        Assert.Equal(
+            """{"clock_at":"2026-09-04T08:00:00Z","decision":"RETENTION-DELETIONS","decision_date":"2026-12-26","erased":["INCIDENT_DESCRIPTION","INCIDENT_RESOLUTION_REASON"],"incident_count":2,"rule":"INCIDENT_CLOSED","term_days":90}""",
+            new AuditPayloadRedactor().Redact(payload).Json);
+        // An empty list never reaches the audit: the payload refuses it.
+        Assert.Throws<ArgumentException>(() => PrivacyRetentionAuditPayload.Create(
+            PrivacyRetentionRules.IncidentClosed, 90, early, Array.Empty<string>(), new Dictionary<string, int>()));
+    }
+
+    [Fact]
+    public void The_transition_reason_step_sql_reads_only_the_ids_uses_the_shared_clock_and_deletes_with_the_predicate_again()
+    {
+        // ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part H).
+        Assert.Equal("orders_transition_reasons", OrderTransitionReasonRetentionStep.StepName);
+        Assert.Equal("TRANSITION_REASON", OrderTransitionReasonRetentionStep.ErasedCode);
+        Assert.Equal("reason_count", OrderTransitionReasonRetentionStep.CountName);
+        Assert.Equal("privacy.retention.transition_reasons_erased", PrivacyRetentionAuditActions.TransitionReasonsErased);
+        Assert.Equal(
+            [PrivacyRetentionRules.ShipmentEnded, PrivacyRetentionRules.NoActivity],
+            OrderTransitionReasonRetentionStep.StepRules);
+        var delete = OrderTransitionReasonRetentionStep.DeleteSql;
+        foreach (var sql in new[]
+                 {
+                     OrderTransitionReasonRetentionStep.CountSql, OrderTransitionReasonRetentionStep.SelectOrdersSql, delete,
+                 })
+        {
+            // The clock and holds of locations_contacts: the shared AI-24 text, read for the owner's orders only.
+            Assert.Contains("FROM orders.order_transition_reasons r\n  WHERE r.owner_org_id=@org", sql, StringComparison.Ordinal);
+            Assert.Contains("JOIN orders.orders o ON o.id=ro.order_id AND o.owner_org_id=@org", sql, StringComparison.Ordinal);
+            Assert.Contains(
+                "CASE WHEN " + PrivacyRetentionClockSql.OrderEnded + " THEN 'SHIPMENT_ENDED' ELSE 'NO_ACTIVITY' END AS rule",
+                sql,
+                StringComparison.Ordinal);
+            Assert.Contains(PrivacyRetentionClockSql.OrderContactClock + " AS clock_at", sql, StringComparison.Ordinal);
+            Assert.Contains(PrivacyRetentionClockSql.OrderHeld + " AS held", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("order_filter", sql, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("FILTER (WHERE NOT s.held AND s.clock_at <= @due_cutoff)", OrderTransitionReasonRetentionStep.CountSql, StringComparison.Ordinal);
+        Assert.Contains(
+            "WHERE NOT s.held AND s.clock_at > @due_cutoff AND s.clock_at <= @upcoming_cutoff",
+            OrderTransitionReasonRetentionStep.CountSql,
+            StringComparison.Ordinal);
+        Assert.Contains("ORDER BY s.id\nLIMIT @limit;", OrderTransitionReasonRetentionStep.SelectOrdersSql, StringComparison.Ordinal);
+        var lockSql = OrderTransitionReasonRetentionStep.LockOrdersSql;
+        Assert.Contains("o.owner_org_id=@org AND o.id = ANY(@orders)", lockSql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY o.id\nFOR SHARE OF o;", lockSql, StringComparison.Ordinal);
+
+        // One statement deletes, with the order filter, the whole predicate again and the order of each deleted row.
+        Assert.Contains("WHERE r.owner_org_id=@org AND r.order_id = ANY(@orders)", delete, StringComparison.Ordinal);
+        Assert.Contains(
+            "DELETE FROM orders.order_transition_reasons r\nUSING order_state s\nWHERE r.order_id=s.id AND r.owner_org_id=@org\n" +
+            "  AND NOT s.held AND s.clock_at <= @due_cutoff\nRETURNING r.order_id,s.rule,s.clock_at;",
+            delete,
+            StringComparison.Ordinal);
+        Assert.Equal(1, Occurrences(delete, "DELETE "));
+        foreach (var sql in new[]
+                 {
+                     OrderTransitionReasonRetentionStep.CountSql, OrderTransitionReasonRetentionStep.SelectOrdersSql,
+                     lockSql, delete,
+                 })
+        {
+            // The clock is the cycle's, never the database's; the Worker names only the columns it may read.
+            Assert.DoesNotContain("now()", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("clock_timestamp", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("interval", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("ciphertext", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("key_version", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("UPDATE ", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("r.*", sql, StringComparison.Ordinal);
+            Assert.All(
+                Regex.Matches(sql, @"\br\.([a-z_]+)").Select(match => match.Groups[1].Value),
+                column => Assert.Contains(column, new[] { "order_id", "owner_org_id" }));
+        }
+
+        foreach (var readOnly in new[]
+                 {
+                     OrderTransitionReasonRetentionStep.CountSql, OrderTransitionReasonRetentionStep.SelectOrdersSql, lockSql,
+                 })
+        {
+            Assert.DoesNotContain("DELETE", readOnly, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void The_transition_reason_step_reuses_the_worker_orders_composition_and_is_refused_without_it()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:PaqueteriaWorker"] = "Host=127.0.0.1;Port=1;Database=ops006;Username=unused;Password=unused",
+            })
+            .Build();
+
+        var bare = new ServiceCollection();
+        var refused = Assert.Throws<InvalidOperationException>(() => bare.AddOrdersPrivacyRetention(configuration));
+        Assert.Equal("AddOrdersPrivacyRetention requires AddOrdersAutoClose first.", refused.Message);
+        Assert.DoesNotContain(bare, descriptor => descriptor.ServiceType == typeof(IPrivacyRetentionStep));
+
+        var worker = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(configuration);
+        worker.AddOrdersAutoClose(configuration);
+        var contexts = worker.Count(descriptor => descriptor.ServiceType == typeof(OrdersDbContext));
+        worker.AddPrivacyRetention(configuration);
+        worker.AddOrdersPrivacyRetention(configuration);
+        worker.AddOrdersPrivacyRetention(configuration);
+        var registration = Assert.Single(worker, descriptor => descriptor.ServiceType == typeof(IPrivacyRetentionStep));
+        Assert.Equal(typeof(OrderTransitionReasonRetentionStep), registration.ImplementationType);
+        Assert.Equal(ServiceLifetime.Singleton, registration.Lifetime);
+        // The Worker keeps the one Orders context of AddOrdersAutoClose.
+        Assert.Equal(contexts, worker.Count(descriptor => descriptor.ServiceType == typeof(OrdersDbContext)));
+
+        using var provider = worker.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        var step = Assert.Single(provider.GetServices<IPrivacyRetentionStep>());
+        Assert.Equal(("orders_transition_reasons", 50), (step.Name, step.Order));
+        Assert.Equal([PrivacyRetentionRules.ShipmentEnded, PrivacyRetentionRules.NoActivity], step.Rules);
     }
 
     private static int Occurrences(string text, string fragment) =>

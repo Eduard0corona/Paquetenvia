@@ -6,19 +6,21 @@ using Paqueteria.Infrastructure.Security.Pii;
 namespace Incidents.Infrastructure.Incidents;
 
 /// <summary>
-/// The default: nothing protects the description, so nothing may be persisted. INC-001 turns this
-/// into a 503 and writes no incident, evidence, reservation or audit entry at all.
+/// The default: nothing protects the description or the resolution reason, so nothing may be
+/// persisted. INC-001 turns this into a 503 and writes no incident, evidence, reservation, status
+/// change or audit entry at all.
 /// </summary>
 public sealed class DisabledIncidentPiiProtector : IIncidentPiiProtector
 {
     public byte[] Protect(string plaintext, string keyVersion) =>
         throw new IncidentPiiProtectionUnavailableException();
 
-    public Task<ProtectedIncidentDescription> ProtectAsync(
+    public Task<ProtectedIncidentValue> ProtectAsync(
         IncidentPiiBinding binding,
+        IncidentPiiField field,
         string plaintext,
         CancellationToken cancellationToken) =>
-        Task.FromException<ProtectedIncidentDescription>(new IncidentPiiProtectionUnavailableException());
+        Task.FromException<ProtectedIncidentValue>(new IncidentPiiProtectionUnavailableException());
 }
 
 /// <summary>
@@ -27,6 +29,8 @@ public sealed class DisabledIncidentPiiProtector : IIncidentPiiProtector
 /// bytes, and never reversible to the plaintext it replaces. It is DEV_SYNTHETIC_ONLY and the
 /// module refuses to select it outside Development, Testing and authorized DevSynthetic. Its key
 /// version is the synthetic <c>Incidents:PiiKeyVersion</c> label chosen by the server deployment.
+/// The description keeps its original transform; the resolution reason has its own prefix, so the
+/// two fields never produce the same bytes for the same text.
 /// </summary>
 public sealed class DeterministicMockIncidentPiiProtector(string keyVersion = DeterministicMockIncidentPiiProtector.DefaultKeyVersion)
     : IIncidentPiiProtector
@@ -35,45 +39,68 @@ public sealed class DeterministicMockIncidentPiiProtector(string keyVersion = De
 
     public string KeyVersion { get; } = keyVersion;
 
-    public byte[] Protect(string plaintext, string keyVersion)
+    /// <summary>The description transform.</summary>
+    public byte[] Protect(string plaintext, string keyVersion) =>
+        Protect(IncidentPiiField.Description, plaintext, keyVersion);
+
+    public byte[] Protect(IncidentPiiField field, string plaintext, string keyVersion)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(plaintext);
         ArgumentException.ThrowIfNullOrWhiteSpace(keyVersion);
-        return SHA256.HashData(Encoding.UTF8.GetBytes($"INC-001-MOCK\0{keyVersion}\0{plaintext}"));
+        var prefix = field switch
+        {
+            IncidentPiiField.Description => "INC-001-MOCK",
+            IncidentPiiField.ResolutionReason => "INC-001-MOCK-RESOLUTION-REASON",
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        return SHA256.HashData(Encoding.UTF8.GetBytes($"{prefix}\0{keyVersion}\0{plaintext}"));
     }
 
-    public Task<ProtectedIncidentDescription> ProtectAsync(
+    public Task<ProtectedIncidentValue> ProtectAsync(
         IncidentPiiBinding binding,
+        IncidentPiiField field,
         string plaintext,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new ProtectedIncidentDescription(Protect(plaintext, KeyVersion), KeyVersion));
+        return Task.FromResult(new ProtectedIncidentValue(Protect(field, plaintext, KeyVersion), KeyVersion));
     }
 }
 
 /// <summary>
-/// ADP-001-PII-KEYVAULT-ENVELOPE: production protector. The description is sealed with its own
-/// AES-256-GCM data key wrapped by the Key Vault key; Key Vault supplies the version and
-/// <c>Incidents:PiiKeyVersion</c> is ignored. Any failure becomes
-/// <see cref="IncidentPiiProtectionUnavailableException"/> (503, nothing written).
+/// ADP-001-PII-KEYVAULT-ENVELOPE: production protector. The description and the resolution reason
+/// are each sealed with their own AES-256-GCM data key wrapped by the Key Vault key, under their own
+/// purpose; Key Vault supplies the version and <c>Incidents:PiiKeyVersion</c> is ignored. Any failure
+/// becomes <see cref="IncidentPiiProtectionUnavailableException"/> (503, nothing written).
 /// </summary>
 public sealed class AzureKeyVaultIncidentPiiProtector(IPiiEnvelopeProtector envelope) : IIncidentPiiProtector
 {
     public const string DescriptionPurpose = "incidents.description";
 
-    public async Task<ProtectedIncidentDescription> ProtectAsync(
+    /// <summary>INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26.</summary>
+    public const string ResolutionReasonPurpose = "incidents.resolution_reason";
+
+    public static string Purpose(IncidentPiiField field) => field switch
+    {
+        IncidentPiiField.Description => DescriptionPurpose,
+        IncidentPiiField.ResolutionReason => ResolutionReasonPurpose,
+        _ => throw new ArgumentOutOfRangeException(nameof(field)),
+    };
+
+    public async Task<ProtectedIncidentValue> ProtectAsync(
         IncidentPiiBinding binding,
+        IncidentPiiField field,
         string plaintext,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(plaintext);
+        var purpose = Purpose(field);
         PiiProtectedBatch batch;
         try
         {
             batch = await envelope.ProtectAsync(
                     new PiiBinding(binding.OwnerOrganizationId, binding.IncidentId),
-                    [new PiiPlaintext(DescriptionPurpose, plaintext)],
+                    [new PiiPlaintext(purpose, plaintext)],
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -87,7 +114,7 @@ public sealed class AzureKeyVaultIncidentPiiProtector(IPiiEnvelopeProtector enve
         }
 
         return batch.Ciphertexts is [{ Length: > 0 } ciphertext] && !string.IsNullOrWhiteSpace(batch.KeyVersion)
-            ? new ProtectedIncidentDescription(ciphertext, batch.KeyVersion)
+            ? new ProtectedIncidentValue(ciphertext, batch.KeyVersion)
             : throw new IncidentPiiProtectionUnavailableException();
     }
 }

@@ -47,6 +47,12 @@ public static class OrderTransitionRejectionCodes
     /// </summary>
     public const string DispatchDecisionRequired = "DISPATCH_DECISION_REQUIRED";
 
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-04 <c>order_state_machine.driver_reason_codes</c>): a DRIVER sent
+    /// a reason that is not the fixed code of its edge (<see cref="OrderTransitionDriverReasonCodes"/>).
+    /// </summary>
+    public const string InvalidRequest = "INVALID_REQUEST";
+
     /// <summary>Every rule code in AI-05 enum order, after the existing OFFLINE_OPERATION_EXPIRED.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -74,6 +80,7 @@ public static class OrderTransitionRejectionCodes
         CustodyNotAcquired,
         NextActionMismatch,
         DispatchDecisionRequired,
+        InvalidRequest,
     ];
 
     private static readonly FrozenSet<string> Defined = All.ToFrozenSet(StringComparer.Ordinal);

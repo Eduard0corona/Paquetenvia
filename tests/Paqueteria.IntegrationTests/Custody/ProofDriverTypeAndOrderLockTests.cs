@@ -501,8 +501,6 @@ public sealed class ProofDriverTypeAndOrderLockTests :
                     proofType,
                     SHA256.HashData(Png),
                     DateTimeOffset.UtcNow.AddMinutes(-1),
-                    24.8,
-                    -107.4,
                     null,
                     "pod-driver-type"),
                 default);

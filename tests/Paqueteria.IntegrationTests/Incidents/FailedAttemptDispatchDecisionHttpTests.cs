@@ -207,11 +207,24 @@ public sealed class FailedAttemptDispatchDecisionHttpTests(FailedAttemptDispatch
             new
             {
                 target_status = target,
-                reason = "Paso sintético INC-002.",
+                reason = profile == Driver ? DriverReasonCodes[target] : "Paso sintético INC-002.",
                 expected_version = expectedVersion,
                 metadata,
             });
     }
+
+    /// <summary>
+    /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (X26): a driver sends only the AI-04 driver_reason_codes code of the
+    /// edge (here DELIVERING to FAILED_ATTEMPT, then FAILED_ATTEMPT to each exit), so the refusal it meets is the
+    /// dispatch decision, never the reason.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> DriverReasonCodes = new Dictionary<string, string>
+    {
+        ["FAILED_ATTEMPT"] = "DRIVER_DELIVERY_FAILED_REPORTED",
+        ["RESCHEDULED"] = "DRIVER_RESCHEDULE_REPORTED",
+        ["DELIVERING"] = "DRIVER_DELIVERY_RETRY_STARTED",
+        ["RETURNING"] = "DRIVER_RETURN_STARTED",
+    };
 
     private static HttpRequestMessage Post(string profile, string path, object body)
     {

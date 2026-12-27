@@ -90,8 +90,6 @@ public sealed class CustodyHttpWebApplicationFactory : WebApplicationFactory<Pro
                 8,
                 Convert.ToHexString(command.Sha256).ToLowerInvariant(),
                 command.CapturedAt,
-                command.Latitude,
-                command.Longitude,
                 DateTimeOffset.UtcNow));
         }
 
