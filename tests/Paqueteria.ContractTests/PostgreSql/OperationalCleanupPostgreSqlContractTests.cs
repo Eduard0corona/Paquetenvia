@@ -601,7 +601,7 @@ public sealed class OperationalCleanupPostgreSqlContractTests(PostgreSqlContract
             // Roll this database back to an installation provisioned before AI-18 knew the cleanup
             // executor: no role, no functions (the BFF session purge included), no OPS-006 proof erasure
             // record, Custody history at POD-001.
-            await ExecuteAdminAsync(
+            await PrivilegedRoleRollback.ExecuteAsync(fixture.AdminDataSource, Executor,
                 $"""
                 DROP OWNED BY {Executor};
                 DROP ROLE {Executor};

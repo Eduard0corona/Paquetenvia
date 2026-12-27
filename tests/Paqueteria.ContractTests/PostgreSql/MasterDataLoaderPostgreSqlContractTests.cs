@@ -2048,7 +2048,7 @@ public sealed class MasterDataLoaderPostgreSqlContractTests(PostgreSqlContractFi
             // Roles are cluster-wide and shared with the fixture database, so a populated installation that
             // predates MDM-001 is simulated by removing this database's grants and its deployment marker; the
             // lane restores both.
-            await ExecuteAsync(connectionString, $"""
+            await PrivilegedRoleRollback.ExecuteAsync(connectionString, Executor, $"""
                 REVOKE ALL ON SCHEMA security FROM {Loader};
                 DROP OWNED BY {Executor};
                 DROP TABLE {AddMasterDataLoader.GateTable};
