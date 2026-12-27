@@ -983,7 +983,7 @@ privacy_retention:
     interval: PrivacyRetention:PollIntervalSeconds, default 3600, 60..3600
     organization_page: PrivacyRetention:OrganizationPageSize, default 100, 1..1000 organizations per discovery call
     batch: PrivacyRetention:BatchSize, default 200, 1..1000 per transaction (locations, quotes, or the orders whose
-      incident descriptions are erased, so that one audit row covers each order)
+      incident descriptions or transition reasons are erased, so that one audit row covers each order)
     photo_batch: PrivacyRetention:PhotoBatchSize, default 20, 1..100 orders per photo batch
     batches_per_organization: PrivacyRetention:MaxBatchesPerOrganization, default 10, 1..100 per step and cycle
     switches: there is no switch per step; Enabled covers the job and the quarantine rule
@@ -992,7 +992,8 @@ privacy_retention:
     incident_description_days: 90
     photo_days: 330
     quarantine_days: 7
-    rule: the terms are constants in the code, never settings
+    rule: the terms are constants in the code, never settings; contact_days is also the term of the order transition
+      reasons (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26)
   discovery: security.list_retention_organizations(uuid,integer), owned by paqueteria_retention_executor NOLOGIN
     BYPASSRLS, executable only by paqueteria_worker; STABLE SECURITY DEFINER with search_path=pg_catalog, organizations,
     pg_temp, no dynamic SQL and no write; with USAGE on schema organizations and SELECT(id) on organizations.organizations
@@ -1058,6 +1059,16 @@ privacy_retention:
       from its owner, order and upload session is never deleted and its order is counted skipped (the cycle then ends
       failed); the API's internal download treats a recorded proof as missing (uniform not-found), while the proof row
       and its listing metadata stay
+    orders_transition_reasons: (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26, AI-08 OPS-006 part H) every row of
+      orders.order_transition_reasons of an order whose contact clock is at least contact_days old and that is not held
+      is deleted, under SHIPMENT_ENDED when the order has ended and NO_ACTIVITY otherwise, with the clock and holds of
+      locations_contacts; the row holds nothing else, so deleting it discards the ciphertext with its wrapped data key;
+      per batch of up to BatchSize orders, one tenant transaction holds the orders FOR SHARE in their own statement and
+      deletes their due rows in one statement that checks the predicate again; there is no advisory lock, because the
+      store is the database alone (a status change holds its order FOR UPDATE and moves updated_at, so the second check
+      drops that order, and a second Worker's delete waits on the same rows and then finds none); the Worker reads only
+      order_event_id, order_id and owner_org_id, never the ciphertext; the table comes from the Orders lane step
+      20261226000500_AddOrderTransitionReasons, and a status change written before that step has no row
   photo_term_guard: photo_days plus the 30 days of blob soft delete (ADP-001-PHOTO-SOFT-DELETE-30D-2026-10-20, guard
     P12) plus 5 days of margin is at most 365, so the recoverable copy of a deleted photo is gone within 12 months of
     the photo clock; a calendar term of 11 months fails it for some start dates, hence 330 days
@@ -1068,15 +1079,17 @@ privacy_retention:
     dry run the object is only counted and the validation pass goes on unchanged; a failed deletion fails that pass and
     the next pass retries it (OPS-006 part D)
   audit: one platform.audit_logs row per order, quote or location and kind of erasure (privacy.retention.contact_erased,
-    privacy.retention.incident_descriptions_erased and privacy.retention.photos_erased), with actor_id null and a
-    payload of the decision id, the rule (SHIPMENT_ENDED, NO_ACTIVITY, UNUSED_QUOTE, UNREFERENCED_LOCATION or
-    INCIDENT_CLOSED), the term, the clock and the codes of what was erased (for incident_descriptions_erased,
-    INCIDENT_DESCRIPTION when an erased incident of the order still held a description and INCIDENT_RESOLUTION_REASON
-    when one held a resolution reason), never a value, a text, an object key or a personal datum, written in the
-    transaction of the erasure; a dry run writes none
+    privacy.retention.incident_descriptions_erased, privacy.retention.photos_erased and
+    privacy.retention.transition_reasons_erased), with actor_id null and a payload of the decision id, the rule
+    (SHIPMENT_ENDED, NO_ACTIVITY, UNUSED_QUOTE, UNREFERENCED_LOCATION or INCIDENT_CLOSED), the term, the clock and the
+    codes of what was erased (for incident_descriptions_erased, INCIDENT_DESCRIPTION when an erased incident of the
+    order still held a description and INCIDENT_RESOLUTION_REASON when one held a resolution reason; for
+    transition_reasons_erased, TRANSITION_REASON and reason_count, the number of rows deleted), never a value, a text,
+    an object key or a personal datum, written in the transaction of the erasure; a dry run writes none
   dry_run: the same candidate queries count, in a transaction that changes nothing, what is due now and what comes due
-    within 14 days; nothing is changed, audited or deleted; while dry run is on, a due contact, quote, incident or photo
-    record ends the cycle failed with reason DRY_RUN_RECORDS_DUE (OBS-002 job-failure alert); quarantine counts do not
+    within 14 days; nothing is changed, audited or deleted; while dry run is on, a due contact, quote, incident, photo
+    or transition reason record ends the cycle failed with reason DRY_RUN_RECORDS_DUE (OBS-002 job-failure alert);
+    quarantine counts do not
   idempotency: every erasure is conditional on the data still being present, so a second run or a second Worker changes
     and audits nothing twice; a point-in-time restore of the database brings erased values back and the next cycle
     erases them again

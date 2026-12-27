@@ -1,5 +1,44 @@
 # Changelog
 
+## El motivo de un cambio de estado de la orden pasa a una tabla propia, cifrado y borrable (ORDER-TRANSITION-REASON-ERASABLE-2026-12-26) — 2026-12-26
+
+- Respuestas literales del project owner (X23 de la ronda X21-X24 y X25-X27, hechas y contestadas el 2026-12-26; X28 y
+  X29, el 2026-12-27; todas con AskUserQuestion), registradas en `decision-log.md` con las secciones X21-X24, X25-X27,
+  X28 y X29 completas. Tipo `Security decision`. X21 y X24 se implementaron en #406 sin cambio normativo y X22 en #407.
+- Esta es la parte F de AI-08 OPS-006: solo contratos y documentos. Nada se construye ni se configura; las partes G
+  (tabla, cifrado, escritura, códigos del repartidor y texto de la pantalla) y H (paso de borrado) traen el código, y
+  `main` recibe G solo junto con H.
+- El motivo que escriben despacho o un administrador (`transitionOrder`, de 1 a 500 caracteres; también "Confirmada al
+  crear la orden" del asistente) deja el historial (`orders.order_events`) y la auditoría, que son de solo inserción.
+  Se guarda tal como se envió, cifrado con el sobre ADP-001 (propósito `orders.transition_reason`, ligado a la
+  organización dueña y al evento), en una fila de la tabla nueva `orders.order_transition_reasons`, escrita en la misma
+  transacción que el evento. Nunca se devuelve.
+- Ninguna llamada a Key Vault ocurre con una transacción o un candado abiertos. Una primera pasada que no reserva la
+  llave ni escribe nada evalúa con el mismo código todas las revisiones y reglas de la transacción que escribe, en el
+  mismo orden: una repetición o un rechazo que detecta no se cifra, y un repartidor nunca cifra. La transacción que
+  escribe repite todo bajo candados, incluida la liga del cifrado con la organización y el evento; si perdió una
+  carrera descarta el texto cifrado y no escribe nada de más, y nunca confirma un cambio sin su motivo cifrado. Si Key
+  Vault no responde, el cambio contesta 503 y no escribe nada; reintentar con la misma llave repite cualquier resultado
+  ya confirmado. La huella de idempotencia no cambia.
+- El repartidor solo manda el código fijo de cada arista (AI-04 `order_state_machine.driver_reason_codes`): 12 códigos
+  para sus 14 aristas, 6 de ellos nuevos para las 8 aristas que la app no usa. Cualquier otro texto,
+  `DRIVER_COD_COLLECTED` incluido, será 409 `INVALID_REQUEST` y no escribirá nada. El código se queda en el historial sin cifrar; el
+  repartidor conserva sus aristas y sus reglas y la app no cambia. El cierre automático y los flujos de Dispatch
+  conservan su texto fijo y no escriben fila.
+- Tabla (AI-06, comentario; AI-18, permisos y aserción 46; la instala el paso `20261226000500_AddOrderTransitionReasons`
+  del carril Orders): seguridad por filas solo de la organización dueña; la API solo inserta; el Worker solo lee los
+  identificadores y borra; un disparador rechaza una fila que no corresponda a un cambio de estado visible de la misma
+  orden hecho por un usuario y otro rechaza cualquier actualización. El Down se niega mientras exista una fila.
+- OPS-006, paso nuevo `orders_transition_reasons` (AI-24): borra las filas de una orden 90 días después de su reloj de
+  contacto, con los bloqueos del contacto, sin candado consultivo; una fila de auditoría por orden
+  (`privacy.retention.transition_reasons_erased`, código `TRANSITION_REASON`); el modo conteo los cuenta.
+- Rollback solo hacia adelante, con la regla de X22 (ADR-OPS-006 y runbook del piloto, §6.3). Por X28, el primer
+  despliegue del piloto sale de un SHA que ya incluye X22 y X23; el cambio del flujo para el camino (B) queda pendiente.
+- Redacción: AI-04, AI-05 (`x-pilot-contract-deltas` ORDER-TRANSITION-REASON-ERASABLE, pendiente de publicar en
+  `transitionOrder` con la parte G), AI-06, AI-08 (OPS-006 partes F a H), AI-18 y AI-24; ADR-OPS-006, borrador de
+  reglas de retención y runbook del piloto. Los eventos y filas de auditoría escritos antes conservan su motivo; el
+  piloto nunca se desplegó. El aviso de privacidad aprobado no cambia y ninguna compuerta cambia de estado.
+
 ## El motivo de resolución de una incidencia pasa a la incidencia, cifrado y borrable (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26) — 2026-12-26
 
 - Respuesta literal del project owner (X22, hecha y contestada el 2026-12-26 con AskUserQuestion), registrada en

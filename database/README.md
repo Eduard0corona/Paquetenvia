@@ -14,8 +14,8 @@ The mandatory order is:
 The migrator verifies the canonical SHA-256 values before it opens PostgreSQL:
 
 ```text
-AI-06 febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a
-AI-18 ba04b495ca83bc3b9117c44461e6d4dec17e832efcfdd3c6959ada0b92a0fbde
+AI-06 f91b2e0d45fc73a6800abbb2077f25affc05b5bd0a86e7a5d6dd37676e902335
+AI-18 d12b92998d8996e8d8fab48c9481f000e756ab3f20289e04b67ed654a8b93d0d
 ```
 
 Use `tools/database-baseline.ps1`; see
