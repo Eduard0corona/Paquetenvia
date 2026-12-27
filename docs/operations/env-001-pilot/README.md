@@ -332,14 +332,17 @@ App settings wired by `apps.bicep`:
     `AzureKeyVault`, `PiiProtection__AzureKeyVault__KeyId`, `ProofStorage__Provider=AzureBlob`,
     `ProofStorage__ThreatScanner=DefenderForStorage`, `ProofStorage__AzureBlob__ServiceUri`,
     `DataProtection__Provider=PostgreSql` plus the `DataProtection__KeyEncryption__*` settings.
+  - `Orders__IdempotencyLifetimeMinutes=1440` (ORDER-KEY-LIFETIME-PILOT-2026-12-27, X34): an order idempotency key lives
+    24 hours, the code default, set explicitly so that neither `apps.settings.json` (P17) nor an image's
+    `appsettings.json` can change it; guard P19 requires exactly this value.
   - `Locations__GeocodingProvider=Manual`. The `GoogleMaps` adapter exists and its key is mapped, but
     GATE-003 stays open until the owner records the Google spending cap, daily quotas and billing alerts
     and writes the Geocoding-only key (section 6.6); switching the value to
     `GoogleMaps` in `apps.bicep` is then the only change (see `docs/development/gate-003-google-maps-geocoding.md`).
 - **Worker:** `ConnectionStrings__Paqueteria` and `ConnectionStrings__PaqueteriaWorker`, the same
   ADP-001 proof-storage and Data Protection settings, `Dispatch__AssignmentLifecycle`,
-  `Notifications`, `Orders__ClaimWindowFinalization__Enabled=true`, and `Urls=http://+:8080` for the
-  probes.
+  `Notifications`, `Orders__ClaimWindowFinalization__Enabled=true`, `Orders__IdempotencyLifetimeMinutes=1440` (the
+  automatic close writes order idempotency keys too; P19), and `Urls=http://+:8080` for the probes.
 - **Web:** `NODE_ENV=production`, `PAQUETERIA_CSP_CONNECT_SOURCES=<blob endpoint>` (so drivers can
   PUT proofs directly), `PAQUETERIA_TERMS_VERSION` / `PAQUETERIA_PRIVACY_VERSION` and
   `PAQUETERIA_PRIVACY_NOTICE_URL` from `web.parameters.json` (see "Accepted terms and privacy versions" and
@@ -524,7 +527,11 @@ runtime setting `PAQUETERIA_PRIVACY_NOTICE_URL`, read on every request, so chang
   business 7 d / 30 d, location 1 d / 7 d.
 - **OPS-003 operational cleanup:**
   - Idempotency keys: `Enabled=true`, `DryRun=false`, with the fixed 72 h floor. If no purge cycle succeeds in an
-    hour, `sqr-pv-pilot-idempotency-purge` fires (§10, IDEMPOTENCY-PURGE-ALARM-2026-12-27).
+    hour, `sqr-pv-pilot-idempotency-purge` fires (§10, IDEMPOTENCY-PURGE-ALARM-2026-12-27). The API and the Worker
+    set `Orders__IdempotencyLifetimeMinutes=1440` (ORDER-KEY-LIFETIME-PILOT-2026-12-27, P19), so a status change's key,
+    whose hash includes the typed reason, expires before the floor; with a healthy purge it is expected to be gone
+    about 72 h + 15 min after the request, which is not a guaranteed maximum
+    (`docs/development/ops-003-operational-cleanup.md`).
   - Expired proof upload sessions and revoked/expired BFF sessions: `Enabled=true`.
 
 These are platform-managed. `apps.settings.json` cannot override them, and guard P19 rejects any
@@ -1528,12 +1535,14 @@ script:
 - **Cost:** the 100 USD budget exists and the log cap is set.
 - **ADP-001 and web:**
   - The ADP-001 configuration contract is wired.
-  - Business settings cannot override platform settings (P17; `TelemetryExport__`, `TelemetryPseudonym__` and
-    `PrivacyRetention__` are platform-managed). Driver eligibility entries follow the API's start rules (P17), and
-    `settings-check` also requires them for every vehicle type (§4).
+  - Business settings cannot override platform settings (P17; `TelemetryExport__`, `TelemetryPseudonym__`,
+    `PrivacyRetention__` and `Orders__IdempotencyLifetimeMinutes` are platform-managed). Driver eligibility entries
+    follow the API's start rules (P17), and `settings-check` also requires them for every vehicle type (§4).
   - The web image is a BFF build.
   - The Worker runs the OPS-003/OPS-004 cleanups with the contract values and `privacy.retention` enabled in
     count-only mode, with no other `PrivacyRetention__` setting and none on another workload (P19).
+  - The API and the Worker set `Orders__IdempotencyLifetimeMinutes` to exactly `1440`, spelled exactly so, and no
+    other workload sets it (P19, ORDER-KEY-LIFETIME-PILOT-2026-12-27).
 - **Observability (P21, OBS-002):**
   - exactly the seven alert rules, every 5–15 minutes, costing at most 5 USD per month; the privacy retention rule
     only while the Worker runs `privacy.retention`, over 3 hours, firing on no cycle or a capped one; the idempotency

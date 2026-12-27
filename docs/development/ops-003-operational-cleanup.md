@@ -83,7 +83,7 @@ Respuesta del owner X32: "Pruebas y aviso (Recommended)". Tres scopes de `platfo
 
 | Scope | Texto incluido | Vida de la llave |
 | --- | --- | --- |
-| `ORD-002:TRANSITION_ORDER` (`transitionOrder`) | el motivo (`OrderTransitionCanonicalizer`) | `Orders:IdempotencyLifetimeMinutes`: 1440 por defecto (1–10080) |
+| `ORD-002:TRANSITION_ORDER` (`transitionOrder`) | el motivo (`OrderTransitionCanonicalizer`) | `Orders:IdempotencyLifetimeMinutes`: 1440 por defecto (1–10080); el piloto la fija en 1440 (X34) |
 | `INC-001:RESOLVE_INCIDENT` (`resolveIncident`) | el motivo de resolución | 24 h fijas |
 | `INC-001:OPEN_INCIDENT` (`openIncident`) | la descripción | 24 h fijas |
 
@@ -97,7 +97,7 @@ las 72 h de creada. Con un job sano y capacidad suficiente se borra en el primer
 - una restauración que devuelve filas ya purgadas: el ciclo siguiente las vuelve a borrar;
 - el scheduler espera los 900 s después de terminar cada ciclo, así que un ciclo largo corre el siguiente;
 - con `Orders:IdempotencyLifetimeMinutes` mayor de 4320 (72 h), la fila vive hasta que vence: hasta 7 días con 10080.
-  El piloto usa 1440, pero el ajuste no está entre los que fija la plataforma.
+  El código lo sigue aceptando, pero el piloto lo fija en 1440 (abajo), así que ahí no pasa.
 
 `OperationalCleanupReasonFingerprintPostgreSqlContractTests` lo prueba contra PostgreSQL real. Las filas las escriben
 los servicios reales de ORD-002 e INC-001, con reloj fijo en el pasado y sus vidas reales. Los rezagos grandes son
@@ -121,6 +121,23 @@ escribe su línea de conteos, aunque esos lotes quedaron borrados. Puede contar 
 Fuera de alcance (comentarios del revisor en #410 y #411): no cambia el algoritmo de la huella; una versión con HMAC
 sería un contrato versionado aparte, compatible con las llaves ya guardadas. Tampoco cambian el piso de 72 h ni la vida
 de las llaves.
+
+### Vida de las llaves de cambios de estado fija en el piloto (X34)
+
+Respuesta del owner X34: "Fijarla en 24 horas (Recommended)" (`ORDER-KEY-LIFETIME-PILOT-2026-12-27`). El piloto fija
+`Orders__IdempotencyLifetimeMinutes=1440` en `deploy/azure/pilot/apps.bicep`, en la API y en el Worker (el cierre
+automático también escribe llaves de ORD-002). Es el valor por defecto del código, así que el comportamiento no cambia;
+se escribe explícito para que tampoco lo cambie un `appsettings.json` distinto dentro de la imagen.
+
+- La guarda P19 exige exactamente `1440`, escrito exactamente así, en las dos apps, y rechaza cualquier otro valor, que
+  falte, otra forma del nombre (otras mayúsculas o `:`) y el ajuste en otra carga de trabajo.
+- P17 lo trata como ajuste de la plataforma: `apps.settings.json` no lo puede poner, ni con el mismo valor.
+- El despliegue del piloto corre `check` y `settings-check`, así que se rechaza si alguien cambia ese valor.
+
+Con 24 horas la llave vence antes del piso de 72 h, y la huella del motivo se borra, con una purga sana, unas 72 h +
+15 min después de la solicitud. Sigue siendo el tiempo esperado, no un máximo garantizado (ver la lista de arriba). El
+código conserva su valor por defecto y su rango (1–10080); fuera del piloto el ajuste sigue libre. Esto no cambia el
+piso de 72 h, el algoritmo de la huella, la vida de 24 h de las llaves de INC-001 ni el costo del piloto.
 
 ### Alerta `sqr-pv-pilot-idempotency-purge`: la purga no terminó bien ningún ciclo en 1 hora (X33)
 

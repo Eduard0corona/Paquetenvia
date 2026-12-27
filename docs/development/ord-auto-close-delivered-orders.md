@@ -39,7 +39,9 @@ conflicto sin escribir nada.
 
 Con `Enabled=true` el Worker exige `ConnectionStrings:PaqueteriaWorker`. El piloto lo enciende en
 `deploy/azure/pilot/apps.bicep` con los valores por defecto. La transición usa además `Orders:CommandTimeoutSeconds`,
-`Orders:IdempotencyLifetimeMinutes` y `Orders:TransitionMetadataMaximumBytes`, con los mismos rangos que la API.
+`Orders:IdempotencyLifetimeMinutes` y `Orders:TransitionMetadataMaximumBytes`, con los mismos rangos que la API. El
+piloto fija `Orders__IdempotencyLifetimeMinutes=1440` en el Worker igual que en la API (X34,
+`ORDER-KEY-LIFETIME-PILOT-2026-12-27`, guarda P19).
 
 `AddOrdersAutoClose` registra `OrderTransitionGuardRegistry` con la misma fábrica que la API
 (`new OrderTransitionGuardRegistry()`, las guardas AI-04), y el registro ya no expone otro constructor público

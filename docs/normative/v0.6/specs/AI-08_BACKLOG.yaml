@@ -1247,6 +1247,7 @@ items:
     - OPS-003-INCIDENT-72H-UNIFICATION-CONFIGURABLE-2026-09-27
     - OPS-003-INCIDENT-AGE-CAP-72H-2026-09-27
     - IDEMPOTENCY-PURGE-ALARM-2026-12-27
+    - ORDER-KEY-LIFETIME-PILOT-2026-12-27
     role: paqueteria_cleanup_executor NOLOGIN BYPASSRLS (AI-18 assertions 13-16)
     functions:
     - security.purge_expired_idempotency_keys(timestamptz,integer,boolean) - batch 1..5000, fixed 72-hour floor on
@@ -1273,6 +1274,11 @@ items:
     pilot_alert: sqr-pv-pilot-idempotency-purge in deploy/azure/pilot/observability.bicep on the OBS-002 action group,
       its guard P21 rule, the decision-log row, AI-24 operational_cleanup and the runbook in
       docs/development/ops-003-operational-cleanup.md (IDEMPOTENCY-PURGE-ALARM-2026-12-27); no application code
+    pilot_key_lifetime: Orders__IdempotencyLifetimeMinutes 1440 on the API and the Worker in
+      deploy/azure/pilot/apps.bicep, required exactly by guard P19 and platform-managed under guard P17, with the
+      decision-log row, AI-24 operational_cleanup.idempotency_purge.pilot and
+      docs/development/ops-003-operational-cleanup.md (ORDER-KEY-LIFETIME-PILOT-2026-12-27); the code default (1440) and
+      range (1-10080) stay; no application code
   acceptance_criteria:
   - expired idempotency keys are deleted in bounded batches
   - expired upload sessions are marked EXPIRED and quarantined objects follow retention policy
@@ -1291,6 +1297,10 @@ items:
     minutes is the expected timing, not a guaranteed maximum; while the pilot Worker runs the purge, the OBS-002 alert
     e-mail warns, through a rule of its own, when no cycle of the purge succeeded in 1 hour; the rule reads the 4602
     cycle lines of the job, never message text'
+  - 'DECIDED ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): the pilot fixes
+    Orders:IdempotencyLifetimeMinutes at 1440 minutes on the API and the Worker, so an ORD-002:TRANSITION_ORDER key,
+    whose hash includes the typed reason, expires before the 72-hour floor; the pilot deploy is refused when another
+    value, no value, another spelling or the setting on another workload or in apps.settings.json is found'
   required_tests:
   - PostgreSQL - expired keys older than 72 hours of ORD-002:TRANSITION_ORDER, INC-001:OPEN_INCIDENT and
     INC-001:RESOLVE_INCIDENT deleted; keys not yet expired and expired keys younger than 72 hours kept; a backlog above
@@ -1300,6 +1310,8 @@ items:
     operations.cleanup.idempotency-keys on the Worker, fires on zero successes, required exactly while the Worker runs
     the purge), and the purge's cycles formatted by the JSON console carrying the event id, job name and outcomes the
     alert matches
+  - pilot static guard - Orders__IdempotencyLifetimeMinutes exactly 1440 on the API and the Worker; another value, a
+    removal, another spelling, the setting on another workload and the setting in apps.settings.json each fail
 - id: TEN-003
   title: Provisioning transaccional de usuario y organización
   priority: P0

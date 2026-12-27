@@ -204,6 +204,34 @@ class SettingsTests(unittest.TestCase):
             [{"name": "Drivers__LocationTelemetry__MinimumPublishIntervalSeconds", "value": "10"}] + SYNTHETIC_ELIGIBILITY,
             allow_sentinel=False))
 
+    def test_the_order_key_lifetime_cannot_be_set_from_the_settings_file(self):
+        # ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): apps.bicep fixes the lifetime at
+        # 1440 minutes (P19), so the settings file can set it in no casing and with no value, the same one included, and
+        # the deploy's settings-check stops. The other Orders__ settings stay where they are.
+        name = guards.ORDER_KEY_LIFETIME_SETTING
+        for setting, value in ((name, "10080"), (name, "4321"), (name, "1440"), (name.lower(), "10080"), (name.upper(), "60")):
+            with self.subTest(setting=setting, value=value):
+                failures = guards.validate_settings([{"name": setting, "value": value}] + SYNTHETIC_ELIGIBILITY,
+                                                    allow_sentinel=False)
+                self.assertIn(f"setting {setting} is platform-managed by apps.bicep and cannot be overridden", failures)
+                self.assertTrue(guards.validate_settings([{"name": setting, "value": value}], allow_sentinel=True))
+        # The `:` form is no double-underscore key, so it is refused before .NET could bind it.
+        self.assertIn("setting #1 name is not a .NET double-underscore key", guards.validate_settings(
+            [{"name": "Orders:IdempotencyLifetimeMinutes", "value": "10080"}], allow_sentinel=True))
+        entries = guards.load_settings(REPO_ROOT / guards.SETTINGS_FILE)
+        self.assertFalse(any(entry["name"].casefold() == name.casefold() for entry in entries))
+        self.assertEqual([], guards.validate_settings(
+            [{"name": "Orders__PageSize", "value": "50"}] + SYNTHETIC_ELIGIBILITY, allow_sentinel=False))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "apps.settings.json"
+            path.write_text(json.dumps(entries + [{"name": name, "value": "10080"}]), encoding="utf-8")
+            result = subprocess.run([sys.executable, guards.__file__, "settings-check", "--file", str(path)],
+                                    capture_output=True, text=True)
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(f"setting {name} is platform-managed by apps.bicep and cannot be overridden", result.stdout)
+        self.assertEqual("ENV001_SETTINGS=FAIL", result.stdout.splitlines()[-1])
+
     def test_dispatch_contacts_are_empty_by_default_and_checked_before_deploying(self):
         # DRV-DISPATCH-CONTACT-2026-10-12: the owner gives the number later; until then the file has no entry and
         # the driver app shows no "Llamar a despacho". The numbers below are synthetic.
@@ -2389,6 +2417,48 @@ class PrivacyRetentionPilotSourceTests(unittest.TestCase):
         self.assertEqual([], named)
 
 
+class OrderKeyLifetimePilotSourceTests(unittest.TestCase):
+    """ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): source checks that need no Bicep
+    CLI. The pinned value is the code default, inside the range both hosts accept and within the OPS-003 72-hour floor,
+    so the pin changes no behavior; apps.bicep sets it once on the API and once on the Worker."""
+
+    ORDERS = REPO_ROOT / "src/Modules/Orders/Orders.Infrastructure"
+
+    def test_the_setting_binds_the_orders_option_whose_default_it_repeats(self):
+        options = (self.ORDERS / "OrdersOptions.cs").read_text(encoding="utf-8")
+        self.assertIn('public const string SectionName = "Orders";', options)
+        default = re.search(r"public int IdempotencyLifetimeMinutes \{ get; set; \} = ([0-9_]+);", options)
+        self.assertIsNotNone(default)
+        self.assertEqual(guards.ORDER_KEY_LIFETIME_MINUTES, default.group(1).replace("_", ""))
+        self.assertEqual("Orders__IdempotencyLifetimeMinutes", guards.ORDER_KEY_LIFETIME_SETTING)
+
+        # The API (AddOrdersInfrastructure) and the Worker (AddOrdersAutoClose) both bind and validate the option.
+        registrations = (self.ORDERS / "DependencyInjection.cs").read_text(encoding="utf-8")
+        ranges = re.findall(r"options\.IdempotencyLifetimeMinutes is >= (\d+) and <= ([0-9_]+)", registrations)
+        self.assertEqual(2, len(ranges), ranges)
+        minutes = int(guards.ORDER_KEY_LIFETIME_MINUTES)
+        for low, high in ranges:
+            self.assertLessEqual(int(low), minutes)
+            self.assertLessEqual(minutes, int(high.replace("_", "")))
+        # OPS-003 deletes a key once it has expired and is older than 72 hours: a lifetime of at most 4320 minutes
+        # leaves the floor in charge.
+        self.assertLessEqual(minutes, 72 * 60)
+        self.assertEqual({guards.API_APP, guards.WORKER_APP}, set(guards.ORDER_KEY_LIFETIME_WORKLOADS))
+
+    def test_apps_bicep_sets_it_once_on_the_api_and_once_on_the_worker(self):
+        apps = (REPO_ROOT / guards.PILOT_DIR / "apps.bicep").read_text(encoding="utf-8")
+        entry = f"name: '{guards.ORDER_KEY_LIFETIME_SETTING}'\n    value: '{guards.ORDER_KEY_LIFETIME_MINUTES}'"
+        self.assertEqual(2, apps.count(entry))
+        self.assertEqual(2, len(re.findall(r"(?i)orders(__|:)idempotencylifetimeminutes", apps)))
+        for variable in ("apiEnv", "workerEnv"):
+            with self.subTest(variable=variable):
+                block = re.search(rf"^var {variable} = concat\(.*?\n\], businessSettings\)", apps, re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(block)
+                self.assertEqual(1, block.group(0).count(entry))
+        jobs = (REPO_ROOT / guards.PILOT_DIR / "jobs.bicep").read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"(?i)idempotencylifetime", jobs))
+
+
 @unittest.skipUnless(_bicep(), "pinned Bicep CLI not available (set BICEP_BIN); the azr-static CI job installs it")
 class TemplateGuardTests(unittest.TestCase):
     @classmethod
@@ -2703,6 +2773,72 @@ class TemplateGuardTests(unittest.TestCase):
             with self.subTest(setting=name):
                 self.assertIn(f"{name} is platform-managed by apps.bicep and cannot be overridden",
                               " ".join(guards.validate_settings([{"name": name, "value": "false"}], allow_sentinel=False)))
+
+    def test_order_key_lifetime_is_pinned_at_24_hours_on_the_api_and_the_worker(self):
+        """ORDER-KEY-LIFETIME-PILOT-2026-12-27 (X34 "Fijarla en 24 horas (Recommended)"): the API and the Worker set
+        Orders__IdempotencyLifetimeMinutes to exactly 1440 and no other workload sets it; any other value, a removal, a
+        second spelling or a setting elsewhere fails P19 (and a second entry with another value blocks every guard)."""
+        name, minutes = guards.ORDER_KEY_LIFETIME_SETTING, guards.ORDER_KEY_LIFETIME_MINUTES
+        ctx = self.context()
+        for workload in (guards.API_APP, guards.WORKER_APP):
+            self.assertEqual(("value", minutes), ctx.workload(workload).env[name])
+        self.assertNotIn(name, ctx.workload(guards.WEB_APP).env)
+
+        entry = f"createObject('name', '{name}', 'value', '{minutes}')"
+
+        def container(t, workload):
+            template = "jobs" if workload.startswith("job-") else "apps"
+            resource_type = "Microsoft.App/jobs" if template == "jobs" else "Microsoft.App/containerApps"
+            return self.resource(t, template, resource_type, workload)["properties"]["template"]["containers"][0]
+
+        def replace(workload, old, new):
+            def mutate(t):
+                target = container(t, workload)
+                self.assertEqual(1, target["env"].count(old))
+                target["env"] = target["env"].replace(old, new)
+            return mutate
+
+        def add(workload, setting, value):
+            return replace(workload, entry, f"{entry}, createObject('name', '{setting}', 'value', '{value}')")
+
+        def add_to_job(t):
+            target = container(t, guards.MIGRATE_JOB)
+            anchor = "createObject('name', 'AZURE_CLIENT_ID'"
+            self.assertEqual(1, target["env"].count(anchor))
+            target["env"] = target["env"].replace(anchor, f"createObject('name', '{name}', 'value', '{minutes}'), {anchor}")
+
+        def add_to_web(t):
+            container(t, guards.WEB_APP)["env"].append({"name": name, "value": minutes})
+
+        api, worker = guards.API_APP, guards.WORKER_APP
+        mutations = {
+            "API 7 days": (replace(api, entry, entry.replace("'1440'", "'10080'")), f"{api} must set {name}=1440 (found 10080"),
+            "API 4321 minutes": (replace(api, entry, entry.replace("'1440'", "'4321'")), f"{api} must set {name}=1440 (found 4321"),
+            "API 1 minute": (replace(api, entry, entry.replace("'1440'", "'1'")), f"{api} must set {name}=1440 (found 1;"),
+            "API padded value": (replace(api, entry, entry.replace("'1440'", "' 1440'")), f"{api} must set {name}=1440 (found  1440"),
+            "API value from an expression": (replace(api, entry, entry.replace("'1440')", "string(1440))")),
+                                             f"{api} must set {name}=1440 (found <expression>"),
+            "API removed": (replace(api, entry + ", ", ""), f"{api} must set {name}=1440 (found None"),
+            "Worker 7 days": (replace(worker, entry, entry.replace("'1440'", "'10080'")), f"{worker} must set {name}=1440 (found 10080"),
+            "Worker removed": (replace(worker, entry + ", ", ""), f"{worker} must set {name}=1440 (found None"),
+            "API renamed to another casing": (replace(api, entry, entry.replace(name, name.lower())),
+                                              f"{api} sets {name.lower()}; the order key lifetime is spelled exactly {name}"),
+            "Worker second spelling": (add(worker, name.upper(), "10080"),
+                                       f"{worker} sets {name.upper()}; the order key lifetime is spelled exactly {name}"),
+            "API colon form": (add(api, "Orders:IdempotencyLifetimeMinutes", "10080"),
+                               f"{api} sets Orders:IdempotencyLifetimeMinutes; the order key lifetime is spelled exactly {name}"),
+            "on a job": (add_to_job, f"{guards.MIGRATE_JOB} sets {name}; only the API and the Worker bind the order settings"),
+            "on the web app": (add_to_web, f"{guards.WEB_APP} sets {name}; only the API and the Worker bind the order settings"),
+        }
+        for label, (mutate, expected) in mutations.items():
+            with self.subTest(mutation=label):
+                self.assert_fails(19, self.context(mutate), expected)
+
+        # A second exact entry with another value is refused while reading the workload (BLOCKED, never PASS).
+        results = guards.run_guards(self.context(add(api, name, "10080")))
+        self.assertTrue(any(r.status == "BLOCKED" and f"{api}: env {name} declared twice with different values" in r.detail
+                            for r in results), [(r.number, r.status, r.detail) for r in results if not r.passed])
+        self.assertFalse(any(r.number == 19 and r.passed for r in results))
 
     def test_photo_term_fits_the_proof_soft_delete(self):
         """RETENTION-DELETIONS-2026-12-26 (AI-24 privacy_retention.photo_term_guard): 330 days + the blob soft delete days
