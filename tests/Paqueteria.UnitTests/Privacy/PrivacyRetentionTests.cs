@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Incidents.Infrastructure;
 using Incidents.Infrastructure.Retention;
 using Locations.Infrastructure.Retention;
@@ -670,17 +671,20 @@ public sealed class PrivacyRetentionTests
     }
 
     [Fact]
-    public void The_incident_step_sql_reads_its_own_owner_checks_every_hold_and_writes_only_the_description_and_key()
+    public void The_incident_step_sql_reads_its_own_owner_checks_every_hold_and_writes_only_the_description_reason_and_keys()
     {
         Assert.Equal("incidents_descriptions", IncidentDescriptionRetentionStep.StepName);
         Assert.Equal("INCIDENT_DESCRIPTION", IncidentDescriptionRetentionStep.ErasedCode);
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is erased by the same step and statement.
+        Assert.Equal("INCIDENT_RESOLUTION_REASON", IncidentDescriptionRetentionStep.ResolutionReasonErasedCode);
         var predicate = IncidentDescriptionRetentionStep.CandidatePredicate;
         foreach (var fragment in new[]
                  {
                      "i.owner_org_id=@org",
                      "i.status IN ('RESOLVED','REJECTED')",
                      "i.resolved_at IS NOT NULL",
-                     "(i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL)",
+                     "(i.description_ciphertext IS NOT NULL OR i.pii_key_version IS NOT NULL\n" +
+                     "    OR i.resolution_reason_ciphertext IS NOT NULL OR i.resolution_reason_pii_key_version IS NOT NULL)",
                      // The holds are the shared AI-24 text, negated.
                      "AND NOT " + PrivacyRetentionClockSql.OrderHeld,
                  })
@@ -692,10 +696,24 @@ public sealed class PrivacyRetentionTests
         Assert.Contains("ORDER BY o.id", IncidentDescriptionRetentionStep.LockOrdersSql, StringComparison.Ordinal);
         var erase = IncidentDescriptionRetentionStep.EraseSql;
         Assert.Contains("UPDATE incidents.incidents i", erase, StringComparison.Ordinal);
-        Assert.Contains("SET description_ciphertext=NULL,pii_key_version=NULL", erase, StringComparison.Ordinal);
+        Assert.Contains(
+            "SET description_ciphertext=NULL,pii_key_version=NULL,\n" +
+            "    resolution_reason_ciphertext=NULL,resolution_reason_pii_key_version=NULL\n",
+            erase,
+            StringComparison.Ordinal);
         Assert.Contains(predicate, erase, StringComparison.Ordinal);
         Assert.Contains("i.resolved_at <= @due_cutoff", erase, StringComparison.Ordinal);
-        Assert.Contains("RETURNING i.order_id,i.resolved_at", erase, StringComparison.Ordinal);
+        Assert.Contains(
+            "RETURNING i.order_id,i.resolved_at,\n" +
+            "  (old.description_ciphertext IS NOT NULL OR old.pii_key_version IS NOT NULL),\n" +
+            "  (old.resolution_reason_ciphertext IS NOT NULL OR old.resolution_reason_pii_key_version IS NOT NULL);",
+            erase,
+            StringComparison.Ordinal);
+        // The previous values are read only for whether they were present, never returned.
+        Assert.Equal(4, Occurrences(erase, "old."));
+        Assert.All(
+            Regex.Matches(erase, @"old\.[a-z_]+(?<present> IS NOT NULL)?").Cast<Match>(),
+            match => Assert.True(match.Groups["present"].Success, match.Value));
         Assert.Equal(1, Occurrences(erase, "UPDATE "));
         foreach (var sql in new[]
                  {
@@ -710,11 +728,47 @@ public sealed class PrivacyRetentionTests
             Assert.DoesNotContain("clock_timestamp", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("interval", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("SELECT i.description_ciphertext", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("SELECT i.resolution_reason_ciphertext", sql, StringComparison.Ordinal);
             Assert.DoesNotContain("DELETE", sql, StringComparison.OrdinalIgnoreCase);
         }
 
         Assert.Equal(0, Occurrences(IncidentDescriptionRetentionStep.CountSql, "UPDATE "));
         Assert.Equal(0, Occurrences(IncidentDescriptionRetentionStep.SelectOrdersSql, "UPDATE "));
+    }
+
+    [Fact]
+    public void The_incident_step_audit_names_only_what_the_erased_incidents_held()
+    {
+        var early = new DateTimeOffset(2026, 9, 1, 8, 0, 0, TimeSpan.Zero);
+        var late = early.AddDays(3);
+        var descriptionOnly = new IncidentDescriptionRetentionStep.ErasedIncidents(1, late, Description: true, ResolutionReason: false);
+        var both = new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, Description: true, ResolutionReason: true);
+        var reasonOnly = new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, Description: false, ResolutionReason: true);
+
+        // An incident closed before INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 holds no reason.
+        Assert.Equal(["INCIDENT_DESCRIPTION"], descriptionOnly.Codes());
+        Assert.Equal(["INCIDENT_DESCRIPTION", "INCIDENT_RESOLUTION_REASON"], both.Codes());
+        Assert.Equal(["INCIDENT_RESOLUTION_REASON"], reasonOnly.Codes());
+
+        // One order's incidents add up: the count, the latest resolved_at as the clock, and every kind erased.
+        var order = descriptionOnly.Add(reasonOnly);
+        Assert.Equal(2, order.Count);
+        Assert.Equal(late, order.Clock);
+        Assert.Equal(["INCIDENT_DESCRIPTION", "INCIDENT_RESOLUTION_REASON"], order.Codes());
+        Assert.Empty(new IncidentDescriptionRetentionStep.ErasedIncidents(1, early, false, false).Codes());
+
+        var payload = PrivacyRetentionAuditPayload.Create(
+            PrivacyRetentionRules.IncidentClosed,
+            PrivacyRetentionTerms.IncidentDescriptionDays,
+            order.Clock,
+            order.Codes(),
+            new Dictionary<string, int>(StringComparer.Ordinal) { ["incident_count"] = order.Count });
+        Assert.Equal(
+            """{"clock_at":"2026-09-04T08:00:00Z","decision":"RETENTION-DELETIONS","decision_date":"2026-12-26","erased":["INCIDENT_DESCRIPTION","INCIDENT_RESOLUTION_REASON"],"incident_count":2,"rule":"INCIDENT_CLOSED","term_days":90}""",
+            new AuditPayloadRedactor().Redact(payload).Json);
+        // An empty list never reaches the audit: the payload refuses it.
+        Assert.Throws<ArgumentException>(() => PrivacyRetentionAuditPayload.Create(
+            PrivacyRetentionRules.IncidentClosed, 90, early, Array.Empty<string>(), new Dictionary<string, int>()));
     }
 
     private static int Occurrences(string text, string fragment) =>

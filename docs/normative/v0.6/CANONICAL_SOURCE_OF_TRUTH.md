@@ -16,7 +16,7 @@ Este ZIP completo es la única entrega que debe validarse. No mezclar archivos s
 
 ## Archivos críticos
 
-- `database/AI-06_SCHEMA.sql` SHA-256: `d702e4e35b51f491534aed77a625b47f36d2fd1a60a5161262151aac2f983ea0`
+- `database/AI-06_SCHEMA.sql` SHA-256: `febdb974e9d64c26c056db709d6c1325234ca7570bbe64abe10148b4491c255a`
 - `database/AI-18_DATABASE_ROLE_MODEL.sql` SHA-256: `ba04b495ca83bc3b9117c44461e6d4dec17e832efcfdd3c6959ada0b92a0fbde`
 
 El SQL canónico contiene:

@@ -743,6 +743,18 @@ CREATE TABLE incidents.incidents (
   resolved_at timestamptz
 );
 CREATE INDEX incidents_tenant_order_idx ON incidents.incidents(owner_org_id,order_id,status);
+-- INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (AI-05 x-pilot-contract-deltas INCIDENT-RESOLUTION-REASON-ERASABLE;
+-- AI-24 privacy_retention.steps.incidents_descriptions). incidents.incidents evolves in the Incidents lane, whose INC-001
+-- baseline adopts the columns above one by one, so these stay lane-owned. Installed by the Incidents lane step
+-- 20261226000400_AddIncidentResolutionReason, which holds the DDL (Up, Down and Up again tested on PostgreSQL; its Down
+-- refuses while any incident holds a resolution reason and otherwise drops exactly what it added):
+--   resolution_reason_ciphertext bytea (nullable): the ADP-001 ciphertext of the reason given by resolveIncident, purpose
+--     incidents.resolution_reason, bound to owner_org_id and id; resolution_reason_pii_key_version text (nullable): the
+--     key version chosen when the incident was closed, independent of pii_key_version.
+--   incidents_resolution_reason_check: both null or both present, and present only when status is RESOLVED or REJECTED
+--     with resolved_at, an octet_length of 16 to 4096 and a key version matching ^[!-~]{1,200}$.
+--   The OPS-006 retention step clears both with description_ciphertext and pii_key_version 90 days after resolved_at; no
+--     grant, policy, index or trigger changes (the API and the Worker already write the table under RLS).
 
 -- Finance ----------------------------------------------------------------------
 CREATE TABLE finance.cod_transactions (

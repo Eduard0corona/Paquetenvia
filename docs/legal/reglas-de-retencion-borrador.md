@@ -40,7 +40,8 @@ Lo usan estos datos:
 
 - dirección y referencias, nombre del contacto y teléfono de cada ubicación
   (`locations.locations.address_ciphertext`, `contact_name_ciphertext` y `phone_ciphertext`);
-- descripción de incidentes (`incidents.incidents.description_ciphertext`);
+- descripción de incidentes (`incidents.incidents.description_ciphertext`) y motivo de su resolución
+  (`incidents.incidents.resolution_reason_ciphertext`, INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26);
 - celular del repartidor (`drivers.driver_profiles.phone_ciphertext`).
 
 Cada valor tiene su propia llave de datos (AES-256-GCM). Esa llave se envuelve con una llave RSA de Azure Key Vault y se
@@ -124,7 +125,7 @@ desde su última actividad, y una cotización que no se volvió orden desde que 
 | Copias de teléfono y correo para avisos **[PENDIENTE: GATE-007]** | `locations.locations.notice_phone_ciphertext`, `notice_email_ciphertext` y `notice_key_version` (llave de avisos `recipient-notice-kek`) | Igual que el correo y el teléfono | Las únicas copias que el proceso de avisos puede abrir (E4-P2). Hoy no se escriben: la llave de avisos no está configurada (`Locations__NoticeKeyProtector=Disabled`) | Las tres columnas a `NULL` al borrar el contacto; un borrado criptográfico de la ubicación cubre todas las copias | No implementado; hoy vacías |
 | Ubicación del domicilio | `locations.locations.point` | **90 días** después del fin del envío | Igual. Además está sin cifrar | Reemplazo por un punto no identificable, por ejemplo el centro de la zona; la columna no acepta `NULL` | No implementado |
 | Resumen de dirección | `locations.locations.address_summary` | Igual que la dirección | Las ubicaciones de la cotización guardan un texto fijo sin datos personales; solo `createLocation` guarda texto del cliente | Sobrescritura con el texto fijo «Dirección borrada» (**decidido, X15**); las direcciones de `createLocation` que nada usa se borran 90 días después de creadas (X14) | No implementado |
-| Descripción de incidentes | `incidents.incidents.description_ciphertext` | **90 días** después del cierre del incidente y del fin del envío. **Decidido:** 90 días después de cerrar el incidente (`resolved_at`), como dice el aviso; una reclamación o un incidente abiertos de la orden detienen el borrado | Igual | Borrado criptográfico por valor | No implementado |
+| Descripción de incidentes y motivo de su resolución | `incidents.incidents.description_ciphertext` y `resolution_reason_ciphertext` | **90 días** después del cierre del incidente y del fin del envío. **Decidido:** 90 días después de cerrar el incidente (`resolved_at`), como dice el aviso; una reclamación o un incidente abiertos de la orden detienen el borrado. El motivo que se escribe al resolver o rechazar la incidencia se borra con la descripción (**decidido, X22**); ya no se guarda en la auditoría | Igual | Borrado criptográfico por valor | No implementado |
 | Teléfono del destinatario en Twilio | Registros de llamadas de Twilio | **[PENDIENTE]** | Twilio conserva sus registros (VOICE-001-PROVIDER-TWILIO-2026-10-11) | Configuración o borrado en Twilio | Puente apagado; nada enviado |
 | Datos de contacto en la app del repartidor | IndexedDB del teléfono | Mientras la parada esté asignada | Trabajo sin conexión | El navegador los borra al dejar de estar asignada la parada, al cerrar sesión o ante 401/403 | **Implementado** (UI-PHASE3-DRIVER-STOP-DETAILS-2026-10-11) |
 

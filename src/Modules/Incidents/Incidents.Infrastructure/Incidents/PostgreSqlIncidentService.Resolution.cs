@@ -15,10 +15,20 @@ namespace Incidents.Infrastructure.Incidents;
 
 /// <summary>
 /// Closes an INC-001 incident into one terminal outcome. Resolution writes only
-/// <c>incidents.incidents</c> — its status and <c>resolved_at</c> — beside one audit entry and one
-/// idempotency record, all in the same tenant transaction. It never writes <c>orders.orders</c>:
-/// a closed incident only stops counting as unresolved for ORD-002, which stays the sole writer of
-/// order state.
+/// <c>incidents.incidents</c> — its status, <c>resolved_at</c> and the protected resolution reason —
+/// beside one audit entry and one idempotency record, all in the same tenant transaction. It never
+/// writes <c>orders.orders</c>: a closed incident only stops counting as unresolved for ORD-002,
+/// which stays the sole writer of order state.
+/// <para>
+/// INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is stored only protected with the
+/// ADP-001 envelope, bound to the incident's owner organization and id, beside the protected
+/// description, and the OPS-006 retention step erases both 90 days after <c>resolved_at</c>. The
+/// append-only audit records only the outcome. No Key Vault call is made while a database
+/// transaction is held, so a first read-only transaction settles capability, replay, visibility and
+/// state and reads the owner; the reason is protected next, outside any transaction; the writing
+/// transaction then repeats every check under the row lock before anything is written. When
+/// protection is unavailable the request ends as 503 having written nothing.
+/// </para>
 /// </summary>
 public sealed partial class PostgreSqlIncidentService
 {
@@ -46,7 +56,10 @@ public sealed partial class PostgreSqlIncidentService
 
         try
         {
-            return await transactionContext.ExecuteAsync(
+            // First pass, read-only: everything that can refuse or replay the request is settled
+            // before the reason is protected, so a refused request never reaches Key Vault and a
+            // replay never protects the reason again.
+            var check = await transactionContext.ExecuteAsync(
                 new TenantDatabaseExecutionContext(command.ActorId, [command.OrganizationId]),
                 async (dbContext, token) =>
                 {
@@ -77,6 +90,66 @@ public sealed partial class PostgreSqlIncidentService
                         dbContext, command, requestHash, terminalStatus, token);
                     if (replay is not null)
                     {
+                        return new ResolutionCheck(replay, Guid.Empty);
+                    }
+
+                    var incident = await IncidentsSql.ReadResolvableIncidentAsync(
+                        dbContext,
+                        command.IncidentId,
+                        command.OrganizationId,
+                        token) ?? throw new IncidentNotFoundException();
+
+                    if (!IncidentContract.TryParseStatus(incident.Status, out var current) ||
+                        !IncidentResolutionPolicy.CanResolve(current, outcome))
+                    {
+                        throw new IncidentConflictException("INCIDENT_STATE_CONFLICT");
+                    }
+
+                    return new ResolutionCheck(null, incident.OwnerOrganizationId);
+                },
+                cancellationToken);
+            if (check.Replay is { } replayed)
+            {
+                return replayed;
+            }
+
+            var protectedReason = await ProtectResolutionReasonAsync(
+                new IncidentPiiBinding(check.OwnerOrganizationId, command.IncidentId),
+                command.Reason,
+                cancellationToken);
+
+            // Second pass, writing: the same checks again, now under the idempotency lock and the
+            // row lock, because anything may have changed while the reason was being protected.
+            return await transactionContext.ExecuteAsync(
+                new TenantDatabaseExecutionContext(command.ActorId, [command.OrganizationId]),
+                async (dbContext, token) =>
+                {
+                    var capability = await IncidentsSql.ReadResolutionCapabilityAsync(
+                        dbContext,
+                        command.ActorId,
+                        command.OrganizationId,
+                        token);
+                    if (!IncidentResolutionAuthorizationPolicy.MayResolve(
+                            capability.IsActiveDispatcher,
+                            capability.IsActivePlatformAdmin,
+                            command.MfaSatisfied))
+                    {
+                        throw new IncidentForbiddenException();
+                    }
+
+                    await IncidentsSql.AcquireIdempotencyLockAsync(
+                        dbContext,
+                        command.OrganizationId,
+                        ResolveIdempotencyScope,
+                        command.IdempotencyKey,
+                        token);
+
+                    // A request with the same key that completed while this one was protecting
+                    // the reason is replayed; the reason protected here is discarded unused.
+                    var replay = await ReadResolutionReplayAsync(
+                        dbContext, command, requestHash, terminalStatus, token);
+                    if (replay is not null)
+                    {
                         return replay;
                     }
 
@@ -95,6 +168,14 @@ public sealed partial class PostgreSqlIncidentService
                         throw new IncidentConflictException("INCIDENT_STATE_CONFLICT");
                     }
 
+                    // The reason is bound to the owner read in the first pass. An incident's owner
+                    // never changes; if it ever differed, the ciphertext would be bound to the wrong
+                    // row, so the request is refused rather than stored.
+                    if (incident.OwnerOrganizationId != check.OwnerOrganizationId)
+                    {
+                        throw new IncidentConflictException("CONFLICT");
+                    }
+
                     var result = new IncidentResult(
                         incident.Id,
                         incident.OrderId,
@@ -111,7 +192,7 @@ public sealed partial class PostgreSqlIncidentService
                     await InsertReservationAsync(
                         dbContext, command.OrganizationId, ResolveIdempotencyScope, command.IdempotencyKey,
                         requestHash, now, token);
-                    await CloseIncidentAsync(dbContext, incident.Id, terminalStatus, now, token);
+                    await CloseIncidentAsync(dbContext, incident.Id, terminalStatus, protectedReason, now, token);
                     await WriteResolutionAuditAsync(
                         dbContext, command, incident, outcome, terminalStatus, now, token);
                     await CompleteReservationAsync(
@@ -142,6 +223,23 @@ public sealed partial class PostgreSqlIncidentService
             throw new IncidentInfrastructureException("The incident store is unavailable.", exception);
         }
     }
+
+    /// <summary>
+    /// Turns the accepted reason into its ciphertext, exactly as the operator sent it: the reason is
+    /// never redacted first, because the redactor would replace the whole statement. Failure is never
+    /// silent and never degrades to storing the plaintext: the caller gets an infrastructure failure,
+    /// which the endpoint publishes as 503, before anything is written.
+    /// </summary>
+    private Task<ProtectedPii> ProtectResolutionReasonAsync(
+        IncidentPiiBinding binding,
+        string reason,
+        CancellationToken cancellationToken) =>
+        ProtectPiiAsync(
+            binding,
+            IncidentPiiField.ResolutionReason,
+            reason,
+            "Incident resolution reason protection is unavailable.",
+            cancellationToken);
 
     /// <summary>
     /// The canonical form of a resolution request: the tenant, the incident, the outcome and the
@@ -217,14 +315,15 @@ public sealed partial class PostgreSqlIncidentService
     }
 
     /// <summary>
-    /// The only write resolution makes to the incident: the terminal status and the moment it was
-    /// reached. The pending-status predicate repeats, at the store, the state machine the caller
-    /// already enforced under the row lock.
+    /// The only write resolution makes to the incident: the terminal status, the moment it was
+    /// reached and the protected reason with its key version. The pending-status predicate repeats,
+    /// at the store, the state machine the caller already enforced under the row lock.
     /// </summary>
     private static async Task CloseIncidentAsync(
         IncidentsDbContext context,
         Guid incidentId,
         string terminalStatus,
+        ProtectedPii reason,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -232,20 +331,25 @@ public sealed partial class PostgreSqlIncidentService
         await using var update = new NpgsqlCommand(
             """
             UPDATE incidents.incidents
-            SET status=@status,resolved_at=@resolved_at
+            SET status=@status,resolved_at=@resolved_at,
+                resolution_reason_ciphertext=@reason,resolution_reason_pii_key_version=@reason_key_version
             WHERE id=@incident AND status IN ('OPEN','INVESTIGATING')
             """,
             connection,
             transaction);
         update.Parameters.Add(IncidentsSql.P("status", NpgsqlDbType.Text, terminalStatus));
         update.Parameters.Add(IncidentsSql.P("resolved_at", NpgsqlDbType.TimestampTz, now));
+        // The reason reaches the store only as ciphertext; the plaintext is never bound.
+        update.Parameters.Add(IncidentsSql.P("reason", NpgsqlDbType.Bytea, reason.Ciphertext));
+        update.Parameters.Add(IncidentsSql.P("reason_key_version", NpgsqlDbType.Text, reason.KeyVersion));
         update.Parameters.Add(IncidentsSql.P("incident", NpgsqlDbType.Uuid, incidentId));
         RequireOne(await update.ExecuteNonQueryAsync(cancellationToken), "The incident was not closed.");
     }
 
     /// <summary>
-    /// The resolution evidence. The reason lives only here, append-only and redacted like every
-    /// other audit payload; the incident's protected description is never copied into it.
+    /// The resolution evidence: the outcome only. Neither the reason nor the incident's protected
+    /// description is ever copied into this append-only payload
+    /// (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26).
     /// </summary>
     private async Task WriteResolutionAuditAsync(
         IncidentsDbContext context,
@@ -263,7 +367,6 @@ public sealed partial class PostgreSqlIncidentService
                 order_id = incident.OrderId,
                 previous_status = incident.Status,
                 outcome = terminalStatus,
-                resolution_reason = command.Reason,
                 resolved_at = now,
             }, JsonOptions));
         var (connection, transaction) = IncidentsSql.Database(context);
@@ -283,3 +386,9 @@ public sealed partial class PostgreSqlIncidentService
             cancellationToken);
     }
 }
+
+/// <summary>
+/// What the first, read-only resolution pass found: a stored response to replay, or the owner
+/// organization the reason is bound to before the writing pass.
+/// </summary>
+internal readonly record struct ResolutionCheck(IncidentResult? Replay, Guid OwnerOrganizationId);

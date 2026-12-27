@@ -60,6 +60,18 @@ public sealed class IncidentResolutionHttpTests(IncidentResolutionHttpFixture fi
         Assert.NotNull(after.ResolvedAt);
         Assert.Equal(1, after.ResolutionAudits);
         Assert.Equal(1, after.ResolutionReservations);
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is stored only protected on the incident, with
+        // the server's key version, and the audit records the outcome without it.
+        var evidence = await fixture.ReadResolutionEvidenceAsync(seeded);
+        Assert.Equal(
+            new DeterministicMockIncidentPiiProtector(IncidentResolutionHttpFixture.PiiKeyVersion)
+                .Protect(IncidentPiiField.ResolutionReason, Reason, IncidentResolutionHttpFixture.PiiKeyVersion),
+            evidence.ReasonCiphertext);
+        Assert.Equal(IncidentResolutionHttpFixture.PiiKeyVersion, evidence.ReasonKeyVersion);
+        Assert.NotNull(evidence.AuditPayload);
+        Assert.DoesNotContain("resolution_reason", evidence.AuditPayload, StringComparison.Ordinal);
+        Assert.DoesNotContain(Reason, evidence.AuditPayload, StringComparison.Ordinal);
+        Assert.Contains(outcome, evidence.AuditPayload, StringComparison.Ordinal);
         // The order and the evidence are exactly as they were.
         Assert.Equal("DELIVERING", after.OrderStatus);
         Assert.Equal(before.OrderStatus, after.OrderStatus);

@@ -1482,8 +1482,15 @@ paths:
         replay evidence. A missing incident and another tenant's incident are the
         same uniform 404. A terminal incident is never changed again. Resolution
         never changes the order: ORD-002 remains the only writer of order state.
-        The reason is kept only as append-only audit evidence. Replaying the same
-        Idempotency-Key with the same request returns the stored response.
+        INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is stored only
+        protected with the ADP-001 envelope on the incident, beside its
+        description, and erased with it 90 days after resolved_at by the OPS-006
+        retention step; the append-only audit records the outcome without the
+        reason, and the reason is never returned. It is protected after
+        capability, replay, visibility and state are settled and before anything
+        is written, so while protection is unavailable the request answers 503
+        and writes nothing. Replaying the same Idempotency-Key with the same
+        request returns the stored response.
       x-authorization-precedence: shape-validation-then-capability-before-persisted-state
       x-shape-validation: invalid-request-without-productive-transaction
       x-capability-protected-state:
@@ -5890,8 +5897,11 @@ components:
         reason:
           type: string
           description: >-
-            Operator rationale kept as append-only audit evidence. Surrounding
-            whitespace and control characters are rejected, never trimmed.
+            Operator rationale, stored only protected on the incident and erased
+            with its description 90 days after the incident closes
+            (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26); never returned and
+            never written to the audit. Surrounding whitespace and control
+            characters are rejected, never trimmed.
           minLength: 1
           maxLength: 500
           pattern: '^[^\s\x00-\x1F\x7F-\x9F](?:[^\x00-\x1F\x7F-\x9F]*[^\s\x00-\x1F\x7F-\x9F])?$'
@@ -9733,3 +9743,27 @@ x-pilot-contract-deltas:
       POD-001 request hash keeps an empty field where each of lat and lng went, so a request without a location hashes
       as before and a key reserved earlier still replays; no path, status code, conflict code, capability, rate limit,
       table, index, role, grant or migration change, and the driver app, which never sends lat or lng, sees no change
+  - id: INCIDENT-RESOLUTION-REASON-ERASABLE
+    status: DECIDED
+    decision: INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (project owner, 2026-12-26)
+    literal: '"El motivo que escribe el despachador al resolver o rechazar una incidencia (hasta 500 caracteres) se
+      guarda solo en el registro de auditoría, que nunca se puede modificar ni borrar, y nada lo vuelve a mostrar. Si
+      trae un nombre, se queda para siempre. ¿Qué hago con él?" - Moverlo a la incidencia (Recommended)'
+    option: 'Se guarda cifrado junto a la descripción de la incidencia y se borra con ella 90 días después del cierre,
+      con el mismo paso de borrado que ya existe. La auditoría guarda solo el resultado. Cambia la API y la base
+      (migración), con su fila de decisión y ajuste al ADR de borrados.'
+    not_chosen: 'Dejar de guardarlo; Dejarlo como está'
+    implementation: shipped by fix/incident-resolution-reason-erasable together with its code and tests - the
+      Incidents lane step 20261226000400_AddIncidentResolutionReason (resolution_reason_ciphertext,
+      resolution_reason_pii_key_version and incidents_resolution_reason_check), IIncidentPiiProtector with the
+      ResolutionReason field and the ADP-001 purpose incidents.resolution_reason, the two-pass
+      PostgreSqlIncidentService.ResolveAsync, and the OPS-006 step incidents_descriptions clearing the reason with the
+      description
+    delta: resolveIncident keeps its path, request, response, status codes, conflict codes, capability, rate limit and
+      idempotency request hash; the reason is no longer written to the incidents.incident.resolved or
+      incidents.incident.rejected audit payload, which keeps incident_id, order_id, previous_status, outcome and
+      resolved_at; it is stored as an ADP-001 ciphertext with its own key version on the incident and erased with the
+      description 90 days after resolved_at (audit code INCIDENT_RESOLUTION_REASON of
+      privacy.retention.incident_descriptions_erased); a 503 that opening already answered while protection is
+      unavailable now also applies to resolving, with nothing written; the reason is never returned; no new table,
+      index, role or grant, and audit rows written before the change keep their reason

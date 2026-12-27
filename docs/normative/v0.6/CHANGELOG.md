@@ -1,5 +1,29 @@
 # Changelog
 
+## El motivo de resolución de una incidencia pasa a la incidencia, cifrado y borrable (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26) — 2026-12-26
+
+- Respuesta literal del project owner (X22, hecha y contestada el 2026-12-26 con AskUserQuestion), registrada en
+  `decision-log.md` con el contexto de la ronda X21-X24, su encabezado, la pregunta, las opciones, la respuesta
+  "Moverlo a la incidencia (Recommended)" y el texto de la opción. Tipo `Security decision`.
+- `resolveIncident` ya no escribe el motivo en la auditoría (`incidents.incident.resolved` y `.rejected` conservan
+  `incident_id`, `order_id`, `previous_status`, `outcome` y `resolved_at`). El motivo se guarda cifrado con el sobre
+  ADP-001 en la incidencia, con su propio propósito (`incidents.resolution_reason`) y su propia versión de llave, y
+  nunca se devuelve. La llamada a Key Vault ocurre fuera de toda transacción: una primera transacción de solo lectura
+  revisa permisos, repetición, visibilidad y estado; después se cifra; la transacción que escribe repite todo bajo los
+  candados. Si Key Vault no responde, la resolución contesta 503 y no escribe nada, como ya pasa al abrir una
+  incidencia. La huella de idempotencia no cambia.
+- Carril Incidents `20261226000400_AddIncidentResolutionReason`: `resolution_reason_ciphertext` y
+  `resolution_reason_pii_key_version`, ambas opcionales, con `incidents_resolution_reason_check` (las dos o ninguna, solo
+  en una incidencia `RESOLVED` o `REJECTED` con `resolved_at`). Su Down se niega mientras alguna incidencia guarde un
+  motivo. AI-06 lo registra en un comentario; AI-18 no cambia.
+- OPS-006, paso `incidents_descriptions`: borra el motivo y su versión de llave junto con la descripción, en la misma
+  sentencia, 90 días después de `resolved_at`; la fila de auditoría nombra `INCIDENT_DESCRIPTION` si alguna incidencia
+  borrada de la orden aún tenía descripción e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo.
+- Redacción: AI-05 (`resolveIncident`, `ResolveIncidentRequest.reason`; entrada `INCIDENT-RESOLUTION-REASON-ERASABLE`
+  de `x-pilot-contract-deltas`), AI-06 (comentario) y AI-24 (`privacy_retention.steps.incidents_descriptions` y
+  `audit`). Las filas de auditoría escritas antes del cambio conservan su motivo; el piloto nunca se desplegó. El aviso
+  de privacidad aprobado no cambia y ninguna compuerta cambia de estado.
+
 ## finalizeProof rechaza la ubicación GPS de la foto (PROOF-LOCATION-REJECTED-2026-12-26) — 2026-12-26
 
 - Respuesta literal del project owner (X18, hecha y contestada el 2026-12-26 en el chat, con botones), registrada en

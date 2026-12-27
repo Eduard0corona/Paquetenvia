@@ -260,15 +260,84 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
     }
 
     [PostgreSqlContractFact]
+    public async Task Resolution_reasons_are_erased_with_the_description_and_named_in_the_audit_only_when_held()
+    {
+        // INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26: the reason is erased by the same statement as the description,
+        // and the audit names it only for the orders whose erased incidents held one.
+        await using var scenario = await OrderAsync();
+        var orders = await CloneOrdersAsync(scenario, 2);
+        var withBoth = await InsertIncidentAsync(scenario, scenario.OrderId, "RESOLVED", AsOf.AddDays(-91), withReason: true);
+        var preChange = await InsertIncidentAsync(scenario, scenario.OrderId, "REJECTED", AsOf.AddDays(-95));
+        var descriptionOnly = await InsertIncidentAsync(scenario, orders[0], "RESOLVED", AsOf.AddDays(-92));
+        var reasonOnly = await InsertIncidentAsync(
+            scenario, orders[1], "REJECTED", AsOf.AddDays(-93), withDescription: false, withReason: true);
+        var notDue = await InsertIncidentAsync(scenario, orders[1], "RESOLVED", AsOf.AddDays(-30), withReason: true);
+        var erasedIds = new[] { withBoth, preChange, descriptionOnly, reasonOnly };
+        var before = await IncidentRowsAsync(scenario.OrganizationId);
+        Assert.Equal((true, true), await ReasonAsync(withBoth));
+        Assert.Equal((false, false), await ReasonAsync(preChange));
+        Assert.Equal((false, false), await DescriptionAsync(reasonOnly));
+        await using var worker = CreateWorker();
+        var step = Step(worker);
+
+        var dry = await step.RunAsync(Request(scenario.OrganizationId, dryRun: true), CancellationToken.None);
+        Assert.Equal(new PrivacyRetentionCounts(4, 0, 0, 0), Counts(dry));
+        Assert.Equal(before, await IncidentRowsAsync(scenario.OrganizationId));
+        Assert.Equal(0L, await AuditCountAsync(scenario.OrganizationId));
+
+        var erased = await step.RunAsync(Request(scenario.OrganizationId), CancellationToken.None);
+        Assert.Equal(new PrivacyRetentionCounts(4, 0, 4, 0), Counts(erased));
+        foreach (var incident in erasedIds)
+        {
+            Assert.Equal((false, false), await DescriptionAsync(incident));
+            Assert.Equal((false, false), await ReasonAsync(incident));
+        }
+
+        Assert.Equal((true, true), await DescriptionAsync(notDue));
+        Assert.Equal((true, true), await ReasonAsync(notDue));
+
+        // Only the description, the reason and their keys changed.
+        Assert.Equal(Without(before, erasedIds), Without(await IncidentRowsAsync(scenario.OrganizationId), erasedIds));
+        Assert.Equal(Masked(before, erasedIds), Masked(await IncidentRowsAsync(scenario.OrganizationId), erasedIds));
+
+        var audits = (await AuditRowsAsync(scenario.OrganizationId)).ToDictionary(row => row.EntityId);
+        Assert.Equal(3, audits.Count);
+        foreach (var (order, codes, count) in new[]
+                 {
+                     (scenario.OrderId, new[] { "INCIDENT_DESCRIPTION", "INCIDENT_RESOLUTION_REASON" }, 2),
+                     (orders[0], new[] { "INCIDENT_DESCRIPTION" }, 1),
+                     (orders[1], new[] { "INCIDENT_RESOLUTION_REASON" }, 1),
+                 })
+        {
+            var audit = audits[order];
+            Assert.Equal(("order", (Guid?)null), (audit.EntityType, audit.ActorId));
+            using var payload = JsonDocument.Parse(audit.Payload);
+            Assert.Equal(codes, payload.RootElement.GetProperty("erased").EnumerateArray().Select(code => code.GetString()!));
+            Assert.Equal(count, payload.RootElement.GetProperty("incident_count").GetInt32());
+            Assert.Equal("INCIDENT_CLOSED", payload.RootElement.GetProperty("rule").GetString());
+            Assert.DoesNotContain("resolution_reason", audit.Payload, StringComparison.Ordinal);
+            Assert.DoesNotContain(AuditPayloadRedactor.Replacement, audit.Payload, StringComparison.Ordinal);
+        }
+
+        // A second run changes and audits nothing more.
+        var again = await step.RunAsync(Request(scenario.OrganizationId), CancellationToken.None);
+        Assert.Equal(new PrivacyRetentionCounts(0, 0, 0, 0), Counts(again));
+        Assert.Equal(3, (await AuditRowsAsync(scenario.OrganizationId)).Count);
+    }
+
+    [PostgreSqlContractFact]
     public async Task An_open_claim_or_an_open_or_investigating_incident_holds_the_erasure_until_it_ends()
     {
+        // The closed incidents also hold a resolution reason (INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26): a hold
+        // keeps it exactly as it keeps the description.
         await using var claim = await OrderAsync("CLAIM_OPEN");
-        var claimed = await InsertIncidentAsync(claim, claim.OrderId, "RESOLVED", AsOf.AddDays(-200));
+        var claimed = await InsertIncidentAsync(claim, claim.OrderId, "RESOLVED", AsOf.AddDays(-200), withReason: true);
         await using var open = await OrderAsync();
-        var openResolved = await InsertIncidentAsync(open, open.OrderId, "RESOLVED", AsOf.AddDays(-200));
+        var openResolved = await InsertIncidentAsync(open, open.OrderId, "RESOLVED", AsOf.AddDays(-200), withReason: true);
         var stillOpen = await InsertIncidentAsync(open, open.OrderId, "OPEN", null);
         await using var investigating = await OrderAsync();
-        var investigatingResolved = await InsertIncidentAsync(investigating, investigating.OrderId, "REJECTED", AsOf.AddDays(-200));
+        var investigatingResolved = await InsertIncidentAsync(
+            investigating, investigating.OrderId, "REJECTED", AsOf.AddDays(-200), withReason: true);
         var underInvestigation = await InsertIncidentAsync(investigating, investigating.OrderId, "INVESTIGATING", null);
         await using var worker = CreateWorker();
         var step = Step(worker);
@@ -285,6 +354,10 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.Equal((true, true), await DescriptionAsync(investigatingResolved));
         Assert.Equal((true, true), await DescriptionAsync(stillOpen));
         Assert.Equal((true, true), await DescriptionAsync(underInvestigation));
+        foreach (var heldReason in new[] { claimed, openResolved, investigatingResolved })
+        {
+            Assert.Equal((true, true), await ReasonAsync(heldReason));
+        }
 
         // The holds end: the claim is resolved and the open incidents are decided today. The erasure runs at the first
         // cycle after, adding no time; the incidents decided today are not due.
@@ -305,6 +378,10 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
         Assert.Equal((false, false), await DescriptionAsync(investigatingResolved));
         Assert.Equal((true, true), await DescriptionAsync(stillOpen));
         Assert.Equal((true, true), await DescriptionAsync(underInvestigation));
+        foreach (var releasedReason in new[] { claimed, openResolved, investigatingResolved })
+        {
+            Assert.Equal((false, false), await ReasonAsync(releasedReason));
+        }
     }
 
     [PostgreSqlContractFact]
@@ -489,13 +566,19 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
         return ids;
     }
 
-    /// <summary>An incident with a synthetic description ciphertext and key version, and the evidence INC-001 requires.</summary>
+    /// <summary>
+    /// An incident with a synthetic description ciphertext and key version (unless <paramref name="withDescription"/> is
+    /// false), a synthetic resolution reason and its key version when <paramref name="withReason"/> is true (a closed
+    /// incident only), and the evidence INC-001 requires.
+    /// </summary>
     private static async Task<Guid> InsertIncidentAsync(
         SyntheticOrderScenario scenario,
         Guid orderId,
         string status,
         DateTimeOffset? resolvedAt,
-        Guid? operatorOrganizationId = null)
+        Guid? operatorOrganizationId = null,
+        bool withDescription = true,
+        bool withReason = false)
     {
         var incidentId = Guid.NewGuid();
         var uploadId = Guid.NewGuid();
@@ -516,12 +599,15 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
             INSERT INTO incidents.incidents(
               id,order_id,owner_org_id,operator_org_id,incident_type,severity,status,custody_acquired,
               description_ciphertext,pii_key_version,reason_code,next_action,occurred_at,sla_due_at,created_by,created_at,
-              resolved_at)
+              resolved_at,resolution_reason_ciphertext,resolution_reason_pii_key_version)
             VALUES (
               @incident,@order,@org,@operator,'SYNTHETIC','LOW',@status,false,
-              decode('0a0b0c','hex'),'synthetic-v1','RECIPIENT_ABSENT','RESCHEDULED',
+              CASE WHEN @with_description THEN decode('0a0b0c','hex') END,
+              CASE WHEN @with_description THEN 'synthetic-v1' END,'RECIPIENT_ABSENT','RESCHEDULED',
               COALESCE(@resolved_at,clock_timestamp()) - interval '1 day',COALESCE(@resolved_at,clock_timestamp()) + interval '2 days',
-              @user,COALESCE(@resolved_at,clock_timestamp()) - interval '1 day',@resolved_at);
+              @user,COALESCE(@resolved_at,clock_timestamp()) - interval '1 day',@resolved_at,
+              CASE WHEN @with_reason THEN decode(repeat('0d',16),'hex') END,
+              CASE WHEN @with_reason THEN 'synthetic-reason-v1' END);
             INSERT INTO incidents.incident_evidence(
               id,incident_id,order_id,owner_org_id,operator_org_id,proof_id,created_by)
             VALUES (gen_random_uuid(),@incident,@order,@org,@operator,@proof,@user);
@@ -536,8 +622,23 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
             SyntheticOrderScenario.P("user", scenario.UserId),
             SyntheticOrderScenario.P("status", status),
             new NpgsqlParameter<Guid?>("operator", NpgsqlDbType.Uuid) { TypedValue = operatorOrganizationId },
-            new NpgsqlParameter<DateTimeOffset?>("resolved_at", NpgsqlDbType.TimestampTz) { TypedValue = resolvedAt });
+            new NpgsqlParameter<DateTimeOffset?>("resolved_at", NpgsqlDbType.TimestampTz) { TypedValue = resolvedAt },
+            new NpgsqlParameter<bool>("with_description", NpgsqlDbType.Boolean) { TypedValue = withDescription },
+            new NpgsqlParameter<bool>("with_reason", NpgsqlDbType.Boolean) { TypedValue = withReason });
         return incidentId;
+    }
+
+    private async Task<(bool Reason, bool Key)> ReasonAsync(Guid incidentId)
+    {
+        await using var command = fixture.AdminDataSource.CreateCommand(
+            """
+            SELECT resolution_reason_ciphertext IS NOT NULL, resolution_reason_pii_key_version IS NOT NULL
+            FROM incidents.incidents WHERE id=@id
+            """);
+        command.Parameters.AddWithValue("id", incidentId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        return (reader.GetBoolean(0), reader.GetBoolean(1));
     }
 
     private async Task<(bool Description, bool Key)> DescriptionAsync(Guid incidentId)
@@ -569,7 +670,7 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
     private static List<(Guid Id, string Row)> Without(List<(Guid Id, string Row)> rows, params Guid[] ids) =>
         rows.Where(row => !ids.Contains(row.Id)).ToList();
 
-    /// <summary>The rows of <paramref name="ids"/> without their description and key.</summary>
+    /// <summary>The rows of <paramref name="ids"/> without their description, resolution reason and keys.</summary>
     private static List<string> Masked(List<(Guid Id, string Row)> rows, params Guid[] ids) =>
         rows.Where(row => ids.Contains(row.Id))
             .Select(row =>
@@ -577,6 +678,8 @@ public sealed class PrivacyRetentionPostgreSqlContractTests(PostgreSqlContractFi
                 var document = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.Row)!;
                 document.Remove("description_ciphertext");
                 document.Remove("pii_key_version");
+                document.Remove("resolution_reason_ciphertext");
+                document.Remove("resolution_reason_pii_key_version");
                 return JsonSerializer.Serialize(document.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .ToDictionary(pair => pair.Key, pair => pair.Value));
             })

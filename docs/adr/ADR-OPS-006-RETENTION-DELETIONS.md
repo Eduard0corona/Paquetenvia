@@ -93,8 +93,38 @@ Restricciones que la solución debe respetar:
        solo admite "con datos" o "borrada".
    - **Huella de la cotización (90 días).** `pricing.quotes.input_hash` se reemplaza por un valor fijo cuando las dos
      ubicaciones de su cotización ya se borraron. Nada la lee después de crear la cotización.
-   - **Descripción de incidentes (90 días después de `resolved_at`).** `description_ciphertext` y su llave quedan en
-     `NULL`. Las columnas ya aceptan `NULL`.
+   - **Descripción y motivo de resolución de incidentes (90 días después de `resolved_at`).** `description_ciphertext`
+     y su llave quedan en `NULL`. Las columnas ya aceptan `NULL`.
+     - Desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22), el mismo paso y la misma sentencia también dejan en
+       `NULL` `resolution_reason_ciphertext` y `resolution_reason_pii_key_version`: el motivo que se escribe al resolver
+       o rechazar la incidencia, cifrado con ADP-001 (carril Incidents `20261226000400_AddIncidentResolutionReason`).
+     - La fila de auditoría nombra `INCIDENT_DESCRIPTION` si alguna incidencia borrada de la orden aún tenía
+       descripción e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo (un reporte del repartidor puede no tener
+       descripción).
+     - **Rollback desde X22: solo hacia adelante.** La migración `20261226000400_AddIncidentResolutionReason` se queda.
+       Una vez desplegado X22, ninguna versión anterior a X22 puede atender `resolveIncident` ni correr el job de
+       retención:
+       - la API anterior vuelve a escribir el motivo en claro en la auditoría, que es de solo inserción, así que ese
+         motivo ya no se podría borrar;
+       - el Worker anterior no borra `resolution_reason_ciphertext` ni su llave, así que los motivos pasarían su plazo.
+       - Lo mismo vale durante un despliegue con versiones mezcladas: ninguna revisión anterior a X22 recibe tráfico ni
+         corre el job (el runbook del piloto, §6.3, dice cómo se comprueba).
+       - Si hay que retroceder por disponibilidad, se usa una versión compatible con X22. Si no hay ninguna, se bloquean
+         la resolución y el rechazo de incidencias hasta tenerla, y el job de retención se deja apagado en vez de
+         correrlo con un Worker anterior (no correr solo retrasa el borrado). Nunca se guarda el motivo en claro, ni se
+         borra antes de plazo, ni se salta una retención (hold) para hacer posible un rollback.
+       - El Down del esquema solo procede si ninguna incidencia guarda un motivo; el propio Down lo exige
+         (`INC_RESOLUTION_REASON_DOWNGRADE_BLOCKED_DATA_PRESENT`).
+       - Primera adopción (runbook del piloto, §6.3):
+         - (A) Piloto vacío, el caso de hoy porque nunca se ha desplegado: X22 desde la primera revisión, y solo se
+           comprueba el SHA destino.
+         - (B) Entorno que ya sirve una revisión anterior a X22: se detienen los escritores, se revisan todas las
+           revisiones de la API y el Worker, y se despliega la migración con una API y un Worker certificados por
+           digest. Se reabre solo con ambos sanos y sin escritor anterior. Si falla, se queda cerrado sin reactivar la
+           versión anterior.
+         - El flujo de despliegue actual reactiva una última revisión detenida antes de la etapa 4, así que (B) necesita
+           antes un cambio en ese flujo.
+         - Una vez adoptado X22, la comprobación del SHA que sirve rige cada despliegue o rollback.
    - **Fotos (330 días).** Se borra cada objeto de las pruebas de la orden: `object_key`, solo bajo
      `proofs/{dueña}/{orden}/`, y cualquier resto bajo `quarantine/{dueña}/{orden}/`.
      - La fila de `custody.proofs` no cambia. Cada borrado queda una vez en la tabla nueva de solo inserción
@@ -171,8 +201,11 @@ Restricciones que la solución debe respetar:
 - **`custody.proofs.captured_point` (corregido).** Desde PROOF-LOCATION-REJECTED-2026-12-26 (X18), la API rechaza `lat`
   y `lng` al finalizar una foto con 409 `INVALID_REQUEST` y la columna queda siempre vacía, así que ninguna coordenada
   llega a esa fila de solo inserción. La app del repartidor nunca las envió.
-- **Texto libre.** `resolution_reason` en la auditoría de incidentes, el motivo de `order_events` y
-  `orders.package_items.description` pueden contener nombres; el filtro actúa por nombre de campo.
+- **Texto libre.** El motivo de `order_events` y `orders.package_items.description` pueden contener nombres; el filtro
+  actúa por nombre de campo. El motivo de resolución de incidentes ya no va a la auditoría (corregido): desde
+  INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22) se guarda cifrado en la incidencia y se borra con la descripción.
+  Las filas de auditoría escritas antes conservan su motivo; el piloto no se había desplegado, así que solo pueden ser
+  datos sintéticos o de desarrollo.
 - **Proveedores.** La retención de Twilio, Meta y Google no cambia aquí.
 
 ## Despliegue y rollback
@@ -189,6 +222,8 @@ Restricciones que la solución debe respetar:
   `paqueteria_retention_executor NOLOGIN BYPASSRLS` con `SET` para el rol de despliegue antes de que corra el lane
   Organizations. Es lo mismo que con el ejecutor del cierre automático. Sin eso, el puente E-002 se detiene con
   `E002_EFFECTIVE_ROLE_CAPABILITY_MISSING` antes de escribir nada.
+- Rollback de código una vez desplegado X22: solo hacia adelante, con una versión compatible con X22 (ver el paso de
+  incidentes en «Decisión»).
 - Rollback operativo: `PrivacyRetention:Enabled=false` y reiniciar el Worker. Para que la base deje de exponer el
   descubrimiento: `REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) FROM
   paqueteria_worker;`. Lo borrado queda borrado.

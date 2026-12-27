@@ -17,7 +17,7 @@ días (`upcoming_14d`) y, si el job no está en modo conteo, borra lo que cumpli
 
 | Paso | Regla | Plazo | Qué borra |
 | --- | --- | --- | --- |
-| `incidents_descriptions` (orden 10) | `INCIDENT_CLOSED` | 90 días desde `resolved_at` | `description_ciphertext` y `pii_key_version` de las incidencias `RESOLVED`/`REJECTED` |
+| `incidents_descriptions` (orden 10) | `INCIDENT_CLOSED` | 90 días desde `resolved_at` | `description_ciphertext` y `pii_key_version` de las incidencias `RESOLVED`/`REJECTED` y, desde INCIDENT-RESOLUTION-REASON-ERASABLE-2026-12-26 (X22), `resolution_reason_ciphertext` y `resolution_reason_pii_key_version` |
 | `locations_contacts` (orden 20) | `SHIPMENT_ENDED`, `NO_ACTIVITY`, `UNUSED_QUOTE`, `UNREFERENCED_LOCATION` | 90 días desde el reloj de contacto de cada orden, el `created_at` de una cotización sin orden o el de una ubicación sin referencias | dirección, nombre, teléfono, correo, copias del aviso y versiones de llave de la ubicación |
 | `pricing_quote_fingerprints` (orden 30) | la del registro de la cotización | cuando sus dos ubicaciones ya están borradas | `pricing.quotes.input_hash` (32 bytes en cero) |
 | `custody_proof_objects` (orden 40) | `SHIPMENT_ENDED`, `NO_ACTIVITY` | 330 días desde el reloj de fotos de la orden | los objetos guardados de sus evidencias y cualquier otro objeto bajo los dos prefijos de la orden; la fila de la evidencia queda |
@@ -47,11 +47,15 @@ reloj de contacto avanza con ella.
 4. Paso `incidents_descriptions`, por lote de órdenes (`BatchSize`, hasta `MaxBatchesPerOrganization`):
    - elige las órdenes de la organización con alguna incidencia vencida;
    - toma `FOR SHARE` sobre esas órdenes en su propia sentencia (abrir una incidencia también la toma);
-   - pone en `NULL` la descripción y su versión de llave, revisando de nuevo el plazo y las retenciones;
+   - pone en `NULL` la descripción, el motivo de resolución y sus dos versiones de llave en una sola sentencia,
+     revisando de nuevo el plazo y las retenciones; el `RETURNING old` de PostgreSQL 18 dice, por incidencia, si aún
+     tenía descripción y si tenía motivo, sin leer ningún valor;
    - escribe una fila de auditoría por orden en la misma transacción: acción
      `privacy.retention.incident_descriptions_erased`, entidad `order`, sin actor, con `decision`, `decision_date`,
-     `rule`, `term_days`, `clock_at` (la `resolved_at` más reciente del lote), `erased: ["INCIDENT_DESCRIPTION"]` e
-     `incident_count`. Sin datos personales.
+     `rule`, `term_days`, `clock_at` (la `resolved_at` más reciente del lote), `erased` e `incident_count`. `erased`
+     lleva `INCIDENT_DESCRIPTION` si alguna incidencia borrada de la orden aún tenía descripción (un reporte del
+     repartidor puede no tenerla) e `INCIDENT_RESOLUTION_REASON` si alguna tenía motivo (una incidencia cerrada antes de
+     X22 no lo tiene). Sin datos personales.
 5. Paso `locations_contacts`, por lote de ubicaciones de la organización (`BatchSize`):
    - una ubicación sin borrar vence cuando todos los registros que la usan (sus órdenes, contando las ubicaciones de la
      cotización de cada orden, y las cotizaciones que nunca fueron orden) vencieron y ninguno está retenido, o cuando
