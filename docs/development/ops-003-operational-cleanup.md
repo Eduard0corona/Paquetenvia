@@ -122,12 +122,54 @@ Fuera de alcance (comentarios del revisor en #410 y #411): no cambia el algoritm
 sería un contrato versionado aparte, compatible con las llaves ya guardadas. Tampoco cambian el piso de 72 h ni la vida
 de las llaves.
 
-El aviso cuando la purga deja de correr sigue pendiente. La única forma sin costo sería sumarlo a la alerta de X30
-(`sqr-pv-pilot-privacy-retention`). Pero esa regla es stateful: mientras está disparada por una causa, otra no manda
-correo nuevo. Además, el runbook la quita o la deshabilita cuando se apaga `privacy.retention`. Una regla propia cuesta
-0.55 USD al mes, y X32 pide preguntarlo antes. Mientras tanto, la purga solo se ve en el libro de OBS-002 (*Worker job
-outcomes (24 h)*, job `operations.cleanup.idempotency-keys`). La alerta `sqr-pv-pilot-job-failure` también avisa de un
-ciclo fallido, pero en modo conteo puede estar ya disparada por `DRY_RUN_RECORDS_DUE`.
+### Alerta `sqr-pv-pilot-idempotency-purge`: la purga no terminó bien ningún ciclo en 1 hora (X33)
+
+Respuesta del owner X33: "Regla propia, 0.55 USD al mes (Recommended)" (`IDEMPOTENCY-PURGE-ALARM-2026-12-27`). Es la
+séptima alerta de OBS-002 del piloto y llega al mismo correo. Azure la revisa cada 15 minutos sobre la última hora, y
+manda un correo al dispararse y otro al resolverse. Se dispara si en esa hora no llegó ninguna línea 4602 del job
+`operations.cleanup.idempotency-keys` con `success`.
+
+Es una regla propia por dos razones. La alerta de fallas (`sqr-pv-pilot-job-failure`) puede estar ya disparada en modo
+conteo por `DRY_RUN_RECORDS_DUE`. Y la de X30 (`sqr-pv-pilot-privacy-retention`) se queda disparada mientras los ciclos
+terminan topados después de pasar a borrado real, y se quita o se deshabilita cuando se apaga `privacy.retention`. Una
+regla stateful ya disparada no manda correo por otra causa. Ni la regla de X30 ni la forma de apagar
+`privacy.retention` cambian. La guarda P21 exige esta regla, su ventana de 1 hora y su condición mientras el Worker
+corre la purga, y la rechaza si la purga está apagada.
+
+En el correo, abre la alerta y entra a *View query results*. El resultado es una fila con dos columnas: `Cycles`
+cuenta las líneas 4602 de la purga que llegaron en la hora, y `Successes`, las que dicen `success`.
+
+| `Cycles` | `Successes` | Qué pasó | Qué hacer |
+| --- | --- | --- | --- |
+| 0 | 0 | No llegó ninguna línea de ciclo en 1 hora. Por sí solo no prueba que la purga se detuvo: puede que sus líneas no lleguen al workspace. | Revisa que el Worker esté sano (suele llegar también `sqr-pv-pilot-readiness`) y que lleguen sus otras líneas (si no, se disparan también otras alertas, como `sqr-pv-pilot-outbox-lag`). Si el Worker está sano y la purga sigue sin ciclos, pásale la hora del último ciclo a quien mantiene el sistema. |
+| mayor que 0 | 0 | Todos los ciclos fallaron. | Con la consulta de abajo, mira el `ErrorClass` de la línea del job. Un bloqueo de fila agota los 30 s del lote; un fallo de permisos o de la función se repite. Si se repite, pásale el `ErrorClass` a quien mantiene el sistema. |
+
+La consulta, más recientes primero. Muestra las líneas 4602 de la purga y la línea del propio job, que solo se
+escribe cuando borró filas, terminó topada o falló. Las dos líneas de un mismo ciclo comparten `TraceId`.
+
+```kusto
+ContainerAppConsoleLogs_CL
+| where TimeGenerated > ago(24h)
+| where ContainerAppName_s == "ca-pv-pilot-worker"
+| where Log_s has "operations.cleanup.idempotency-keys" or Log_s has "idempotency_keys"
+| extend e = parse_json(Log_s)
+| extend EventId = toint(e.EventId), Job = tostring(e.State.Job), Outcome = tostring(e.State.Outcome),
+    Rows = tolong(e.State.Rows), ErrorClass = tostring(e.State.ErrorClass), TraceId = tostring(e.State.TraceId)
+| project TimeGenerated, EventId, Job, Outcome, Rows, ErrorClass, TraceId
+| order by TimeGenerated desc
+```
+
+Lo que la alerta no dice:
+
+- **Que se resuelva no prueba que no quede rezago.** Un ciclo `success` puede terminar topado (`capped` en la línea del
+  job) y dejar el resto para el siguiente. Hay rezago mientras los ciclos sigan topados. No queda nada elegible cuando
+  un ciclo termina `drained` o cuando su línea 4602 dice `success` y no hay línea del job con el mismo `TraceId` (no
+  encontró nada que borrar).
+- **Un ciclo fallido pudo borrar.** Los lotes que confirmó antes de fallar quedan borrados, aunque el ciclo reporta 0
+  filas. Los conteos se quedan cortos, nunca se cuentan dos veces.
+- **No es un aviso de plazo.** Avisa que la purga no termina bien, no cuánto tiempo lleva una fila elegible.
+- La consulta de la alerta solo se revisó fuera de Azure (sintaxis y tipos). Falta un ensayo en el piloto de la
+  consulta, el correo y esta guía.
 
 ## Rechazo en el servidor
 

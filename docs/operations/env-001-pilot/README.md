@@ -102,7 +102,7 @@ Otherwise the deploy job stops before logging in to Azure.
 | PostgreSQL | the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>` (§6.4): 18, Burstable B1ms, 32 GB with auto-grow, 14-day PITR backups, `require_secure_transport=ON`, `azure.extensions=POSTGIS,PGCRYPTO`, `password_encryption=SCRAM-SHA-256` |
 | Container Apps environment | `cae-pv-pilot-<suffix>` |
 | Apps / jobs | `ca-pv-pilot-{api,worker,web}`, `job-pv-pilot-{migrate,logins,verify,mdm}` |
-| Alerts (OBS-002, §10) | `sqr-pv-pilot-{outbox-lag,outbox-dead,job-failure,privacy-retention,readiness,api-5xx}`, action group `ag-pv-pilot-ops` (e-mail only), workbook *Paquetenvia pilot operations (OBS-002)* |
+| Alerts (OBS-002, §10) | `sqr-pv-pilot-{outbox-lag,outbox-dead,job-failure,privacy-retention,idempotency-purge,readiness,api-5xx}`, action group `ag-pv-pilot-ops` (e-mail only), workbook *Paquetenvia pilot operations (OBS-002)* |
 | PostgreSQL connection alerts (SCL-007, §10.2) | `mar-pv-pilot-pg-connections-{warning,critical}` (metric alerts on the server named by `PILOT_POSTGRES_SERVER_NAME`, by default `pg-pv-pilot-<suffix>`, same action group) |
 | PostgreSQL resource alerts (SCL-007, §10.3) | `mar-pv-pilot-pg-{cpu,memory,storage,cpu-credits}-warning` (metric alerts on the same server, `PILOT_POSTGRES_SERVER_NAME`, same action group) |
 
@@ -523,12 +523,16 @@ runtime setting `PAQUETERIA_PRIVACY_NOTICE_URL`, read on every request, so chang
   `PROCESSED`/`DEAD` rows through the maintenance functions. The contract retention defaults are kept:
   business 7 d / 30 d, location 1 d / 7 d.
 - **OPS-003 operational cleanup:**
-  - Idempotency keys: `Enabled=true`, `DryRun=false`, with the fixed 72 h floor.
+  - Idempotency keys: `Enabled=true`, `DryRun=false`, with the fixed 72 h floor. If no purge cycle succeeds in an
+    hour, `sqr-pv-pilot-idempotency-purge` fires (§10, IDEMPOTENCY-PURGE-ALARM-2026-12-27).
   - Expired proof upload sessions and revoked/expired BFF sessions: `Enabled=true`.
 
 These are platform-managed. `apps.settings.json` cannot override them, and guard P19 rejects any
 retention or batch override, so the contract defaults hold. To pause a job, set its `Enabled` to
-`false` in `apps.bicep` and redeploy. The ops-003/ops-004 runbooks describe dry-run measurement.
+`false` in `apps.bicep` and redeploy; pausing the idempotency purge also changes P19 and removes
+`sqr-pv-pilot-idempotency-purge` from `observability.bicep` in the same change (P21). The ops-003/ops-004 runbooks
+describe dry-run measurement; `docs/development/ops-003-operational-cleanup.md` says what to do when the purge alert
+fires.
 
 **Privacy retention in count-only mode (RETENTION-DELETIONS-2026-12-26, AI-08 OPS-006 part E, X9).** The Worker sets
 `PrivacyRetention__Enabled=true` and `PrivacyRetention__DryRun=true` and nothing else under `PrivacyRetention__`, so the
@@ -570,19 +574,21 @@ hours a month. Sized for 50–100 real deliveries.
 | Private DNS zone | 0.50 per zone | 0.50 |
 | VNet, route, managed certificate, budget | free | 0.00 |
 | **Subtotal before OBS-002** | | **≈ 98 typical, ≈ 108 if the log cap is hit every day** |
-| Log search alerts (OBS-002, §10) | 6 rules at 15 min (0.55 each), Retail Prices API 2026-09-28; e-mails and workbook free; the extra ~0.3–0.45 GB/month of logs fits the 5 GB free tier | 3.30 |
+| Log search alerts (OBS-002, §10) | 7 rules at 15 min (0.55 each), Retail Prices API 2026-09-28; e-mails and workbook free; the extra ~0.3–0.45 GB/month of logs fits the 5 GB free tier | 3.85 |
 | PostgreSQL metric alerts (SCL-007, §10.2 and §10.3) | 6 time series on the server (2 connection alerts and 4 resource alerts), inside the 10 free per resource, otherwise about 0.10 USD per series per month, whatever the frequency ([pricing](https://azure.microsoft.com/en-us/pricing/details/monitor/)) | 0 – 0.60 |
 | Application Insights (OBS-003, §10) | workspace-based on the same workspace and inside the same 0.3 GB/day cap; component free; with the export on, about 1–2 GB/month of traces (10 %) and metrics; 0 while `TelemetryExport__Enabled='false'` | 0 – 5 (inside the Log Analytics row's worst case) |
-| **Total** | | **≈ 101 typical, ≈ 111 if the log cap is hit every day** |
+| **Total** | | **≈ 102 typical, ≈ 112 if the log cap is hit every day** |
 
 **This design sits at the budget line and does not fit ~100 USD with margin.** The owner accepted this
 sizing (PILOT-BUDGET-ACCEPT-98-108, 2026-09-28) without applying any lever. OBS-002 adds about
 2.75 USD per month on top of that accepted range, with every alert evaluated every 15 minutes; the
 owner accepted it on 2026-10-02 (OBS-002-ALERTS-15MIN-COST-2026-10-02, literal "Sí, revisar cada 15
 min"). The privacy retention rule (PRIVACY-RETENTION-ALARM-2026-12-27, literal "Agregar la alarma (Recommended)") adds
-0.55 USD, so the log alerts are 3.30 USD; the owner approved that cost on 2026-12-27 (X31, literal "Aprobar 0.55 USD al
-mes (Recommended)"), billed only once deployed. The rounded totals do not move, and P21 keeps every alert under 5 USD
-per month. The six SCL-007 PostgreSQL metric alerts are 6 of the 10 time series free per resource, so they usually add
+0.55 USD, so the log alerts were 3.30 USD; the owner approved that cost on 2026-12-27 (X31, literal "Aprobar 0.55 USD al
+mes (Recommended)"), billed only once deployed. The idempotency purge rule (IDEMPOTENCY-PURGE-ALARM-2026-12-27, literal
+"Regla propia, 0.55 USD al mes (Recommended)", X33 the same day) adds another 0.55 USD, billed only once deployed: the
+log alerts are 3.85 USD, the rounded totals move from about 101 and 111 to about 102 and 112 USD, and P21 keeps every
+alert under 5 USD per month (at most 4.45 with the metric alerts). The six SCL-007 PostgreSQL metric alerts are 6 of the 10 time series free per resource, so they usually add
 nothing and at most 0.60 USD per month: the two connection alerts (SCL-007-POSTGRES-CONNECTION-ALERT-2026-10-14,
 literal "Sí, 80 % y 95 % (Recommended)") and the four resource alerts (SCL-007-POSTGRES-RESOURCE-ALERTS-2026-10-20,
 literal "CPU, memoria y disco (Recommended)" and "Sí, agregarla (Recommended)"; the D2 option counted "5 de las 10"
@@ -1197,7 +1203,9 @@ too, for example a temporary *Key Vault Secrets Officer* on the vault.
   lane, job, app or status counts that tripped it (§10). For `sqr-pv-pilot-privacy-retention`, `Cycles` 0 means no
   cycle line of the job reached the workspace in 3 hours (the job stopped, or its lines did not arrive), and
   `CappedCycles` above 0 means a cycle left records for the next one; both can hold at once. What to do is in
-  `borrados-automaticos-modo-conteo.md` §3.
+  `borrados-automaticos-modo-conteo.md` §3. For `sqr-pv-pilot-idempotency-purge`, `Cycles` 0 means no cycle line of the
+  OPS-003 purge reached the workspace in the hour, and `Cycles` above 0 with `Successes` 0 means every cycle failed; a
+  resolved alert does not prove there is no backlog. What to do is in `docs/development/ops-003-operational-cleanup.md`.
 - **PostgreSQL connections:** B1ms has `max_connections` 50, of which Azure reserves 15, so 35 are user
   connections. SCL-007 gives each process one pool per database role: the API's `paqueteria_app` pool (10) and its
   realtime dispatcher pool (`paqueteria_realtime`, 4), and the Worker's `paqueteria_worker` pool (10), 24 in all
@@ -1527,8 +1535,9 @@ script:
   - The Worker runs the OPS-003/OPS-004 cleanups with the contract values and `privacy.retention` enabled in
     count-only mode, with no other `PrivacyRetention__` setting and none on another workload (P19).
 - **Observability (P21, OBS-002):**
-  - exactly the six alert rules, every 5–15 minutes, costing at most 5 USD per month; the privacy retention rule
-    only while the Worker runs `privacy.retention`, over 3 hours, firing on no cycle or a capped one;
+  - exactly the seven alert rules, every 5–15 minutes, costing at most 5 USD per month; the privacy retention rule
+    only while the Worker runs `privacy.retention`, over 3 hours, firing on no cycle or a capped one; the idempotency
+    purge rule only while the Worker runs the OPS-003 purge, over 1 hour, firing on no successful cycle;
   - stateful rules on the pilot workspace;
   - one action group, e-mail only, bound to a parameter without a default;
   - queries read only the Container Apps log tables and the allowlisted event properties;
@@ -1786,6 +1795,7 @@ Details, event schema, thresholds and tests: `docs/development/obs-002-pilot-obs
   | `sqr-pv-pilot-outbox-dead` | any message was settled DEAD | 15 min |
   | `sqr-pv-pilot-job-failure` | retention or a scheduled job failed, or retention had no success for an hour | 15 min |
   | `sqr-pv-pilot-privacy-retention` | no cycle line of the `privacy.retention` job reached the logs in 3 hours, or one of its cycles ended capped | 15 min |
+  | `sqr-pv-pilot-idempotency-purge` | no cycle of the OPS-003 idempotency key purge succeeded in the last hour | 15 min |
   | `sqr-pv-pilot-readiness` | ≥ 3 probe failures, crash loops or restarts of one app in 15 min | 15 min |
   | `sqr-pv-pilot-api-5xx` | ≥ 5 API 5xx that are also ≥ 5 % of the responses in 15 min | 15 min |
 
@@ -1807,6 +1817,14 @@ Details, event schema, thresholds and tests: `docs/development/obs-002-pilot-obs
   4602 line says `success`); the rule reads it from the job's own cycle line, by logger category and outcome. In
   count-only mode no cycle caps. The rule exists only while the Worker runs the job (P21); the runbook says what to do
   when it fires.
+- **Idempotency key purge (OPS-003):** `sqr-pv-pilot-idempotency-purge` (IDEMPOTENCY-PURGE-ALARM-2026-12-27, owner
+  answers X32 and X33) fires when no 4602 line of `operations.cleanup.idempotency-keys` with outcome `success` reached
+  the workspace in the last hour. Three scopes keep an unkeyed SHA-256 of a request with typed text (a transition
+  reason, a resolution reason, an incident description) until the purge deletes them, once expired and older than 72
+  hours: about 72 hours and 15 minutes with a healthy job and enough capacity, which is the expected timing and not a
+  guaranteed maximum. Only a success counts, because a cycle that keeps failing deletes nothing after its failed batch
+  and `sqr-pv-pilot-job-failure` may already be fired in count-only mode. It is a rule of its own, apart from
+  `sqr-pv-pilot-privacy-retention`, which stays as it is. The rule exists only while the Worker runs the purge (P21).
 
 ### 10.1 Application Insights (OBS-003)
 

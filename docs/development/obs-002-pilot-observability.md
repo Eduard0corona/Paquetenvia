@@ -122,12 +122,13 @@ placeholder is still there (`env001_pilot_guards.py observability-check`).
 | `sqr-pv-pilot-outbox-dead` | any lane with `sum(Dead)` > 0 | 15 min / 15 min | 2 |
 | `sqr-pv-pilot-job-failure` | any 4004 or 4602 `failure`, or no successful 4004 retention lane result in the hour | 15 min / 1 h | 2 |
 | `sqr-pv-pilot-privacy-retention` | no 4602 line of job `privacy.retention` in the window (success or failure: a failed cycle already fires `sqr-pv-pilot-job-failure`), or any cycle line of that job with outcome `capped` | 15 min / 3 h | 2 |
+| `sqr-pv-pilot-idempotency-purge` | no 4602 line of job `operations.cleanup.idempotency-keys` with outcome `success` in the window (the result also counts every cycle, so `Cycles` 0 is absence and `Cycles` > 0 with `Successes` 0 is failing cycles) | 15 min / 1 h | 2 |
 | `sqr-pv-pilot-readiness` | per app (API, Worker, Web) ≥ 3 (`readinessEventThreshold`) `ProbeFailed`, crash/back-off, `ContainerTerminated` or `ReplicaUnhealthy` system events, or probe warnings | 15 min / 15 min | 1 |
 | `sqr-pv-pilot-api-5xx` | ≥ 5 (`http5xxMinimumCount`) 5xx responses that are also ≥ 5 % (`http5xxPercentThreshold`) of all responses | 15 min / 15 min | 2 |
 
 The KQL of every rule and workbook tile was parsed and type-checked offline with
 `Microsoft.Azure.Kusto.Language` against the `ContainerAppConsoleLogs_CL` / `ContainerAppSystemLogs_CL`
-columns (the privacy retention rule with version 12.4.1). That checks syntax and types only: it does not show that the
+columns (the privacy retention and idempotency purge rules with version 12.4.1). That checks syntax and types only: it does not show that the
 workspace receives the lines in that shape. `skipQueryValidation` is set because those tables appear only after the
 first container log.
 
@@ -168,6 +169,36 @@ with all their photos (`custody_proof_objects`).
 - **Cost.** 0.55 USD per month more. The owner approved it on 2026-12-27 (X31, «Aprobar 0.55 USD al mes
   (Recommended)»), as a rule of its own; it is billed only once deployed.
 
+### Idempotency purge rule (`IDEMPOTENCY-PURGE-ALARM-2026-12-27`)
+
+Owner answers X32, «Pruebas y aviso (Recommended)», and X33, «Regla propia, 0.55 USD al mes (Recommended)»: the pilot
+warns, through the same e-mail, when the OPS-003 idempotency key purge finishes no successful cycle in one hour. Three
+scopes keep an unkeyed SHA-256 of a request that includes typed text in `platform.idempotency_keys` (the ORD-002
+transition reason, the INC-001 resolution reason and the incident description). The purge deletes them once they have
+expired and are older than 72 hours. With a healthy job and enough capacity that is about 72 hours and 15 minutes after
+the request; it is the expected timing, not a guaranteed maximum (`ops-003-operational-cleanup.md`).
+
+- **Its own rule.** Not part of `sqr-pv-pilot-job-failure`, which in count-only mode may already be fired by
+  `DRY_RUN_RECORDS_DUE`. Not part of `sqr-pv-pilot-privacy-retention` either: that rule stays fired while privacy
+  cycles end capped right after the switch to real erasure, so a stateful rule already fired by one cause would send no
+  e-mail for the purge (and the reverse), and it is removed or disabled when `privacy.retention` stops. Neither the X30
+  rule nor how `privacy.retention` is stopped changes.
+- **What counts.** Only a `success` 4602 line of the purge. A cycle that keeps failing deletes nothing after its failed
+  batch, so it fires too. A cycle that finds nothing to delete writes only its 4602 line, which is why the rule reads
+  that line and no job line. `Cycles` counts every finished cycle: 0 means none reached the workspace, which on its own
+  does not prove the purge stopped (its lines may not have been ingested); more than 0 with `Successes` 0 means every
+  cycle failed.
+- **Window.** One hour is four 15-minute cycles, with margin for a cycle's duration (at most 10 batches of up to 30
+  seconds) and for ingestion delay, against the 72-hour floor. Still to verify in the pilot.
+- **What it is not.** Not proof that the purge drained: a `success` cycle may end capped and leave the rest for the next
+  one, and a resolved alert does not prove there is no backlog. A failed cycle may have deleted batches it committed
+  first, while it reports 0 rows. The runbook checks eligible counts for a backlog.
+- **While the purge is off.** The rule exists exactly while the Worker runs the purge: guard P21 requires it when
+  `OperationalCleanup__IdempotencyKeys__Enabled` is `true` on the Worker (pinned by P19) and refuses it otherwise.
+- **Fresh deployment.** As for the privacy retention rule, the first evaluation may come before the first 4602 line
+  reaches the workspace; the rule then fires once and resolves at the next evaluation.
+- **Cost.** 0.55 USD per month more, approved by the owner on 2026-12-27 (X33), billed only once deployed.
+
 ## Workbook
 
 `Paqueteria pilot operations (OBS-002)` (`Microsoft.Insights/workbooks`, free), on the pilot workspace:
@@ -185,17 +216,19 @@ costs, per rule and month, 0.55 USD at a 15-minute frequency, 1.10 USD at 10 min
 
 | Item | USD/month |
 | --- | --- |
-| 6 rules at 15 min (readiness included, OBS-002-ALERTS-15MIN-COST-2026-10-02; privacy retention, PRIVACY-RETENTION-ALARM-2026-12-27) | 3.30 |
+| 7 rules at 15 min (readiness included, OBS-002-ALERTS-15MIN-COST-2026-10-02; privacy retention, PRIVACY-RETENTION-ALARM-2026-12-27; idempotency purge, IDEMPOTENCY-PURGE-ALARM-2026-12-27) | 3.85 |
 | Action group e-mails (first 1,000 per month free) | 0.00 |
 | Workbook | 0.00 |
 | New log lines: about 10,000 short lines per day (4 lanes × 1,440 heartbeats, about 3,400 job cycles, at most 1,440 HTTP summaries), roughly 10–15 MB/day or 0.3–0.45 GB/month | 0.00 inside the 5 GB free tier; at most about 1.10 if the workspace is already past it |
-| **Added total** | **≈ 3.30 (typical)** |
+| **Added total** | **≈ 3.85 (typical)** |
 
-The pilot estimate moves from about 98 to about **101 USD typical**. At the log cap it moves from
-about 108 to about **111 USD**, because the 0.3 GB/day cap bounds the extra logs. Guard P21 fails if
-the rules, with the six SCL-007 metric alert series at 0.10 USD each, would cost more than 5 USD per month: the six log
-rules and the six series are at most 3.90 USD (3.35 before the privacy retention rule). The owner approved the 0.55
-USD of the privacy retention rule on 2026-12-27 (`PRIVACY-RETENTION-ALARM-2026-12-27`, X31, «Aprobar 0.55 USD al mes
+The pilot estimate moves from about 98 to about **102 USD typical**. At the log cap it moves from
+about 108 to about **112 USD**, because the 0.3 GB/day cap bounds the extra logs (about 101 and 111 with six rules). Guard P21 fails if
+the rules, with the six SCL-007 metric alert series at 0.10 USD each, would cost more than 5 USD per month: the seven
+log rules and the six series are at most 4.45 USD (3.35 before the privacy retention rule, 3.90 before the idempotency
+purge rule). The owner approved the 0.55 USD of the privacy retention rule on 2026-12-27
+(`PRIVACY-RETENTION-ALARM-2026-12-27`, X31, «Aprobar 0.55 USD al mes (Recommended)») and the 0.55 USD of the
+idempotency purge rule the same day (`IDEMPOTENCY-PURGE-ALARM-2026-12-27`, X33, «Regla propia, 0.55 USD al mes
 (Recommended)»).
 
 The owner accepted this extra cost on 2026-10-02 (`OBS-002-ALERTS-15MIN-COST-2026-10-02`, literal
@@ -227,6 +260,12 @@ per app in the window. The alert e-mail is still pending from the owner.
 - `tests/Paqueteria.UnitTests/Privacy/PrivacyRetentionAlertTests.cs` runs a capped `privacy.retention` cycle under the
   scheduler, formats it with the JSON console formatter behind the OBS-003 logger factory, and checks the category,
   event ids, outcomes and job name the privacy retention rule matches.
+- `tests/Paqueteria.UnitTests/Custody/IdempotencyPurgeAlertTests.cs` runs the real purge job under the scheduler, a
+  cycle that finds nothing and one that fails, formats them the same way, and checks the event id, job name and
+  outcomes the idempotency purge rule matches, that the quiet cycle writes only its 4602 line, and what the query counts.
+- `tests/Paqueteria.ContractTests/PostgreSql/OperationalCleanupReasonFingerprintPostgreSqlContractTests.cs` (X32)
+  proves in PostgreSQL that the purge deletes the expired rows that hold those fingerprints and that the scheduler
+  writes the 4602 line the rule reads.
 - `tools/azr-001/test_env001_pilot_guards.py`:
   - `observability-check` (the placeholder blocks deployment; the file allows one e-mail address and
     the documented thresholds only);
@@ -236,7 +275,10 @@ per app in the window. The alert e-mail is still pending from the owner.
     a stateless rule, or a workflow that skips the parameter check;
   - P21 fails closed when the privacy retention rule changes its 3-hour window, another job, the logger category, the
     capped outcome or either condition, when it is missing while the Worker runs the job, or when it stays after the
-    job is paused.
+    job is paused;
+  - P21 fails closed when the idempotency purge rule changes its 1-hour window, reads another app or job, counts
+    failures or any cycle as successes, fires only when cycles ran, is missing while the Worker runs the purge, or
+    stays after the purge is paused.
 
 ## Verified here vs. pending
 
