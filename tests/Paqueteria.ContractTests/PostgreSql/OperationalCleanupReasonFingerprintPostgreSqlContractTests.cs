@@ -30,7 +30,8 @@ namespace Paqueteria.ContractTests.PostgreSql;
 /// carry a typed reason, the ORD-002 transition (<c>transitionOrder</c>) and the INC-001 incident rows
 /// (<c>openIncident</c> with its description and <c>resolveIncident</c> with its reason), once they have expired and are
 /// older than the fixed 72-hour floor, and keeps every other row, also when the backlog is larger than one cycle, after a
-/// cycle that failed part way, after a Worker restart and after a restore brought purged rows back.
+/// cycle that failed part way, after a Worker restart and after purged rows came back as a restore would bring them
+/// (re-inserted inside the database; this is not an Azure point-in-time restore).
 /// <para>
 /// Every row is written by the real ORD-002 and INC-001 services with a fixed clock in the past and the real
 /// idempotency lifetimes; larger backlogs are copies of those rows made inside the database. Every purge goes through
@@ -196,7 +197,8 @@ public sealed class OperationalCleanupReasonFingerprintPostgreSqlContractTests(P
         var kept = await KeptStateAsync(keptInside.Scenario, keptLongLived.Scenario, keptRecent);
         var options = PilotOptions(batchSize: 2, maxBatchesPerCycle: 10);
 
-        // A restore is simulated with the eligible rows copied, inside the database, to a session-local table.
+        // A restore is simulated, not performed: the eligible rows are copied, inside the database, to a session-local
+        // table and re-inserted in step 4. No Azure point-in-time restore runs here.
         await using var backup = await OpenAdminSessionAsync();
         await ExecuteAsync(
             backup,
@@ -265,7 +267,7 @@ public sealed class OperationalCleanupReasonFingerprintPostgreSqlContractTests(P
         Assert.Equal(0, await CountEligibleAsync(eligibleScenarios));
         await AssertKeptAsync(kept, keptInside.Scenario, keptLongLived.Scenario, keptRecent);
 
-        // 4. A restore brings the eleven purged rows back. The purge keeps no watermark, so the next cycle finds and
+        // 4. The eleven purged rows come back, as after a restore (re-inserted). The purge keeps no watermark, so the next cycle finds and
         //    deletes all of them again, and the kept rows are still untouched.
         Assert.Equal(11, await ExecuteAsync(backup, "INSERT INTO platform.idempotency_keys SELECT * FROM x32_backup;"));
         Assert.Equal(11, await CountEligibleAsync(eligibleScenarios));

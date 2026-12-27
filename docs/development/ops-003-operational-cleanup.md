@@ -112,7 +112,7 @@ Las pruebas solo leen conteos agregados: nunca imprimen ni registran huellas, mo
 | falla inyectada después de dos lotes confirmados | esos lotes quedan borrados; nada más cambia |
 | lote que falla dentro de PostgreSQL (fila bloqueada, tiempo agotado) | el lote se revierte completo; el anterior queda |
 | reinicio (job, gateway y pool nuevos) | el ciclo siguiente borra exactamente lo que faltaba |
-| restauración de las filas purgadas | la función no guarda marca de avance; el ciclo siguiente las borra otra vez |
+| filas purgadas que vuelven, como tras una restauración (se reinsertan; no es un PITR de Azure) | la función no guarda marca de avance; el ciclo siguiente las borra otra vez |
 | scheduler real | cada ciclo escribe 4602 con `Job=operations.cleanup.idempotency-keys`; tras un ciclo fallido, el siguiente termina |
 
 Límite conocido: un ciclo que falla después de confirmar lotes registra 0 filas en `operations.cleanup.rows` y no
@@ -122,7 +122,12 @@ Fuera de alcance (comentarios del revisor en #410 y #411): no cambia el algoritm
 sería un contrato versionado aparte, compatible con las llaves ya guardadas. Tampoco cambian el piso de 72 h ni la vida
 de las llaves.
 
-El aviso cuando la purga deja de correr se construye sobre las alertas de OBS-002 en un paso posterior de este cambio.
+El aviso cuando la purga deja de correr sigue pendiente. La única forma sin costo sería sumarlo a la alerta de X30
+(`sqr-pv-pilot-privacy-retention`). Pero esa regla es stateful: mientras está disparada por una causa, otra no manda
+correo nuevo. Además, el runbook la quita o la deshabilita cuando se apaga `privacy.retention`. Una regla propia cuesta
+0.55 USD al mes, y X32 pide preguntarlo antes. Mientras tanto, la purga solo se ve en el libro de OBS-002 (*Worker job
+outcomes (24 h)*, job `operations.cleanup.idempotency-keys`). La alerta `sqr-pv-pilot-job-failure` también avisa de un
+ciclo fallido, pero en modo conteo puede estar ya disparada por `DRY_RUN_RECORDS_DUE`.
 
 ## Rechazo en el servidor
 
