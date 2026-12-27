@@ -181,6 +181,8 @@ La transacción usa `paqueteria_app`, RLS forzada y el owner tenant seleccionado
 
 `Disabled` continúa como default fail-closed. `PostgreSql` exige `ClaimWindowHours` entre 1 y 720 y metadata entre 256 y 16384 bytes. No se agregan paquetes ni dependencias.
 
+En el piloto, `deploy/azure/pilot/apps.bicep` fija `Orders__IdempotencyLifetimeMinutes=1440` en la API y el Worker, y las guardas P17 y P19 rechazan otro valor (X34, `ORDER-KEY-LIFETIME-PILOT-2026-12-27`; ver `ops-003-operational-cleanup.md`).
+
 ## Validación
 
 ```powershell

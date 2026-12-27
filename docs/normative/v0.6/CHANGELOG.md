@@ -1,5 +1,28 @@
 # Changelog
 
+## Vida de las llaves de cambios de estado fija en 24 horas en el piloto (ORDER-KEY-LIFETIME-PILOT-2026-12-27) — 2026-12-27
+
+- Respuesta literal del project owner (X34, hecha y contestada el 2026-12-27 con AskUserQuestion), registrada en
+  `decision-log.md` con el encabezado y el contexto de la sección X34-X35 y el bloque de X34: «Fijarla en 24 horas
+  (Recommended)». X35 es un cambio aparte, solo de pruebas, y no forma parte de esta decisión. Tipo
+  `Operations decision`, en AI-08 OPS-003.
+- `deploy/azure/pilot/apps.bicep` fija `Orders__IdempotencyLifetimeMinutes=1440` en la API (cambios de estado,
+  creación de órdenes e importación CSV) y en el Worker (el cierre automático), las dos apps que leen el ajuste. Es el
+  valor por defecto del código, así que el comportamiento no cambia; se escribe explícito para que tampoco lo cambie un
+  `appsettings.json` distinto dentro de la imagen.
+- La guarda P19 exige exactamente `1440`, escrito exactamente así, en las dos apps, y rechaza otro valor, que falte, un
+  valor calculado, otra forma del nombre (otras mayúsculas o `:`) y el ajuste en otra carga de trabajo. La guarda P17 lo
+  trata como ajuste de la plataforma: `apps.settings.json` no lo puede poner. El despliegue del piloto corre `check` y
+  `settings-check` antes de tocar Azure, así que se rechaza si alguien cambia ese valor.
+- Con 24 horas la llave de ORD-002 vence antes del piso de 72 horas de la purga de OPS-003. En el piloto, con una purga
+  sana, la huella del motivo escrito se borra unas 72 horas y 15 minutos después de la solicitud. Sigue siendo el
+  tiempo esperado, no un máximo garantizado. Las llaves de INC-001 siguen con sus 24 horas fijas.
+- AI-24 `operational_cleanup` y AI-08 OPS-003 suman la decisión, la fijación del piloto, un criterio y su prueba
+  requerida.
+- No cambian el valor por defecto (1440) ni el rango (1 a 10080) del código, ni código de la aplicación, recursos de
+  Azure, costo, alertas, el piso de 72 horas, el algoritmo de la huella, tablas, roles, permisos ni migraciones. Ninguna
+  compuerta cambia de estado.
+
 ## Purga de llaves de idempotencia: pruebas en PostgreSQL y alarma propia del piloto (IDEMPOTENCY-PURGE-ALARM-2026-12-27) — 2026-12-27
 
 - Respuestas literales del project owner (X32 y X33, hechas y contestadas el 2026-12-27 con AskUserQuestion),
