@@ -127,26 +127,37 @@ placeholder is still there (`env001_pilot_guards.py observability-check`).
 
 The KQL of every rule and workbook tile was parsed and type-checked offline with
 `Microsoft.Azure.Kusto.Language` against the `ContainerAppConsoleLogs_CL` / `ContainerAppSystemLogs_CL`
-columns (the privacy retention rule with version 12.4.1). `skipQueryValidation` is set because those tables appear only
-after the first container log.
+columns (the privacy retention rule with version 12.4.1). That checks syntax and types only: it does not show that the
+workspace receives the lines in that shape. `skipQueryValidation` is set because those tables appear only after the
+first container log.
 
 ### Privacy retention rule (`PRIVACY-RETENTION-ALARM-2026-12-27`)
 
 Owner answer X30, «Agregar la alarma (Recommended)»: the pilot warns, through the same e-mail, when the automatic
 erasure finishes no cycle in 3 hours or a cycle ends capped, before count-only mode is switched off. Before it, nothing
 warned when `privacy.retention` stopped running (the job-failure rule watches failed cycles and OPS-004 only) or when a
-cycle left records past its cap (10 batches of 200, 20 orders for photos, per organization and step each hour), so data
-could outlive the 90 days unnoticed.
+cycle left records past its cap, so data could outlive the 90 days unnoticed. The cap is 10 batches per organization
+and step each hour. A batch is 200 locations (`locations_contacts`), 200 quotes (`pricing_quote_fingerprints`), 200
+orders with all their due incidents or reasons (`incidents_descriptions`, `orders_transition_reasons`), or 20 orders
+with all their photos (`custody_proof_objects`).
 
 - **Its own rule, not part of `sqr-pv-pilot-job-failure`.** The 3-hour window would otherwise stretch that rule's
   one-hour window (a single failure would keep it fired for 3 hours, and OPS-004 would get 3 hours without success
   instead of one), or need a second time filter inside the query. And the rules are stateful: while job-failure is
   fired, for example by `DRY_RUN_RECORDS_DUE` every hour in count-only mode, a new condition of the same rule sends no
   e-mail. A separate rule warns on its own. It costs 0.55 USD per month more (cost below).
-- **What counts as a cycle.** Any 4602 line of the job, `success` or `failure`: a failed cycle already fires the
-  job-failure rule, so this rule is about a job that stopped. A cycle that hangs writes no 4602 line and counts as none.
+- **What counts as a cycle.** Any 4602 line of the job that reached the workspace, `success` or `failure`: a failed
+  cycle already fires the job-failure rule, so this rule is about cycles that stop arriving. A cycle that hangs writes
+  no 4602 line and counts as none. On its own, an absence does not prove that the job stopped: its lines may not have
+  been ingested (for example, the daily cap was reached).
 - **Capped.** The job's own cycle line (above). In count-only mode no step caps (it only counts), so this part can only
-  fire after dry run is switched off; the first cycles after the switch may cap while they erase the backlog.
+  fire after dry run is switched off; the first cycles after the switch may cap while they erase the backlog. The rule
+  resolves once its window holds a 4602 line and no capped line, which does not prove the backlog drained: the runbook
+  (§3) checks a healthy cycle and its current counts instead.
+- **What it is not.** It warns of absence and of capped cycles only. It is not a near-expiry alarm (the `upcoming`
+  counts and the runbook's deadline are) and not proof that the job runs in Azure. Still pending, not done: a controlled
+  rehearsal in the pilot of the query, the e-mail and the runbook's commands, and a recovery from a real backlog after
+  the switch.
 - **While the job is off.** The rule expects a cycle every hour, so it exists exactly while the Worker runs the job:
   guard P21 requires it when `PrivacyRetention__Enabled` is `true` on the Worker (pinned by P19) and refuses it
   otherwise. The change that pauses the job removes the rule from the template, and the rule already deployed is deleted
@@ -154,6 +165,8 @@ could outlive the 90 days unnoticed.
 - **Fresh deployment.** Stage 4 starts the Worker before stage 5 creates the rule, and the job runs its first cycle as
   the Worker starts. If that 4602 line has not reached the workspace at the first evaluation, the rule fires once and
   resolves at the next one. A redeployment keeps the workspace, so earlier cycles stay in the window.
+- **Cost.** 0.55 USD per month more. The owner approved it on 2026-12-27 (X31, «Aprobar 0.55 USD al mes
+  (Recommended)»), as a rule of its own; it is billed only once deployed.
 
 ## Workbook
 
@@ -181,7 +194,9 @@ costs, per rule and month, 0.55 USD at a 15-minute frequency, 1.10 USD at 10 min
 The pilot estimate moves from about 98 to about **101 USD typical**. At the log cap it moves from
 about 108 to about **111 USD**, because the 0.3 GB/day cap bounds the extra logs. Guard P21 fails if
 the rules, with the six SCL-007 metric alert series at 0.10 USD each, would cost more than 5 USD per month: the six log
-rules and the six series are at most 3.90 USD (3.35 before the privacy retention rule).
+rules and the six series are at most 3.90 USD (3.35 before the privacy retention rule). The owner approved the 0.55
+USD of the privacy retention rule on 2026-12-27 (`PRIVACY-RETENTION-ALARM-2026-12-27`, X31, «Aprobar 0.55 USD al mes
+(Recommended)»).
 
 The owner accepted this extra cost on 2026-10-02 (`OBS-002-ALERTS-15MIN-COST-2026-10-02`, literal
 "Sí, revisar cada 15 min"). The readiness rule, first proposed every 5 minutes over 10 minutes, now

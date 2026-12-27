@@ -1,7 +1,8 @@
 # Borrados automáticos en modo conteo: runbook del piloto (OPS-006)
 
 Para: el owner y el operador del piloto. Decisión: `RETENTION-DELETIONS-2026-12-26` (X9, «Primero solo contar
-(Recommended)»); la alarma del §3 es `PRIVACY-RETENTION-ALARM-2026-12-27` (X30, «Agregar la alarma (Recommended)»).
+(Recommended)»); la alarma del §3 es `PRIVACY-RETENTION-ALARM-2026-12-27` (X30, «Agregar la alarma (Recommended)»; su
+costo, X31, «Aprobar 0.55 USD al mes (Recommended)»).
 Detalle técnico: `docs/development/ops-006-retention-deletions.md` y, para la alarma,
 `docs/development/obs-002-pilot-observability.md`. Contrato: AI-24 `privacy_retention`.
 
@@ -15,7 +16,8 @@ Detalle técnico: `docs/development/ops-006-retention-deletions.md` y, para la a
 | `PrivacyRetention__DryRun` | `true` |
 
 Los demás ajustes `PrivacyRetention__*` no se ponen y quedan con los valores del código: un ciclo cada hora, 100
-organizaciones por página, lotes de 200 (20 órdenes en las fotos) y hasta 10 lotes por organización y paso. El guard
+organizaciones por página, lotes de 200 (20 órdenes en las fotos) y hasta 10 lotes por organización y paso. Qué cuenta
+como uno en el lote depende del paso (tabla de abajo, columna *Unidad del lote*). El guard
 P19 de `tools/azr-001/env001_pilot_guards.py` exige esos dos valores y rechaza cualquier otro ajuste `PrivacyRetention__`
 en cualquier carga de trabajo. `apps.settings.json` no puede tocarlos, porque el prefijo lo maneja la plataforma (P17).
 Una prueba de `tools/azr-001/test_env001_pilot_guards.py` comprueba que ningún otro archivo de despliegue, workflow,
@@ -33,13 +35,13 @@ compose o `appsettings` nombre la sección.
 - Mientras siga en modo conteo nada se borra solo. Los borrados que promete el aviso siguen siendo manuales, como dice
   GATE-007.
 
-| Paso | Reglas | Plazo | Qué cuenta |
-| --- | --- | --- | --- |
-| `incidents_descriptions` | `incident_closed` | 90 días desde que se resolvió la incidencia | descripciones de incidencias resueltas o rechazadas |
-| `locations_contacts` | `shipment_ended`, `no_activity`, `unused_quote`, `unreferenced_location` | 90 días desde el reloj de contacto de la orden, la creación de una cotización sin orden o la de una dirección que nada usa | direcciones con su contacto |
-| `pricing_quote_fingerprints` | la del registro de la cotización | cuando sus dos direcciones ya se borraron | huellas de cotización |
-| `custody_proof_objects` | `shipment_ended`, `no_activity` | 330 días desde el reloj de fotos de la orden | evidencias con archivo guardado |
-| `orders_transition_reasons` | `shipment_ended`, `no_activity` | 90 días desde el reloj de contacto de la orden | motivos escritos al cambiar el estado de una orden desde la pantalla de operación |
+| Paso | Reglas | Plazo | Qué cuenta | Unidad del lote |
+| --- | --- | --- | --- | --- |
+| `incidents_descriptions` | `incident_closed` | 90 días desde que se resolvió la incidencia | descripciones de incidencias resueltas o rechazadas | 200 órdenes, con todas sus incidencias vencidas |
+| `locations_contacts` | `shipment_ended`, `no_activity`, `unused_quote`, `unreferenced_location` | 90 días desde el reloj de contacto de la orden, la creación de una cotización sin orden o la de una dirección que nada usa | direcciones con su contacto | 200 direcciones |
+| `pricing_quote_fingerprints` | la del registro de la cotización | cuando sus dos direcciones ya se borraron | huellas de cotización | 200 cotizaciones |
+| `custody_proof_objects` | `shipment_ended`, `no_activity` | 330 días desde el reloj de fotos de la orden | evidencias con archivo guardado | 20 órdenes, con todas sus fotos |
+| `orders_transition_reasons` | `shipment_ended`, `no_activity` | 90 días desde el reloj de contacto de la orden | motivos escritos al cambiar el estado de una orden desde la pantalla de operación | 200 órdenes, con todos sus motivos |
 
 Qué no esperar:
 
@@ -73,8 +75,11 @@ teléfonos.
 | `Privacy retention cycle could not run: <tipo de error>.` | Solo si el ciclo no pudo ni empezar; ver §3. |
 | `Scheduled job privacy.retention cycle finished with outcome success` (o `failure`) `in N ms.` | En cada ciclo (evento 4602). Es lo que leen las alertas y el libro de OBS-002. |
 
-**Si el job no escribe nada, todo está bien.** Si solo aparece la línea 4602 con `success`, el job corrió y no encontró
-nada vencido, próximo ni fallido. Es lo normal en las primeras semanas del piloto.
+**Sin líneas de conteo, mira la línea 4602.** Si no hay líneas de conteo pero sí una línea 4602 de `privacy.retention`
+con `success` de la última hora, el job corrió y no encontró nada vencido, próximo ni fallido. Es lo normal en las
+primeras semanas del piloto. Si tampoco hay línea 4602, no hay evidencia de que el job corra: no significa que todo
+esté bien. Puede estar apagado, caído o trabado, o sus líneas no llegan al workspace. Revísalo como dice el §3 (alerta
+`sqr-pv-pilot-privacy-retention`).
 
 **Consulta 1: todas las líneas del job, más recientes primero.**
 
@@ -96,8 +101,8 @@ ContainerAppConsoleLogs_CL
 | where ContainerAppName_s == "ca-pv-pilot-worker" and Log_s contains "Privacy retention step"
 | extend e = parse_json(Log_s)
 | project TimeGenerated, Paso = tostring(e.State.Step), Regla = tostring(e.State.Rule),
-    Vencidos = toint(e.State.Due), Proximos14d = toint(e.State.Upcoming), Omitidos = toint(e.State.Skipped),
-    Fallidos = toint(e.State.Failed)
+    Vencidos = toint(e.State.Due), Proximos14d = toint(e.State.Upcoming), Borrados = toint(e.State.Erased),
+    Omitidos = toint(e.State.Skipped), Fallidos = toint(e.State.Failed)
 | order by TimeGenerated desc, Paso asc, Regla asc
 ```
 
@@ -193,24 +198,30 @@ organizaciones no estuvo disponible o devolvió algo fuera de contrato.
   ejecutar esa función.
 - Si se repite, pásale la línea a quien mantiene el sistema.
 
-### Alerta `sqr-pv-pilot-privacy-retention`: el job dejó de correr o un ciclo quedó topado
+### Alerta `sqr-pv-pilot-privacy-retention`: no llegan ciclos del job o un ciclo quedó topado
 
 Llega al mismo correo de alertas. Azure la revisa cada 15 minutos sobre las últimas 3 horas y manda un correo al
-dispararse y otro al resolverse. Tiene dos causas. En el correo, abre la alerta y entra a *View query results*: la
-columna que no es cero dice cuál fue.
+dispararse y otro al resolverse. En el correo, abre la alerta y entra a *View query results*. El resultado es una fila
+con dos columnas: `Cycles` cuenta las líneas 4602 de `privacy.retention` que llegaron en esas 3 horas, y
+`CappedCycles`, las líneas de ciclo que dicen `capped`. La alerta se dispara si `Cycles` es 0 o si `CappedCycles` es
+mayor que 0:
 
-| Columna | Qué significa |
-| --- | --- |
-| `Cycles` = 0 | En 3 horas el job no terminó ningún ciclo: dejó de correr. |
-| `CappedCycles` mayor que 0 | En las últimas 3 horas, al menos un ciclo terminó topado. |
+| `Cycles` | `CappedCycles` | Qué pasó | Qué hacer |
+| --- | --- | --- | --- |
+| 0 | 0 | No llegó ninguna línea de ciclo en 3 horas (ausencia). | La parte *Ausencia* de abajo. |
+| mayor que 0 | mayor que 0 | El job corre, y al menos un ciclo terminó topado. | La parte *Topado* de abajo. |
+| 0 | mayor que 0 | Las dos a la vez: llegó un ciclo topado, pero ninguna línea 4602. Es raro, porque cada ciclo escribe su línea 4602 justo después de la suya. | Las dos partes. |
+
+Para ver cada línea con su hora, corre la consulta 3 del §2.
 
 > **Cuidado:** mientras la alerta esté disparada por una causa, la otra no manda un correo nuevo. Revisa las dos
 > columnas, o la consulta 3, hasta que se resuelva.
 
-**`Cycles` = 0: el job no terminó ningún ciclo en 3 horas.**
+**Ausencia: no llegó ninguna línea de ciclo en 3 horas.**
 
-**Qué significa:** el job corre cada hora, y en 3 horas no apareció ninguna línea 4602 de `privacy.retention`, ni con
-`success` ni con `failure`. Un ciclo que falla sí cuenta como terminado: ese caso lo avisa `sqr-pv-pilot-job-failure`.
+**Qué significa:** el job corre cada hora, y en 3 horas no llegó al workspace ninguna línea 4602 de `privacy.retention`,
+ni con `success` ni con `failure`. Un ciclo que falla sí cuenta como terminado: ese caso lo avisa
+`sqr-pv-pilot-job-failure`. La alerta solo ve lo que llega al workspace: por sí sola no prueba que el job se detuvo.
 Mientras el job no corra, nada se cuenta ni se borra, y los conteos `upcoming` no avisan de nada (§6).
 
 Causas posibles:
@@ -226,29 +237,48 @@ Causas posibles:
 
 1. Revisa que la revisión del Worker esté sana y, en *Worker job outcomes (24 h)* o con la consulta 3, cuándo terminó el
    último ciclo de `privacy.retention`.
-2. Con la consulta 1, busca `Privacy retention is disabled.` o un `could not run` que se repite.
+2. Con la consulta 1, busca `Privacy retention is disabled.` o un `could not run` que se repite. Si no hay ninguna línea
+   del Worker en esas horas, el problema es que no llegan sus logs, o que el Worker no corre.
 3. Si el job se apagó a propósito, la alerta se quita como dice el §7.
 4. Si el Worker está sano y el job sigue sin ciclos, pásale a quien mantiene el sistema la hora del último ciclo.
 
 En un despliegue nuevo, la primera revisión de la alerta puede llegar antes que la línea del primer ciclo al workspace.
-Entonces llega un correo de disparo y, unos 15 minutos después, el de resolución. No hay que hacer nada.
+Entonces llega un correo de disparo y, unos 15 minutos después, el de resolución. Comprueba con la consulta 3 que llegó
+una línea 4602 de `privacy.retention`.
 
-**`CappedCycles` mayor que 0: un ciclo terminó topado.**
+**Topado: un ciclo terminó topado.**
 
-**Qué significa:** el ciclo borró lo más que puede borrar en una hora (hasta 10 lotes por organización y paso, de 200
-registros, o de 20 órdenes en las fotos) y todavía quedaron registros vencidos para el ciclo siguiente. No es un fallo:
-la línea 4602 dice `success` y la línea del job dice `capped`. En modo conteo no pasa, porque nada se borra; solo
-puede pasar después del cambio a borrado real.
+**Qué significa:** en algún paso, el ciclo borró sus 10 lotes por organización (la unidad del lote de cada paso está en
+la tabla del §1) y todavía quedaron registros vencidos para el ciclo siguiente. No es un fallo: la línea 4602 dice
+`success` y la línea del job dice `capped`. En modo conteo no pasa, porque nada se borra; solo puede pasar después del
+cambio a borrado real.
 
 **Qué hacer:**
 
 - **Justo después del cambio a borrado real** es lo esperado: los primeros ciclos borran por lotes lo acumulado (§5,
-  punto 8). La alerta queda disparada mientras algún ciclo de las últimas 3 horas termine topado, y se resuelve sola
-  unas 3 horas después del último.
+  punto 8). La alerta queda disparada mientras algún ciclo de las últimas 3 horas termine topado.
+- **Que la alerta se resuelva no prueba que el job se puso al día.** Se resuelve cuando en las últimas 3 horas llegó
+  alguna línea 4602 y ninguna línea `capped`. Para saber que se puso al día, busca con las consultas 1 y 3 un ciclo
+  sano: su línea 4602 dice `success` y su línea de ciclo dice `drained`, o no escribió línea de ciclo. Revisa con la
+  consulta 2 los conteos de ese ciclo: en cada paso y regla, `Borrados` igual a `Vencidos`, y `Omitidos` y `Fallidos`
+  en 0. El ciclo siguiente también debe terminar así. Si algo no cuadra, repórtalo. Lo retenido (§1, *Retenciones*) no
+  cuenta ni se borra hasta que termine su retención.
 - **Si sigue disparada más de un día, o aparece cuando ya no había atraso,** el job borra menos de lo que vence, y
   algunos registros pueden quedarse más tiempo del que promete el aviso. Con la consulta 2, mira qué paso y qué regla
   tienen `Vencidos`, y pásale esas líneas a quien mantiene el sistema; no llevan datos de personas. Borrar más por hora
   es un cambio revisado de `apps.bicep` y del guard P19.
+
+**Lo que esta alerta no hace:**
+
+- Avisa de dos cosas: que no llegan ciclos y que un ciclo terminó topado. No avisa de vencimientos próximos: para eso
+  están los conteos `upcoming` y la fecha límite (§6).
+- No prueba que el job corre en Azure. Solo ve las líneas que llegan al workspace.
+- La consulta y sus condiciones se revisaron fuera de Azure (sintaxis y tipos, con el lenguaje de consultas de Kusto) y
+  con pruebas del formato de las líneas. Eso no prueba que Azure reciba las líneas así. Quedan pendientes, sin hacer:
+  - un ensayo controlado en el piloto de la consulta, del correo y de los comandos del §7;
+  - una recuperación de un atraso real después del cambio a borrado real.
+- Costo: 0.55 USD al mes, que aprobaste en X31 («Aprobar 0.55 USD al mes (Recommended)»). Solo se cobra desde que se
+  despliega.
 
 ## 4. Cuarentena
 
@@ -322,11 +352,13 @@ Antes de aprobarlo, revisa:
    - el archivo de la foto se borra; el registro de la evidencia queda, pero la descarga interna la trata como
      inexistente;
    - la foto borrada queda recuperable 30 días en el borrado temporal de Blob, pero no se restaura (README §6.4);
-   - una restauración de la base a un punto anterior trae de vuelta lo borrado, y el job lo vuelve a borrar en el ciclo
-     siguiente (en una hora o menos), con sus filas de auditoría otra vez.
-8. **El primer ciclo después del cambio.** Borra todo lo vencido por lotes: hasta 10 lotes por organización y paso en
-   cada ciclo, de 200 (de 20 órdenes en las fotos). Si queda más, la línea del ciclo dice `capped`, el ciclo siguiente
-   sigue y la alerta `sqr-pv-pilot-privacy-retention` lo avisa hasta que se ponga al día (§3).
+   - una restauración de la base a un punto anterior trae de vuelta lo borrado después de ese punto. El job lo vuelve a
+     borrar, con sus filas de auditoría otra vez, pero por lotes: puede tardar varios ciclos, y lo vencido se puede ver
+     mientras tanto. Antes de reabrir el acceso, sigue el §8.
+8. **El primer ciclo después del cambio.** Borra lo vencido por lotes: hasta 10 lotes por organización y paso en cada
+   ciclo, de 200 direcciones, órdenes o cotizaciones según el paso (de 20 órdenes en las fotos; tabla del §1). Si
+   queda más, la línea del ciclo dice `capped`, el ciclo siguiente sigue y la alerta `sqr-pv-pilot-privacy-retention`
+   lo avisa (§3). Que se resuelva no basta para saber que se puso al día (§3, *Topado*).
 9. **La fecha límite** (§6) no ha pasado, o el cambio va con prisa.
 
 ## 6. Fecha límite
@@ -337,7 +369,8 @@ dirección guardada por la API, cuentan 90 días desde que se crearon. Anota esa
 
 Los conteos `upcoming` avisan 14 días antes, pero no sustituyen a la fecha:
 
-- solo avisan si el job está corriendo (si deja de correr, la alerta del §3 avisa en 3 horas);
+- solo avisan si el job está corriendo (si en 3 horas no llega ningún ciclo, la alerta del §3 lo avisa; esa alerta no
+  avisa de vencimientos próximos);
 - desplegar lleva su tiempo: promover a `main`, esperar el 13/13 de Foundation CI y correr el workflow (README §6.2).
 
 ## 7. Cómo detener el job
@@ -393,3 +426,23 @@ REVOKE EXECUTE ON FUNCTION security.list_retention_organizations(uuid,integer) F
 cambia P19.
 
 Lo que ya se borró no vuelve.
+
+## 8. Después de restaurar la base con el borrado real encendido
+
+En modo conteo no aplica: nada se borró, así que una restauración no trae nada de vuelta.
+
+Con el borrado real encendido, una restauración a un punto anterior (guía del owner 7.7, README §6.4) trae de vuelta lo
+que el job borró después de ese punto, y quita sus filas de auditoría. Cuando el Worker vuelve a correr, el job lo
+borra otra vez, con auditoría nueva, por lotes (tabla del §1): si había mucho, tarda varios ciclos. Mientras tanto la
+API puede mostrar esos datos ya vencidos. Para no reabrir el acceso antes de que se borren, haz esto. No se ha ensayado
+contra el Azure real.
+
+1. **Contén.** El paso 5 de la guía 7.7 vuelve a encender la API y el Worker. En cuanto termine el run, apaga solo la
+   API con el comando del paso 1 de la guía, con `ca-pv-pilot-api` como única app. El Worker sigue y borra.
+2. **Espera a que se ponga al día.** Usa la comprobación del §3, *Topado*: dos ciclos sanos seguidos, con `Borrados`
+   igual a `Vencidos` y `Omitidos` y `Fallidos` en 0. Que la alerta `sqr-pv-pilot-privacy-retention` se resuelva no
+   basta. Lo retenido (§1, *Retenciones*) se queda hasta que termine su retención, como siempre.
+3. **Concilia y guarda la evidencia:** el momento restaurado, la hora de la restauración, los conteos `Vencidos` y
+   `Borrados` de cada ciclo hasta ponerse al día y la línea del ciclo sano.
+4. **Reabre.** Corre otra vez *Deploy Azure PILOT* como en el paso 5 de la guía 7.7: el run enciende la revisión
+   apagada de la API y `apps.bicep` la regresa al modo de una revisión.

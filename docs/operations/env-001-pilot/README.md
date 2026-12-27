@@ -537,10 +537,10 @@ the proof validation pass counts the quarantine objects at least 7 days old; not
 the deletions of the privacy notice stay manual (GATE-007). A cycle that counts a due record ends failed
 (`DRY_RUN_RECORDS_DUE: n`), which fires `sqr-pv-pilot-job-failure` (§10). If the job finishes no cycle in 3 hours, or
 a cycle ends capped, `sqr-pv-pilot-privacy-retention` fires (§10, PRIVACY-RETENTION-ALARM-2026-12-27). The prefix is
-platform-managed (P17), and guard P19 pins both values and refuses them on any other workload. Switching dry run off is a later reviewed change of
-`apps.bicep` and P19, after the owner reviews the counts; it must be deployed before 90 days have passed since the first
-real quote or shipment. Pausing the job, likewise, changes `apps.bicep` and P19 together, and removes
-`sqr-pv-pilot-privacy-retention` from `observability.bicep` in the same change (P21). The owner and operator
+platform-managed (P17), and guard P19 pins both values and refuses them on any other workload. Switching dry run off is
+a later reviewed change of `apps.bicep` and P19, after the owner reviews the counts; it must be deployed before 90 days
+have passed since the first real quote or shipment. Pausing the job, likewise, changes `apps.bicep` and P19 together,
+and removes `sqr-pv-pilot-privacy-retention` from `observability.bicep` in the same change (P21). The owner and operator
 runbook, in Spanish, says where to read the counts (the pilot's console logs: the metrics stay in the Worker while the
 OBS-003 export is off), what each failure reason means, what the owner reviews before the switch, and how to stop the
 job: `borrados-automaticos-modo-conteo.md`.
@@ -580,8 +580,9 @@ sizing (PILOT-BUDGET-ACCEPT-98-108, 2026-09-28) without applying any lever. OBS-
 2.75 USD per month on top of that accepted range, with every alert evaluated every 15 minutes; the
 owner accepted it on 2026-10-02 (OBS-002-ALERTS-15MIN-COST-2026-10-02, literal "Sí, revisar cada 15
 min"). The privacy retention rule (PRIVACY-RETENTION-ALARM-2026-12-27, literal "Agregar la alarma (Recommended)") adds
-0.55 USD, so the log alerts are 3.30 USD; the rounded totals do not move, and P21 keeps every alert under 5 USD per
-month. The six SCL-007 PostgreSQL metric alerts are 6 of the 10 time series free per resource, so they usually add
+0.55 USD, so the log alerts are 3.30 USD; the owner approved that cost on 2026-12-27 (X31, literal "Aprobar 0.55 USD al
+mes (Recommended)"), billed only once deployed. The rounded totals do not move, and P21 keeps every alert under 5 USD
+per month. The six SCL-007 PostgreSQL metric alerts are 6 of the 10 time series free per resource, so they usually add
 nothing and at most 0.60 USD per month: the two connection alerts (SCL-007-POSTGRES-CONNECTION-ALERT-2026-10-14,
 literal "Sí, 80 % y 95 % (Recommended)") and the four resource alerts (SCL-007-POSTGRES-RESOURCE-ALERTS-2026-10-20,
 literal "CPU, memoria y disco (Recommended)" and "Sí, agregarla (Recommended)"; the D2 option counted "5 de las 10"
@@ -1193,8 +1194,9 @@ too, for example a temporary *Key Vault Secrets Officer* on the vault.
   are JSON and carry no PII by contract.
 - **An OBS-002 alert fired:** open the workbook *Paquetenvia pilot operations (OBS-002)* or run the
   rule's query from Azure Monitor → Alerts → the alert → *View query results*. The query shows the
-  lane, job, app or status counts that tripped it (§10). For `sqr-pv-pilot-privacy-retention`, `Cycles` 0 means the
-  job stopped and `CappedCycles` above 0 means a cycle left records for the next one; what to do is in
+  lane, job, app or status counts that tripped it (§10). For `sqr-pv-pilot-privacy-retention`, `Cycles` 0 means no
+  cycle line of the job reached the workspace in 3 hours (the job stopped, or its lines did not arrive), and
+  `CappedCycles` above 0 means a cycle left records for the next one; both can hold at once. What to do is in
   `borrados-automaticos-modo-conteo.md` §3.
 - **PostgreSQL connections:** B1ms has `max_connections` 50, of which Azure reserves 15, so 35 are user
   connections. SCL-007 gives each process one pool per database role: the API's `paqueteria_app` pool (10) and its
@@ -1783,7 +1785,7 @@ Details, event schema, thresholds and tests: `docs/development/obs-002-pilot-obs
   | `sqr-pv-pilot-outbox-lag` | a lane's oldest claimed message waited > 5 min, its loop keeps failing, or it wrote no summary in 15 min | 15 min |
   | `sqr-pv-pilot-outbox-dead` | any message was settled DEAD | 15 min |
   | `sqr-pv-pilot-job-failure` | retention or a scheduled job failed, or retention had no success for an hour | 15 min |
-  | `sqr-pv-pilot-privacy-retention` | the `privacy.retention` job finished no cycle in 3 hours, or one of its cycles ended capped | 15 min |
+  | `sqr-pv-pilot-privacy-retention` | no cycle line of the `privacy.retention` job reached the logs in 3 hours, or one of its cycles ended capped | 15 min |
   | `sqr-pv-pilot-readiness` | ≥ 3 probe failures, crash loops or restarts of one app in 15 min | 15 min |
   | `sqr-pv-pilot-api-5xx` | ≥ 5 API 5xx that are also ≥ 5 % of the responses in 15 min | 15 min |
 
@@ -1798,11 +1800,13 @@ Details, event schema, thresholds and tests: `docs/development/obs-002-pilot-obs
 - **Privacy retention (count-only, AI-08 OPS-006 part E):** its `privacy.retention` cycles are ADR-034 cycles (4602),
   so a failed cycle, a dry run that counts a due record included, fires `sqr-pv-pilot-job-failure`. Its counts per step
   and rule are console lines of the Worker; the Spanish runbook `borrados-automaticos-modo-conteo.md` has the queries.
-  `sqr-pv-pilot-privacy-retention` (PRIVACY-RETENTION-ALARM-2026-12-27, owner answer X30) fires when the job finished
-  no cycle in 3 hours (a failed cycle counts as finished: job-failure reports it), or when a cycle ended capped: it
-  erased its batch limit and left the rest for the next hour, so records may outlive their term. Capped is not a failure (its 4602 line says `success`); the rule
-  reads it from the job's own cycle line, by logger category and outcome. In count-only mode no cycle caps. The rule
-  exists only while the Worker runs the job (P21); the runbook says what to do when it fires.
+  `sqr-pv-pilot-privacy-retention` (PRIVACY-RETENTION-ALARM-2026-12-27, owner answer X30) fires when no cycle line of
+  the job reached the workspace in 3 hours (a failed cycle counts as finished: job-failure reports it; on its own an
+  absence does not prove the job stopped), or when a cycle ended capped: it erased its batch limit and left the rest
+  for the next hour, so records may outlive their term. It is not a near-expiry alarm. Capped is not a failure (its
+  4602 line says `success`); the rule reads it from the job's own cycle line, by logger category and outcome. In
+  count-only mode no cycle caps. The rule exists only while the Worker runs the job (P21); the runbook says what to do
+  when it fires.
 
 ### 10.1 Application Insights (OBS-003)
 

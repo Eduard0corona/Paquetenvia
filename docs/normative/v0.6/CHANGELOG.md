@@ -2,9 +2,10 @@
 
 ## Alarma del piloto cuando el borrado automático deja de correr o termina topado (PRIVACY-RETENTION-ALARM-2026-12-27) — 2026-12-27
 
-- Respuesta literal del project owner (X30, hecha y contestada el 2026-12-27 con AskUserQuestion), registrada en
-  `decision-log.md` con la sección X30 completa. Tipo `Operations decision`. Es la parte I de AI-08 OPS-006: el owner la
-  fusiona antes de apagar el modo conteo.
+- Respuestas literales del project owner (X30 y X31, hechas y contestadas el 2026-12-27 con AskUserQuestion),
+  registradas en `decision-log.md` con la sección X30 completa y, de la sección X31-X32, su encabezado, su contexto y
+  X31. X32 es otro cambio (OPS-003) y no entra aquí. Tipo `Operations decision`. Es la parte I de AI-08 OPS-006: el
+  owner la fusiona antes de apagar el modo conteo.
 - El piloto suma una sexta alerta de OBS-002, `sqr-pv-pilot-privacy-retention`, con el mismo grupo de acciones y el
   mismo correo. Se dispara si en 3 horas no llega ninguna línea 4602 del job `privacy.retention` (con éxito o con
   fallo), o si una línea de ciclo del job dice `capped`: borró su tope y dejó registros para el ciclo siguiente. Lee
@@ -12,8 +13,13 @@
 - Es una regla aparte de `sqr-pv-pilot-job-failure`: su ventana de 3 horas no cambia la ventana de una hora de esa
   regla, y una regla ya disparada (por ejemplo, por `DRY_RUN_RECORDS_DUE` en modo conteo) no manda correo por una
   causa nueva. Se revisa cada 15 minutos, con severidad 2, y se resuelve sola, como `job-failure`. Cuesta 0.55 USD
-  al mes más; las alertas quedan en 3.90 USD como máximo, dentro del tope de 5 USD de la guarda P21, y los totales
-  redondeados del piloto no cambian.
+  al mes más, que el owner aprobó en X31 («Aprobar 0.55 USD al mes (Recommended)»), con la regla propia; solo se cobra
+  desde que se despliega. Las alertas quedan en 3.90 USD como máximo, dentro del tope de 5 USD de la guarda P21, y los
+  totales redondeados del piloto no cambian.
+- Solo avisa de dos cosas: que no llega ninguna línea de ciclo (eso solo no prueba que el job se detuvo) y que un ciclo
+  terminó topado. No avisa de vencimientos próximos ni prueba que el job corre en Azure, y que se resuelva no prueba que
+  se borró el atraso. Las revisiones de la consulta fuera de Azure solo cubren sintaxis y tipos; quedan pendientes un
+  ensayo controlado en el piloto (consulta, correo y comandos del runbook) y una recuperación de un atraso real.
 - La guarda P21 exige la regla, su ventana de 3 horas y sus dos condiciones mientras el Worker corre el job, y la
   rechaza si el job está apagado. AI-24 `privacy_retention.pilot` lo declara. El modo conteo sigue encendido, y en él
   ningún ciclo termina topado. No cambia código de la aplicación, ningún texto de log, evento, ajuste, tabla, rol,
