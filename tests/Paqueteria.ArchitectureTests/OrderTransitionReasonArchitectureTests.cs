@@ -11,13 +11,16 @@ namespace Paqueteria.ArchitectureTests;
 /// ORDER-TRANSITION-REASON-ERASABLE-2026-12-26 (AI-08 OPS-006 part G): AI-06 and AI-18 carry the Orders lane step's DDL
 /// and grants byte for byte (declared, commented: the lane installs them), with deployment assertion 46; the baseline
 /// assertions expect its policy, triggers and privileges; the migrator points the Orders lane at the step and still
-/// checks the consent step; only the ORD-002 transition service writes a row and no runtime code reads the ciphertext,
-/// changes a row or removes one yet (the OPS-006 retention step of part H will delete); the Key Vault call is made
-/// between the two passes, never inside one; and the DRIVER codes are the AI-04 ones.
+/// checks the consent step; only the ORD-002 transition service writes a row, only the OPS-006 retention step of part H
+/// reads (the order and owner ids) and deletes, and no runtime code reads the ciphertext or changes a row; the Worker
+/// composes that step after the Orders composition it reuses; the Key Vault call is made between the two passes, never
+/// inside one; and the DRIVER codes are the AI-04 ones.
 /// </summary>
 public sealed partial class OrderTransitionReasonArchitectureTests
 {
     private const string ServicePath = "src/Modules/Orders/Orders.Infrastructure/Orders/PostgreSqlOrderTransitionService.cs";
+    private const string RetentionStepPath =
+        "src/Modules/Orders/Orders.Infrastructure/Retention/OrderTransitionReasonRetentionStep.cs";
 
     [Fact]
     public void AI06_and_AI18_declare_the_lane_step_byte_for_byte_and_only_in_comments()
@@ -85,7 +88,7 @@ public sealed partial class OrderTransitionReasonArchitectureTests
     }
 
     [Fact]
-    public void Only_the_transition_service_writes_a_row_and_no_runtime_code_reads_the_ciphertext_changes_or_removes_a_row()
+    public void Only_the_transition_service_writes_a_row_only_the_retention_step_deletes_and_none_reads_the_ciphertext()
     {
         var runtime = SourceFiles("src")
             .Where(file => !file.Path.Contains("/Migrations/", StringComparison.Ordinal) &&
@@ -95,14 +98,43 @@ public sealed partial class OrderTransitionReasonArchitectureTests
             [ServicePath],
             runtime.Where(file => file.Text.Contains("INSERT INTO orders.order_transition_reasons", StringComparison.OrdinalIgnoreCase))
                 .Select(file => file.Path));
-        Assert.Empty(runtime.Where(file => ReasonMutation().IsMatch(file.Text)).Select(file => file.Path));
-        Assert.Empty(runtime.Where(file => ReasonRead().IsMatch(file.Text)).Select(file => file.Path));
+        // AI-08 OPS-006 part H: the one statement that removes rows and the one that reads them are the retention step's.
+        Assert.Equal([RetentionStepPath], runtime.Where(file => ReasonMutation().IsMatch(file.Text)).Select(file => file.Path));
+        Assert.Equal([RetentionStepPath], runtime.Where(file => ReasonRead().IsMatch(file.Text)).Select(file => file.Path));
+        var step = File.ReadAllText(TestRepository.GetPath(RetentionStepPath));
+        Assert.Equal(
+            ["DELETE FROM orders.order_transition_reasons"],
+            ReasonMutation().Matches(step).Select(match => match.Value));
+        Assert.Single(ReasonRead().Matches(step));
+        // The Worker holds SELECT on order_event_id, order_id and owner_org_id only: the step never names another column.
+        Assert.DoesNotContain("reason_ciphertext", step, StringComparison.Ordinal);
+        Assert.DoesNotContain("pii_key_version", step, StringComparison.Ordinal);
+        Assert.DoesNotContain("r.*", step, StringComparison.Ordinal);
+        Assert.All(
+            Regex.Matches(step, @"\br\.([a-z_]+)").Select(match => match.Groups[1].Value),
+            column => Assert.Contains(column, new[] { "order_event_id", "order_id", "owner_org_id" }));
+        Assert.DoesNotContain("pg_advisory", step, StringComparison.Ordinal);
         // The one INSERT names every value and returns nothing: paqueteria_app holds INSERT only.
         var service = File.ReadAllText(TestRepository.GetPath(ServicePath));
         var insert = service[service.IndexOf("INSERT INTO orders.order_transition_reasons", StringComparison.Ordinal)..];
         insert = string.Concat(insert[..insert.IndexOf("\"\"\"", StringComparison.Ordinal)].Where(c => !char.IsWhiteSpace(c)));
         Assert.Contains("(order_event_id,order_id,owner_org_id,reason_ciphertext,pii_key_version)", insert, StringComparison.Ordinal);
         Assert.DoesNotContain("RETURNING", insert, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_worker_composes_the_retention_step_once_after_the_orders_composition_it_reuses()
+    {
+        var worker = File.ReadAllText(TestRepository.GetPath("src/Paqueteria.Worker/Program.cs")).ReplaceLineEndings("\n");
+        Assert.Equal(1, Count(worker, "AddOrdersPrivacyRetention("));
+        var orders = worker.IndexOf("builder.Services.AddOrdersAutoClose(builder.Configuration);", StringComparison.Ordinal);
+        var job = worker.IndexOf("builder.Services.AddPrivacyRetention(builder.Configuration);", StringComparison.Ordinal);
+        var step = worker.IndexOf("builder.Services.AddOrdersPrivacyRetention(builder.Configuration);", StringComparison.Ordinal);
+        Assert.True(orders > 0 && job > 0 && step > orders && step > job, "The step follows the Orders composition and the job.");
+        Assert.DoesNotContain(
+            "AddOrdersPrivacyRetention",
+            File.ReadAllText(TestRepository.GetPath("src/Paqueteria.Api/Program.cs")),
+            StringComparison.Ordinal);
     }
 
     [Fact]
