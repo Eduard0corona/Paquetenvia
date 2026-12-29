@@ -275,6 +275,7 @@ internal sealed class RealtimeAuthorizationRecorder : IRealtimeTelemetry
     private readonly SemaphoreSlim _operationsAccepted = new(0);
     private readonly SemaphoreSlim _tracking = new(0);
     private readonly SemaphoreSlim _trackingAccepted = new(0);
+    private readonly SemaphoreSlim _trackingClosed = new(0);
     private readonly SemaphoreSlim _driverAccepted = new(0);
     private readonly ConcurrentQueue<Guid> _pendingDriverAuthorizations = new();
     private readonly ConcurrentDictionary<Guid, byte> _acceptedDriverIds = new();
@@ -309,6 +310,12 @@ internal sealed class RealtimeAuthorizationRecorder : IRealtimeTelemetry
 
     internal Task<bool> WaitForNextTrackingAcceptedAsync(TimeSpan timeout) =>
         _trackingAccepted.WaitAsync(timeout);
+
+    /// <summary>
+    /// Completes once TrackingHub has reported the close of an accepted connection (one per close, in order).
+    /// </summary>
+    internal Task<bool> WaitForNextTrackingClosedAsync(TimeSpan timeout) =>
+        _trackingClosed.WaitAsync(timeout);
 
     internal void RecordTrackingException(Exception exception) =>
         Volatile.Write(ref _trackingException, exception);
@@ -376,6 +383,10 @@ internal sealed class RealtimeAuthorizationRecorder : IRealtimeTelemetry
 
     public void ConnectionClosed(string hub)
     {
+        if (hub == "tracking")
+        {
+            _trackingClosed.Release();
+        }
     }
 
     public void PublicationSucceeded(string eventType)

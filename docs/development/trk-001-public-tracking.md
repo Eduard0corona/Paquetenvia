@@ -201,10 +201,13 @@ cross-origin exige mantenerlas coherentes. SignalR admite el header técnico
 ## Página, tiempo real y privacidad
 
 Next mantiene `/track/{token}` y hace rewrite interno al shell `/track`. El
-token se deriva de `window.location.pathname`; no es prop de Server Component,
-dato RSC o metadata. El parser sólo acepta un segmento Base64URL canónico de 43
-caracteres y slash final opcional. `/track` o cualquier otra forma muestra el
-mismo not-found local.
+token se deriva sólo en el navegador, de la dirección que muestra el router
+(`usePathname`, desde X41; antes `window.location.pathname`); no es prop de
+Server Component ni metadata, y el marcado que el servidor renderiza para el
+shell no lo lleva. La carga RSC que Next incrusta en ese HTML sí repite la
+dirección pedida (ver la actualización X41). El parser sólo acepta un segmento
+Base64URL canónico de 43 caracteres y slash final opcional. `/track` o
+cualquier otra forma muestra el mismo not-found local.
 
 El cliente usa GET, `Accept: application/json`, `cache: no-store`,
 `credentials: omit`, `referrerPolicy: no-referrer`, timeout y AbortSignal. El
@@ -343,20 +346,33 @@ CI conserva ocho jobs y agrega `Validate public tracking`: restore locked,
 frozen install, Chromium, PostgreSQL/PostGIS, Kestrel, Next, Worker/outbox,
 TrackingHub, `.trx` al fallar, diagnósticos redacted y limpieza.
 
-## Actualización X38 y X40: un enlace de seguimiento por montaje (2026-12-29)
+## Actualización X38, X40 y X41: cambio de enlace sin recargar (2026-12-29)
 
 Decisiones del owner, literales (preguntas hechas en español el 2026-12-29):
 
 - X38. Pregunta: «Al probar el entorno local, la página de seguimiento mostró «no disponible» en la primera carga hasta pulsar Reintentar. Es una falla de la app: al montarse dos veces (eso pasa en desarrollo) reutiliza una petición ya cancelada. La corrección son unas líneas en el archivo del seguimiento, ya probadas: la página carga a la primera y sus 67 pruebas pasan. ¿La corrijo?». Respuesta: «Corregirla en un PR (Recommended)». Implementada en #419.
 - X40. Pregunta: «¿Agrego esa prueba?», después de explicar que, si dentro de la app se pasa de un enlace de seguimiento a otro sin recargar, la página sigue mostrando el primero; que hoy nada en la app hace esa navegación; que soportarlo bien es un cambio mayor, y que lo barato es una prueba que falle si alguien agrega un enlace así. Respuesta: «Agregar la prueba». Implementada en #421.
+- X41. Pregunta: «¿Lo corrijo antes del piloto?», después de explicar que hoy nada en la app hace esa navegación, que la prueba de X40 impide agregarla y que la corrección es un cambio mayor, con pruebas de navegador, que no toca nada en Azure. Opciones: «Corregirlo» / «Dejarlo así». Respuesta: «Corregirlo». Implementada en #424. Antecedentes: las revisiones de #419, #421 y #422 pidieron resolver el cambio de identidad en tiempo de ejecución antes del piloto; #419 lo reprodujo con datos sintéticos.
 
-Contrato vigente:
+Comportamiento vigente (X41):
 
-- `use-public-tracking.ts` admite un solo enlace por montaje. `PublicTrackingShell` lee el token una vez (inicializador de `useState`) y la base de la API es fija durante la carga de página.
-- Una navegación suave del App Router de `/track/A` a `/track/B` no remonta la página: sigue mostrando la proyección de A y no pide B (reproducido con datos sintéticos en #419). Cambiar `token` o `apiBaseUrl` sin desmontar no reinicia `projection`, `view` ni `lastUpdated`, y las callbacks de tiempo real comparten las referencias del montaje. Este comportamiento no está corregido en tiempo de ejecución.
-- `tracking-soft-navigation-policy.test.ts` (#421) falla si el código de `apps/web/src` navega sin recarga hacia `/track` con `next/link`, `next/form`, `useRouter` (`push`, `replace`, `prefetch`), `redirect`, `permanentRedirect`, `NextResponse.redirect` o `history.pushState`/`replaceState`. Mostrar, copiar o compartir la URL, y un `<a href>` que recarga la página, siguen permitidos.
-- La prueba no detecta URLs calculadas en tiempo de ejecución, métodos sobre objetos, componentes envoltorio que pasan su propia prop a `<Link>` ni un `redirects()` futuro en `next.config.ts`. Por eso no acredita aislamiento frente a cualquier URL.
-- Regla: toda navegación nueva hacia el seguimiento debe ser una carga completa de página y llevar una prueba de navegador. Antes del piloto se evalúa corregir en tiempo de ejecución el cambio de identidad (token o base) con pruebas de navegador.
+- `PublicTrackingShell` toma el token de la dirección que muestra el router (`usePathname`) y sólo en el navegador: en el servidor el shell no lo tiene y renderiza «Consultando tu envío…». Una navegación suave del App Router de `/track/A` a `/track/B` entrega B al hook. No se lee `window.location` al renderizar, porque el router escribe el historial al confirmar la nueva dirección.
+- `use-public-tracking.ts` trata cada par `token` + `apiBaseUrl` como un enlace propio, con su propio ciclo: petición, polling, debounce, listeners y conexión de TrackingHub. Al cambiar el par, con o sin desmontaje, el primer render ya muestra el estado inicial del nuevo enlace (sin proyección, `lastUpdated`, vista ni estado de conexión del anterior) y el ciclo anterior se detiene. Una respuesta tardía, una callback o un `start()` de tiempo real, un temporizador o un poll del ciclo anterior no cambian el estado ni emiten telemetría. El `stop()` del 404 cierra sólo la conexión de su ciclo y nunca una abierta después. Un token `null` o mal formado muestra el not-found uniforme sin petición. Volver a renderizar con el mismo par no reinicia ni vuelve a pedir nada.
+- Sin cambios: fail closed y 404 uniforme, la primera carga en StrictMode (X38), polling cada 30 s con pausa en `document.hidden`, un solo request activo, debounce de 250 ms, la telemetría (sin token ni base de la API) y el contrato público.
+
+Lo que prueban las pruebas (sólo datos sintéticos):
+
+- `use-public-tracking.test.ts`: cambio de token y de base sin desmontaje (también tras el doble montaje de StrictMode), regreso al primer enlace, token `null` sin desmontaje y desde el inicio, token desconocido, respuesta tardía del enlace anterior, `start()` tardío y callbacks de la conexión anterior, señal anterior después de que empezó el nuevo enlace, 404 anterior cuyo `stop()` termina después de que el nuevo enlace conectó, y controles con el mismo enlace (sin reinicio ni nueva petición, con y sin StrictMode). Diez de esas pruebas fallan con el hook anterior; las demás son controles que ya pasaban.
+- `public-tracking-shell.test.ts`: el shell entrega al hook el token de la dirección del router, `null` ante rutas mal formadas, y en el render de servidor no tiene el token ni lo pone en el marcado.
+- `PublicTrackingPwa` (`Soft_navigation_between_tracking_links_follows_the_address_without_leftovers`, Kestrel, Next de producción, Chromium y TrackingHub reales): con un segundo enlace sintético sembrado sólo en la base de esa clase, `window.next.router.push` pasa de A a B en el mismo documento. B se muestra sin nada de A desde el primer cambio de la página con la dirección de B, se pide B, B abre su conexión de TrackingHub y la de A se cierra. «Atrás» muestra A otra vez. Un enlace mal formado muestra el not-found uniforme sin petición, y uno desconocido recibe 404 de la API y el mismo not-found. Con el código anterior la prueba falla porque B nunca aparece. Con el shell nuevo y el hook anterior también falla, porque la página muestra la proyección de A con la dirección de B.
+- «Atrás» y «Adelante» (`popstate`) cambian la dirección antes de que el router procese el evento. La misma prueba los recorre con un router lento: `router.refresh()` descarta la caché de atrás/adelante de Next, de modo que el router debe pedir de nuevo la página restaurada, y la prueba retiene esa petición RSC 1,5 s. Toma muestras de la dirección y de la vista en un listener de `popstate` registrado antes que el del router, en otro registrado después y en cada cuadro de animación. Resultado: antes del listener del router el documento todavía tiene el enlace anterior, pero dentro de la misma tarea, sin pintar. Ninguna muestra posterior, ni ningún cuadro pintado con la nueva dirección, muestra la proyección anterior: React 19 confirma en esa misma tarea la transición que el router inicia en `popstate`, el router actualiza su dirección sin esperar la página, y el shell toma el token de esa dirección. Por construcción, el lookup del nuevo enlace sale sólo después de esa confirmación, porque el hook recibe el token de la dirección del router. Control con el mismo enlace (un `push` que sólo agrega una query, más «Atrás» y «Adelante» con el router lento): B sigue en pantalla en cada cuadro, sin vista de carga ni nueva petición. Comprobación del detector: con un hook que conserva la vista anterior hasta que responde el nuevo enlace, la prueba falla en «Atrás». Esto prueba el comportamiento con Next 16.4.5 y React 19.2.7; si una versión futura confirmara esa navegación más tarde, la prueba lo detectaría.
+- La misma prueba pide `/track/<token>` al servidor y comprueba que el marcado (sin los elementos `<script>`) es la vista de carga y no contiene el token. La carga RSC que Next incrusta en ese HTML para el router sí lo repite dos veces: la URL canónica de la petición (`c`) y la query que agrega el rewrite (`q`, `?token=`). Es comportamiento de Next para toda página del App Router, igual antes y después de X41, y no llega a los logs (`logging.incomingRequests` ignora `/track`).
+
+Regla de diseño que se mantiene (X40):
+
+- `tracking-soft-navigation-policy.test.ts` (#421) sigue fallando si el código de `apps/web/src` navega sin recarga hacia `/track` con `next/link`, `next/form`, `useRouter` (`push`, `replace`, `prefetch`), `redirect`, `permanentRedirect`, `NextResponse.redirect` o `history.pushState`/`replaceState`. Mostrar, copiar o compartir la URL, y un `<a href>` que recarga la página, siguen permitidos. Su cobertura no cambia; sólo su explicación, que ya no dice que el hook sirva un enlace por montaje.
+- La prueba no detecta URLs calculadas en tiempo de ejecución, métodos sobre objetos, componentes envoltorio que pasan su propia prop a `<Link>` ni un `redirects()` futuro en `next.config.ts`.
+- Regla: los enlaces de seguimiento llegan desde fuera de la app (WhatsApp, un enlace copiado) y la página se abre con una carga completa. Toda navegación nueva hacia el seguimiento debe ser una carga completa de página y llevar una prueba de navegador. X41 corrige el comportamiento en tiempo de ejecución, pero no convierte esa navegación en un flujo admitido de la app.
 
 ## Riesgos, límites y rollback
 

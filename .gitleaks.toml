@@ -53,4 +53,9 @@ regexes = [
   # history of fix/quote-location-reuse (commit ac1a39f; the test now uses a lower-entropy key) and that pushed history
   # cannot be rewritten.
   '''prc001-def002-same-body-0001''',
+  # X41 web and browser test tracking tokens, the canonical Base64URL of the bytes 33-64 and 65-96 (synthetic, never
+  # issued). They are only in the history of fix/x41-tracking-identity (commit b8b3bd34; the tests now derive them
+  # when they run) and that pushed history cannot be rewritten.
+  '''ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A''',
+  '''QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A''',
 ]
