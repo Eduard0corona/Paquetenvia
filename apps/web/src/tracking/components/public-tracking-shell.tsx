@@ -32,6 +32,9 @@ export interface PublicTrackingShellProps {
 export function PublicTrackingShell({
   privacyNoticeUrl,
 }: Readonly<PublicTrackingShellProps>) {
+  // Read once per mount (usePublicTracking's contract). A soft navigation to
+  // another /track URL would keep this token: link tracking pages with a full
+  // page load (tracking-soft-navigation-policy.test.ts guards it).
   const [token] = useState<string | null | undefined>(() => {
     if (typeof window === "undefined") return undefined;
     const route = parsePublicTrackingPathname(window.location.pathname);

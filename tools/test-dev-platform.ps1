@@ -86,6 +86,11 @@ Assert-Contains $platform 'Set-WebListenerOwnership'
 Assert-Contains $platform 'Stop-OwnedProcessRecord $record.supervisor'
 Assert-Contains $platform 'dev-platform-process-identity.ps1'
 Assert-Contains $platform 'Test-ProcessIdentityMatch -Record $Record -Process $Process -RunningOnWindows:$runningOnWindows'
+Assert-Contains $platform '$env:PAQUETERIA_TERMS_VERSION = "local-synthetic-v1"'
+Assert-Contains $platform '$env:PAQUETERIA_PRIVACY_VERSION = "local-synthetic-v1"'
+Assert-Contains $platform 'Assert-BaselineLineEndings'
+Assert-Contains $platform 'ConvertTo-WindowsProcessArgument $_'
+Assert-Contains $platform 'Assert-ApplicationPortAvailable ($applicationPorts'
 
 $oldEnvironment = $env:DOTNET_ENVIRONMENT
 $oldOptIn = $env:PAQUETERIA_LOCAL_DEV_SEED_ENABLED
@@ -215,6 +220,79 @@ function Test-ProcessOwnershipIdentity {
 }
 
 Test-ProcessOwnershipIdentity
+
+function Get-PlatformFunctionText([string] $Name) {
+    $syntax = [System.Management.Automation.Language.Parser]::ParseFile($platform, [ref]$null, [ref]$null)
+    $definition = $syntax.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name
+    }, $true)
+    if ($null -eq $definition) { throw "dev-platform.ps1 does not define $Name." }
+    return $definition.Extent.Text
+}
+
+. ([scriptblock]::Create((Get-PlatformFunctionText "ConvertTo-WindowsProcessArgument")))
+. ([scriptblock]::Create((Get-PlatformFunctionText "Assert-BaselineLineEndings")))
+
+function Test-WindowsArgumentQuoting {
+    # Start-Process joins -ArgumentList with spaces on every platform and .NET splits the joined line with the
+    # Windows rules, so a round trip through a child pwsh checks the quoting the Windows branch uses.
+    $root = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-args-" + [Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    try {
+        $echo = Join-Path $root "echo.ps1"
+        $output = Join-Path $root "args.json"
+        Set-Content -LiteralPath $echo -Encoding utf8 -Value 'ConvertTo-Json -InputObject @($args[1..($args.Count - 1)]) | Set-Content -LiteralPath $args[0] -Encoding utf8'
+        $values = @(
+            "C:\Users\Synthetic User\Paquetenvia\apps\web\node_modules\next\dist\bin\next",
+            "dev",
+            "C:\dir with space\",
+            'say "hi"',
+            'tail\\"quote',
+            ""
+        )
+        $quoted = @($values | ForEach-Object { ConvertTo-WindowsProcessArgument $_ })
+        $process = Start-Process -FilePath $shellCommand -Wait -PassThru -NoNewWindow -ArgumentList (
+            @("-NoProfile", "-File", (ConvertTo-WindowsProcessArgument $echo), (ConvertTo-WindowsProcessArgument $output)) + $quoted)
+        if ($process.ExitCode -ne 0) { throw "Windows argument round trip failed with exit code $($process.ExitCode)." }
+        $received = @(Get-Content -LiteralPath $output -Raw -Encoding utf8 | ConvertFrom-Json)
+        if ($received.Count -ne $values.Count) {
+            throw "Windows argument quoting regression: expected $($values.Count) arguments, received $($received.Count)."
+        }
+        for ($index = 0; $index -lt $values.Count; $index++) {
+            if ([string]$received[$index] -cne $values[$index]) {
+                throw "Windows argument quoting regression at $index`: expected [$($values[$index])], received [$($received[$index])]."
+            }
+        }
+    }
+    finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "Windows argument quoting checks passed."
+}
+
+function Test-BaselineLineEndingGuard {
+    $repositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-eol-" + [Guid]::NewGuid().ToString("N"))
+    $baselineFiles = @("docs/normative/v0.6/database/AI-06_SCHEMA.sql", "docs/normative/v0.6/database/AI-18_DATABASE_ROLE_MODEL.sql")
+    $directory = Join-Path $repositoryRoot "docs/normative/v0.6/database"
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    try {
+        foreach ($relativePath in $baselineFiles) {
+            [System.IO.File]::WriteAllText((Join-Path $repositoryRoot $relativePath), "SELECT 1;`nSELECT 2;`n")
+        }
+        Assert-BaselineLineEndings
+        [System.IO.File]::WriteAllText((Join-Path $repositoryRoot $baselineFiles[1]), "SELECT 1;`r`nSELECT 2;`r`n")
+        $message = $null
+        try { Assert-BaselineLineEndings } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch 'AI-18_DATABASE_ROLE_MODEL\.sql has Windows \(CRLF\) line endings' -or
+            $message -notmatch 'core\.autocrlf=false') {
+            throw "Baseline line-ending guard did not reject a CRLF checkout with an actionable message."
+        }
+    }
+    finally { Remove-Item -LiteralPath $repositoryRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "Baseline line-ending checks passed."
+}
+
+Test-WindowsArgumentQuoting
+Test-BaselineLineEndingGuard
 
 if ($CI) { $Full = $true }
 if ($Full) {
