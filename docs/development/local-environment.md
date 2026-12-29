@@ -27,7 +27,7 @@ No reutilices esas credenciales fuera del equipo local.
 | --- | --- | ---: | --- | --- | --- |
 | PostgreSQL + PostGIS | `postgis/postgis:18-3.6@sha256:b410052c6f0d7d37b83cac1369df144e1c843971155dea3317961001704d0a9d` | 5432 | `POSTGRES_HOST_PORT` (5432) | `postgres_data` | `pg_isready -h 127.0.0.1` |
 | Redis con AOF | `redis:8.2.7-alpine` | 6379 | `REDIS_HOST_PORT` (6379) | `redis_data` | `redis-cli PING` autenticado |
-| MinIO API | `quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z` | 9000 | `MINIO_API_HOST_PORT` (9000) | `minio_data` | `mc ready local` |
+| MinIO API | `ghcr.io/eduard0corona/paquetenvia-minio:RELEASE.2025-09-07T16-13-09Z` | 9000 | `MINIO_API_HOST_PORT` (9000) | `minio_data` | `mc ready local` |
 | MinIO consola | misma imagen | 9001 | `MINIO_CONSOLE_HOST_PORT` (9001) | `minio_data` | mismo servicio |
 | SMTP mock | `axllent/mailpit:v1.30.3` | 1025 | `MAIL_SMTP_HOST_PORT` (1025) | `mailpit_data` | `/mailpit readyz` |
 | Mailpit UI/API | misma imagen | 8025 | `MAIL_UI_HOST_PORT` (8025) | `mailpit_data` | mismo servicio |
@@ -36,7 +36,10 @@ El healthcheck de PostgreSQL sondea por TCP (`pg_isready -h 127.0.0.1`) y no por
 socket Unix: la lectura TCP evita tratar el servidor temporal de `initdb`, que
 escucha solo en el socket, como si fuera el servidor final.
 
-El bootstrap de MinIO usa `quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z`. Todas las
+El bootstrap de MinIO usa `ghcr.io/eduard0corona/paquetenvia-minio-mc:RELEASE.2025-08-13T08-35-41Z`.
+Ambas imágenes MinIO son espejos públicos sin modificar de las de `quay.io/minio`,
+que ya no permite descargas anónimas; se descargan sin iniciar sesión en GHCR
+(ver [espejo de MinIO](../operations/minio-ci-image-mirror.md)). Todas las
 imágenes conservan además un digest `sha256` en el Compose. PostgreSQL 18 usa el
 montaje oficial `/var/lib/postgresql`, que contiene el `PGDATA` versionado;
 Redis Alpine reduce el tamaño sin cambiar su persistencia AOF; las versiones de
@@ -53,9 +56,10 @@ roles runtime de la API o del Worker, no es una credencial productiva y será
 reemplazada por el modelo posterior definido por AI-18. `MINIO_BUCKET` es una
 convención local reversible para el smoke test, no una taxonomía productiva.
 
-La imagen de PostGIS seleccionada es `linux/amd64`. Docker Desktop puede usar
-emulación en Apple Silicon; si el rendimiento local resulta insuficiente, no
-cambies la imagen fijada sin una revisión explícita de compatibilidad PostGIS.
+La imagen de PostGIS seleccionada y los espejos de MinIO son `linux/amd64`.
+Docker Desktop puede usar emulación en Apple Silicon o Windows ARM; si el
+rendimiento local resulta insuficiente, no cambies la imagen fijada sin una
+revisión explícita de compatibilidad PostGIS.
 
 ## Variables y accesos locales
 

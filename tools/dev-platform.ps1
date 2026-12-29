@@ -41,6 +41,16 @@ $webUrl = "http://127.0.0.1:3000"
 $applicationDatabaseSuffix = "_dev_platform"
 $requiredSdk = "10.0.405"
 $runningOnWindows = $env:OS -eq "Windows_NT"
+$applicationPorts = @(
+    [pscustomobject]@{ Name = "Api"; Port = 5080 },
+    [pscustomobject]@{ Name = "Worker"; Port = 5081 },
+    [pscustomobject]@{ Name = "Web"; Port = 3000 }
+)
+# DBA-001 verifies the SHA-256 of these exact bytes; a CRLF checkout changes them.
+$baselineFiles = @(
+    "docs/normative/v0.6/database/AI-06_SCHEMA.sql",
+    "docs/normative/v0.6/database/AI-18_DATABASE_ROLE_MODEL.sql"
+)
 
 . (Join-Path $PSScriptRoot "local-environment.common.ps1")
 . (Join-Path $PSScriptRoot "dev-platform-process-identity.ps1")
@@ -199,6 +209,37 @@ function Invoke-Checked([string] $FilePath, [string[]] $Arguments) {
     }
 }
 
+function Assert-BaselineLineEndings {
+    foreach ($relativePath in $baselineFiles) {
+        $path = Join-Path $repositoryRoot $relativePath
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Database baseline file is missing: $relativePath." }
+        if ([Array]::IndexOf([System.IO.File]::ReadAllBytes($path), [byte]13) -ge 0) {
+            throw ("$relativePath has Windows (CRLF) line endings, so the database baseline hash check fails during " +
+                "Bootstrap. Git converted it on checkout (core.autocrlf=true). Clone the repository again with: " +
+                "git clone --config core.autocrlf=false <repository URL>")
+        }
+    }
+}
+
+function Assert-ApplicationPortAvailable($Application) {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Application.Port)
+    try { $listener.Start() }
+    catch {
+        throw ("Loopback port $($Application.Port), used by the local $($Application.Name), is already in use by another " +
+            "process. Close that program and retry; no process was stopped.")
+    }
+    finally { $listener.Stop() }
+}
+
+function ConvertTo-WindowsProcessArgument([string] $Value) {
+    # Start-Process joins -ArgumentList with spaces and does not quote, so a path with a space would split.
+    # Quote with the CommandLineToArgvW rules: double backslashes that precede a quote or the closing quote.
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $escaped = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
 function Invoke-DevSeed([string] $Operation) {
     $connections = Get-Connections
     $previous = @{}
@@ -246,14 +287,24 @@ function Invoke-Doctor {
     try { $observedPnpm = (& $pnpmCommand.FilePath @($pnpmCommand.Prefix) --version).Trim() }
     finally { Pop-Location }
     if ($observedPnpm -ne $expectedPnpm) { throw "Expected pnpm $expectedPnpm but resolved $observedPnpm." }
+    Assert-BaselineLineEndings
+    # Doctor stays read-only: on a fresh clone it checks deploy/.env.example, the file Bootstrap copies.
+    $doctorEnvironmentFile = $resolvedEnvironmentFile
     if (-not (Test-Path -LiteralPath $resolvedEnvironmentFile -PathType Leaf)) {
-        throw "Local environment file is missing: $resolvedEnvironmentFile. Bootstrap may synthesize it after Doctor passes."
+        if ($environmentFileWasProvided) { throw "Environment file not found: $resolvedEnvironmentFile" }
+        Write-Host "deploy/.env.local does not exist yet; Doctor checks deploy/.env.example, which Bootstrap copies to deploy/.env.local."
+        $doctorEnvironmentFile = $environmentExample
     }
     Assert-DockerAvailable
-    $context = Get-EnvironmentContext
+    $context = Get-LocalEnvironmentContext `
+        -ComposeFile (Join-Path $repositoryRoot "deploy/docker-compose.yml") `
+        -EnvironmentFile $doctorEnvironmentFile
     Assert-ComposeStaticPolicy -Context $context
     $existing = Get-ProjectResourceIds -ProjectName $context.ProjectName
     if ($existing.Containers.Count -eq 0) { Assert-ConfiguredPortsAvailable -Context $context }
+    foreach ($application in $applicationPorts) {
+        if ((Get-OwnedProcessStatus $application.Name) -notlike "running*") { Assert-ApplicationPortAvailable $application }
+    }
     $dirty = @(git status --short --untracked-files=normal | Where-Object { $_ -notmatch '^\?\? deploy/\.env\.local$' })
     if ($LASTEXITCODE -ne 0) { throw "Git worktree could not be inspected." }
     if ($dirty.Count -gt 0) { Write-Warning "Git worktree has $($dirty.Count) tracked or untracked entries." }
@@ -433,6 +484,7 @@ function Start-OwnedProcess(
         }
         Remove-Item -LiteralPath $pidPath -Force
     }
+    Assert-ApplicationPortAvailable ($applicationPorts | Where-Object { $_.Name -eq $Name } | Select-Object -First 1)
     $outputPath = Join-Path $logRoot "$($Name.ToLowerInvariant()).out.log"
     $errorPath = Join-Path $logRoot "$($Name.ToLowerInvariant()).err.log"
     $expectedProcessPath = [System.IO.Path]::GetFullPath($FilePath)
@@ -445,7 +497,9 @@ function Start-OwnedProcess(
             WorkingDirectory = $ProcessWorkingDirectory
             WindowStyle = "Hidden"
         }
-        if ($Arguments.Count -gt 0) { $start.ArgumentList = $Arguments }
+        if ($Arguments.Count -gt 0) {
+            $start.ArgumentList = @($Arguments | ForEach-Object { ConvertTo-WindowsProcessArgument $_ })
+        }
         $process = Start-Process @start
     }
     else {
@@ -495,6 +549,22 @@ function Get-ListeningProcessId([int] $Port) {
             if ($null -ne $lsof) {
                 $processIds = @(& $lsof.Source -nP "-iTCP:$Port" -sTCP:LISTEN -t 2>$null |
                     Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } | Select-Object -Unique)
+            }
+        }
+        if ($processIds.Count -eq 0 -and (Test-Path -LiteralPath "/proc/net/tcp" -PathType Leaf)) {
+            # Without ss, lsof 4.95 skips a process whose name has an unclosed "(" such as Next's
+            # "next-server (v16...", so resolve the listening socket's inode through /proc instead.
+            $hexPort = $Port.ToString("X4")
+            $socketTargets = @(Get-Content -LiteralPath "/proc/net/tcp" | Select-Object -Skip 1 | ForEach-Object {
+                $fields = $_.Trim() -split '\s+'
+                if ($fields.Count -gt 9 -and $fields[1] -eq "0100007F:$hexPort" -and $fields[3] -eq "0A") { "socket:[$($fields[9])]" }
+            })
+            if ($socketTargets.Count -gt 0) {
+                $processIds = @(Get-ChildItem -LiteralPath "/proc" -Directory -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match '^\d+$' } | Where-Object {
+                        @(Get-ChildItem -LiteralPath (Join-Path $_.FullName "fd") -ErrorAction SilentlyContinue |
+                            Where-Object { $_.LinkTarget -in $socketTargets }).Count -gt 0
+                    } | ForEach-Object { [int]$_.Name } | Select-Object -Unique)
             }
         }
     }
@@ -575,6 +645,10 @@ function Invoke-Start {
     $env:NODE_ENV = "development"
     $env:PAQUETERIA_DEV_PORTAL_ENABLED = "true"
     $env:NEXT_PUBLIC_API_BASE_URL = $apiUrl
+    # /ops/orders/new confirms an order only with owner-set acceptance versions (Azure sets them per deployment);
+    # locally the web uses the synthetic versions that FreshOrder and the seed send.
+    $env:PAQUETERIA_TERMS_VERSION = "local-synthetic-v1"
+    $env:PAQUETERIA_PRIVACY_VERSION = "local-synthetic-v1"
     # The web CSP connect-src must list the signed-upload storage origin.
     $presignUrl = $env:ProofStorage__PublicPresignUrl
     $env:PAQUETERIA_CSP_CONNECT_SOURCES = if ([string]::IsNullOrWhiteSpace($presignUrl)) { $null } else {
