@@ -4,16 +4,18 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /**
- * Owner decision of 2026-12-29 ("Agregar la prueba"): the app never makes an in-app soft navigation to a public
- * tracking page.
+ * Owner decision of 2026-12-29 ("Agregar la prueba", X40): the app never makes an in-app soft navigation to a public
+ * tracking page. It stays a design rule after owner decision X41 ("Corregirlo").
  *
- * usePublicTracking serves one tracking link per mount, and PublicTrackingShell reads the token from the address once,
- * when it mounts (the JSDoc of usePublicTracking). An App Router soft navigation between two /track URLs does not
- * remount the page: from /track/A to /track/B it kept showing A. Tracking links reach the recipient from outside the
- * app (WhatsApp, a copied link), so the page is entered with a full page load. This guard parses every app source
- * under src with the TypeScript parser and fails on any of these soft navigations whose target is a /track path,
- * wherever it starts: the failure seen is between two tracking pages, but a link in a shared component, such as the
- * not-found page that a malformed /track/a/b reaches, can be followed from a tracking page.
+ * Before X41, usePublicTracking served one tracking link per mount and PublicTrackingShell read the token from the
+ * address once, so an App Router soft navigation from /track/A to /track/B kept showing A and never requested B. Since
+ * X41 the shell follows the address (usePathname) and the hook gives each token and API base its own cycle, so that
+ * navigation shows and requests B (the JSDoc of usePublicTracking; the hook's unit tests and the public-tracking
+ * browser test prove it). The rule stays because tracking links reach the recipient from outside the app (WhatsApp, a
+ * copied link), so the page is entered with a full page load, and an in-app path to it would be a new flow that needs
+ * its own browser test. This guard parses every app source under src with the TypeScript parser and fails on any of
+ * these soft navigations whose target is a /track path, wherever it starts: a link between two tracking pages, or one
+ * in a shared component, such as the not-found page that a malformed /track/a/b reaches.
  *
  * - next/link: href and as of <Link> (a string, a template literal or a UrlObject's pathname), and createElement(Link);
  * - next/form: action of <Form>, which navigates on the client when the form is sent;
@@ -40,11 +42,12 @@ import { describe, expect, it } from "vitest";
  * the absolute URL to show, copy or share it.
  */
 const softNavigationExplanation =
-  "Soft navigation to a public tracking page (/track/...). usePublicTracking serves one tracking link per mount, " +
-  "and PublicTrackingShell reads the token from the address once, when it mounts: see the JSDoc of usePublicTracking " +
-  "in src/tracking/state/use-public-tracking.ts. An App Router soft navigation between two /track URLs does not " +
-  "remount the page, so it keeps showing the link it read first. Reach a tracking page with a full page load (a plain " +
-  "<a href> or window.location), or build the absolute URL only to show, copy or share it";
+  "Soft navigation to a public tracking page (/track/...). Tracking links reach the recipient from outside the app, " +
+  "so the app enters a tracking page only with a full page load: a design rule (X40), kept after X41. " +
+  "usePublicTracking follows a change of link (see the JSDoc of usePublicTracking in " +
+  "src/tracking/state/use-public-tracking.ts), but an in-app path to /track is a new flow: make it a full page load " +
+  "(a plain <a href> or window.location) covered by a browser test, or build the absolute URL only to show, copy or " +
+  "share it";
 
 /** Sources by path, relative to apps/web with forward slashes. */
 type Sources = ReadonlyMap<string, string>;
@@ -842,11 +845,14 @@ describe("the soft-navigation guard itself", () => {
     expect(found.map((site) => site.form)).toEqual(sites);
   });
 
-  it("explains the one-link-per-mount limit and points to the hook's JSDoc", () => {
-    expect(softNavigationExplanation).toContain("one tracking link per mount");
-    expect(softNavigationExplanation).toContain("the JSDoc of usePublicTracking in src/tracking/state/use-public-tracking.ts");
+  it("explains the design rule and points to the hook's JSDoc", () => {
+    expect(softNavigationExplanation).toContain("only with a full page load: a design rule (X40), kept after X41");
+    expect(softNavigationExplanation).toContain("covered by a browser test");
+    expect(softNavigationExplanation).toContain(
+      "the JSDoc of usePublicTracking in src/tracking/state/use-public-tracking.ts",
+    );
     const hook = readFileSync("src/tracking/state/use-public-tracking.ts", "utf8");
-    expect(hook).toContain("Contract: a mount serves one `token` and one `apiBaseUrl` for its whole");
+    expect(hook).toContain("Identity contract (X41): each `token` + `apiBaseUrl` pair is its own link");
     expect(hook).toContain("tracking-soft-navigation-policy.test.ts");
   });
 });

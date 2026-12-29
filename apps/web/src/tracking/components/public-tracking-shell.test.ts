@@ -7,10 +7,21 @@ import { PublicTrackingShell } from "./public-tracking-shell";
 
 const tracking = vi.hoisted(() => ({
   state: null as PublicTrackingState | null,
+  /** The address the App Router reports (usePathname). */
+  pathname: "/track",
+  /** The token and API base each render handed to usePublicTracking. */
+  links: [] as Array<readonly [string | null, string]>,
+}));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => tracking.pathname,
 }));
 
 vi.mock("../state/use-public-tracking", () => ({
-  usePublicTracking: () => tracking.state,
+  usePublicTracking: (token: string | null, apiBaseUrl: string) => {
+    tracking.links.push([token, apiBaseUrl]);
+    return tracking.state;
+  },
 }));
 
 const brandVariable = "NEXT_PUBLIC_TRACKING_BRAND_NAME";
@@ -39,10 +50,18 @@ function state(
 
 const token = "A".repeat(43);
 
-/** Renders the shell as the browser does once the token was read from the URL. */
-function renderInBrowser(current: PublicTrackingState, privacyNoticeUrl: string | null): string {
+/**
+ * Renders the shell as the browser does at an address: the router reports it and window exists. `window.location`
+ * holds another path on purpose, as it still does while the router commits a soft navigation.
+ */
+function renderInBrowser(
+  current: PublicTrackingState,
+  privacyNoticeUrl: string | null,
+  pathname = `/track/${token}`,
+): string {
   tracking.state = current;
-  vi.stubGlobal("window", { location: { pathname: `/track/${token}` } });
+  tracking.pathname = pathname;
+  vi.stubGlobal("window", { location: { pathname: "/track/previous-address" } });
   try {
     return renderToStaticMarkup(createElement(PublicTrackingShell, { privacyNoticeUrl }));
   } finally {
@@ -50,11 +69,17 @@ function renderInBrowser(current: PublicTrackingState, privacyNoticeUrl: string 
   }
 }
 
+/** Renders the shell as the server does for /track/<token>: the router knows the address, there is no window. */
+function renderOnServer(current: PublicTrackingState, privacyNoticeUrl: string | null): string {
+  tracking.state = current;
+  tracking.pathname = `/track/${token}`;
+  return renderToStaticMarkup(createElement(PublicTrackingShell, { privacyNoticeUrl }));
+}
+
 /** Every view a recipient can reach, the server-rendered loading view included. */
 function everyView(privacyNoticeUrl: string | null = null): Record<string, string> {
-  tracking.state = state("loading");
   return {
-    "server loading": renderToStaticMarkup(createElement(PublicTrackingShell, { privacyNoticeUrl })),
+    "server loading": renderOnServer(state("loading"), privacyNoticeUrl),
     loading: renderInBrowser(state("loading"), privacyNoticeUrl),
     "not found": renderInBrowser(state("not-found"), privacyNoticeUrl),
     unavailable: renderInBrowser(state("unavailable"), privacyNoticeUrl),
@@ -70,6 +95,7 @@ let savedBrand: string | undefined;
 beforeEach(() => {
   savedBrand = process.env[brandVariable];
   delete process.env[brandVariable];
+  tracking.links = [];
 });
 afterEach(() => {
   if (savedBrand === undefined) delete process.env[brandVariable];
@@ -167,3 +193,37 @@ describe("public tracking privacy notice link", () => {
     }
   });
 });
+
+// X41 ("Corregirlo"): the shell follows the address the router shows, and reads it on the client only.
+describe("public tracking shell address", () => {
+  const otherToken = "B".repeat(43);
+
+  it("hands usePublicTracking the token of the address the router shows", () => {
+    renderInBrowser(state("loading"), null, `/track/${token}`);
+    renderInBrowser(state("loading"), null, `/track/${otherToken}/`);
+    renderInBrowser(state("loading"), null, `/track/${token}`);
+
+    expect(tracking.links.map(([link]) => link)).toEqual([token, otherToken, token]);
+  });
+
+  it.each(["/track", "/track/not-valid", `/track/${token}/extra`, `/track/${token}x`, "/"])(
+    "hands it null, the uniform not-found view without a request, at %s",
+    (pathname) => {
+      const markup = renderInBrowser(state("not-found"), null, pathname);
+
+      expect(tracking.links.map(([link]) => link)).toEqual([null]);
+      expect(markup).toContain("No pudimos encontrar este seguimiento.");
+    },
+  );
+
+  it("never holds the token while the server renders /track/<token>", () => {
+    const markup = renderOnServer(state("tracking", true), null);
+
+    expect(tracking.links).toHaveLength(1);
+    expect(tracking.links[0][0]).toBeNull();
+    expect(markup).toContain("Consultando tu envío…");
+    expect(markup).not.toContain(token);
+    expect(markup).not.toContain(projection.public_id);
+  });
+});
+

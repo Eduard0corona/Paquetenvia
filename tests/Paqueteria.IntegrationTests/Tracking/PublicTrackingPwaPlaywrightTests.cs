@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using Npgsql;
 using Paqueteria.IntegrationTests.Driver;
 using Paqueteria.IntegrationTests.Realtime;
 using Paqueteria.IntegrationTests.Security;
@@ -19,6 +21,18 @@ public sealed class PublicTrackingPwaPlaywrightTests(
     /// pilot's web container gets it. The <c>.test</c> TLD never resolves and the test never follows the link.
     /// </summary>
     private const string PrivacyNoticeUrl = "https://avisos.synthetic.test/aviso-de-privacidad";
+
+    /// <summary>X41: a second synthetic link, the canonical Base64URL of the bytes 33 to 64, seeded by this class.</summary>
+    private const string SecondTrackingToken = "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A";
+
+    private const string SecondPublicOrderId = "ORD_zyxwvutsrqponmlkjihgfe";
+
+    /// <summary>X41: a well-formed synthetic token (the bytes 65 to 96) that no link has, so the API answers 404.</summary>
+    private const string UnknownTrackingToken = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A";
+
+    private const string LookupPath = "/api/v1/tracking/";
+    private const string LoadingHeading = "Consultando tu envío…";
+    private const string NotFoundHeading = "No pudimos encontrar este seguimiento.";
 
     [Fact]
     [Trait("Category", "PublicTrackingPwa")]
@@ -208,6 +222,279 @@ public sealed class PublicTrackingPwaPlaywrightTests(
 
         Assert.False(web.OutputContains(
             PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken));
+    }
+
+    /// <summary>
+    /// X41 ("Corregirlo"): an App Router soft navigation between two synthetic tracking links, made with the router that
+    /// next/link and useRouter drive (<c>window.next.router.push</c>), follows the address. The second link shows with
+    /// nothing of the first from the first render after the address changes, it is requested and gets its own
+    /// TrackingHub connection while the first one closes; Back shows the first link again; a malformed link and an
+    /// unknown one show the uniform not-found view, the malformed one without a request. The document loads once.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "PublicTrackingPwa")]
+    public async Task Soft_navigation_between_tracking_links_follows_the_address_without_leftovers()
+    {
+        await SeedSecondTrackingLinkAsync();
+        using var nextPort = LoopbackPortLease.Acquire();
+        var nextOrigin = $"http://127.0.0.1:{nextPort.Port}";
+        var recorder = new RealtimeAuthorizationRecorder();
+        await using var api = new RealtimeKestrelWebApplicationFactory(
+            database.ApplicationConnectionString,
+            recorder,
+            allowedOrigin: nextOrigin,
+            configurationOverrides: new Dictionary<string, string?>
+            {
+                ["PublicTracking:AllowedOrigins:0"] = nextOrigin,
+                ["PublicTracking:LookupPermitLimit"] = "1000",
+            },
+            useHttps: true);
+        var apiAddress = api.Start();
+        await using var web = await DriverStopsNextServer.StartProductionAsync(
+            apiAddress.GetLeftPart(UriPartial.Authority),
+            nextPort,
+            runtimeEnvironment: new Dictionary<string, string>
+            {
+                ["PAQUETERIA_PRIVACY_NOTICE_URL"] = PrivacyNoticeUrl,
+            });
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(
+            new BrowserTypeLaunchOptions { Headless = true });
+        await using var context = await browser.NewContextAsync(
+            new BrowserNewContextOptions
+            {
+                ViewportSize = new ViewportSize { Width = 390, Height = 844 },
+                // Scoped to this context only: the API listens on loopback TLS with a certificate generated for this
+                // test process.
+                IgnoreHTTPSErrors = true,
+            });
+
+        // The server renders the generic shell for /track/<token>: its markup never holds the token. Next's inline
+        // router payload (<script> elements) repeats the request address, as it does for every App Router page.
+        var serverRender = await context.APIRequest.GetAsync(
+            new Uri(web.BaseAddress, $"/track/{PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken}").AbsoluteUri);
+        Assert.Equal(200, serverRender.Status);
+        var serverMarkup = Regex.Replace(
+            await serverRender.TextAsync(),
+            "<script\\b[^>]*>.*?</script>",
+            string.Empty,
+            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        Assert.Contains($"<h1>{LoadingHeading}</h1>", serverMarkup, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken,
+            serverMarkup,
+            StringComparison.Ordinal);
+
+        var page = await context.NewPageAsync();
+        var lookups = new ConcurrentQueue<string>();
+        var documentLoads = 0;
+        page.Request += (_, request) =>
+        {
+            if (request.IsNavigationRequest && request.Frame == page.MainFrame)
+            {
+                Interlocked.Increment(ref documentLoads);
+            }
+
+            var path = new Uri(request.Url).AbsolutePath;
+            if (path.StartsWith(LookupPath, StringComparison.Ordinal))
+            {
+                lookups.Enqueue(path[LookupPath.Length..]);
+            }
+        };
+
+        await page.GotoAsync(
+            new Uri(web.BaseAddress, $"/track/{PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken}")
+                .AbsoluteUri);
+        await ExpectTrackingAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
+        AssertOnlyRequested(lookups, 0, PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken);
+        await page.EvaluateAsync(RecordRendersScript);
+
+        // A → B, in the same document.
+        var sent = lookups.Count;
+        await SoftNavigateAsync(page, $"/track/{SecondTrackingToken}");
+        await ExpectTrackingAsync(page, SecondPublicOrderId, "En tránsito");
+        await AssertShowsNothingOfAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        AssertOnlyRequested(lookups, sent, SecondTrackingToken);
+        await AssertEveryRenderAtAddressAsync(
+            page,
+            $"/track/{SecondTrackingToken}",
+            PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId);
+        Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
+
+        // Back to A. The browser changes the address before the router renders (popstate), so only the result is
+        // checked here.
+        sent = lookups.Count;
+        await page.GoBackAsync();
+        await page.WaitForURLAsync($"**/track/{PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken}");
+        await ExpectTrackingAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        await AssertShowsNothingOfAsync(page, SecondPublicOrderId, "En tránsito");
+        AssertOnlyRequested(lookups, sent, PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken);
+        Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
+
+        // A malformed link: the uniform not-found view, without a request, and A's connection closes.
+        sent = lookups.Count;
+        await page.EvaluateAsync(RecordRendersScript);
+        await SoftNavigateAsync(page, "/track/not-valid");
+        await page.Locator("main h1").GetByText(NotFoundHeading, new() { Exact = true }).WaitForAsync();
+        await AssertShowsNothingOfAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        await AssertEveryRenderAtAddressAsync(
+            page,
+            "/track/not-valid",
+            PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId);
+        Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(sent, lookups.Count);
+
+        // An unknown link: requested, answered 404 by the API, and the same not-found view.
+        var unknownLookup = page.WaitForResponseAsync(response =>
+            response.Url.EndsWith($"{LookupPath}{UnknownTrackingToken}", StringComparison.Ordinal));
+        await SoftNavigateAsync(page, $"/track/{UnknownTrackingToken}");
+        Assert.Equal(404, (await unknownLookup).Status);
+        await page.Locator("main h1").GetByText(NotFoundHeading, new() { Exact = true }).WaitForAsync();
+        await AssertPrivacyNoticeLinkAsync(page);
+        AssertOnlyRequested(lookups, sent, UnknownTrackingToken);
+
+        Assert.Equal(1, Volatile.Read(ref documentLoads));
+        Assert.Equal("kept", await page.EvaluateAsync<string>("() => window.__x41Document"));
+        foreach (var token in new[]
+                 {
+                     PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken,
+                     SecondTrackingToken,
+                     UnknownTrackingToken,
+                 })
+        {
+            Assert.False(web.OutputContains(token));
+        }
+    }
+
+    /// <summary>
+    /// Records, for every change of the page, the address and the text it shows, from now on. The document marker
+    /// proves later that every navigation stayed in this document.
+    /// </summary>
+    private const string RecordRendersScript =
+        """
+        () => {
+          window.__x41Document = "kept";
+          window.__x41Observer?.disconnect();
+          window.__x41Renders = [];
+          window.__x41Observer = new MutationObserver(() => window.__x41Renders.push({
+            path: location.pathname,
+            text: document.querySelector("main")?.innerText ?? "",
+          }));
+          window.__x41Observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+        }
+        """;
+
+    /// <summary>The App Router soft navigation that next/link and useRouter().push make.</summary>
+    private static async Task SoftNavigateAsync(IPage page, string path)
+    {
+        await page.EvaluateAsync("path => window.next.router.push(path)", path);
+        await page.WaitForURLAsync($"**{path}");
+    }
+
+    private static async Task ExpectTrackingAsync(IPage page, string publicOrderId, string status)
+    {
+        await page.Locator(".trackingPublicId").GetByText(publicOrderId, new() { Exact = true }).WaitForAsync();
+        await page.Locator(".trackingStatus").GetByText(status, new() { Exact = true }).WaitForAsync();
+    }
+
+    private static async Task AssertShowsNothingOfAsync(IPage page, params string[] previous)
+    {
+        var shown = await page.Locator("main").InnerTextAsync();
+        foreach (var text in previous)
+        {
+            Assert.DoesNotContain(text, shown, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Every change of the page once a push made the address <paramref name="path"/> (the router writes the history in
+    /// the same commit as the new view) showed nothing of the previous link, and the first one showed the loading or
+    /// not-found view, never the previous projection.
+    /// </summary>
+    private static async Task AssertEveryRenderAtAddressAsync(IPage page, string path, string previousPublicOrderId)
+    {
+        var renders = await page.EvaluateAsync<RecordedRender[]>("() => window.__x41Renders");
+        var atAddress = renders.Where(render => render.Path == path).ToArray();
+        Assert.NotEmpty(atAddress);
+        Assert.All(atAddress, render => Assert.DoesNotContain(previousPublicOrderId, render.Text, StringComparison.Ordinal));
+        Assert.True(
+            atAddress[0].Text.Contains(LoadingHeading, StringComparison.Ordinal) ||
+            atAddress[0].Text.Contains(NotFoundHeading, StringComparison.Ordinal),
+            atAddress[0].Text);
+    }
+
+    /// <summary>Every lookup sent since <paramref name="since"/> was for <paramref name="token"/>, and there was one.</summary>
+    private static void AssertOnlyRequested(ConcurrentQueue<string> lookups, int since, string token)
+    {
+        var sent = lookups.Skip(since).ToArray();
+        Assert.NotEmpty(sent);
+        Assert.All(sent, link => Assert.Equal(token, link));
+    }
+
+    /// <summary>
+    /// X41: a second link on its own synthetic order (a copy of the seeded one, in transit, with one public event),
+    /// added once to this class's database. The seeded link and every other test of the class stay as they were.
+    /// </summary>
+    private async Task SeedSecondTrackingLinkAsync()
+    {
+        await using var connection = new NpgsqlConnection(database.AdminConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO pricing.quotes
+            SELECT (pg_catalog.jsonb_populate_record(
+                NULL::pricing.quotes,
+                pg_catalog.to_jsonb(source) ||
+                pg_catalog.jsonb_build_object('id','55555555-5555-5555-5555-5555555555b2'))).*
+            FROM pricing.quotes source
+            WHERE id='55555555-5555-5555-5555-555555555555'
+            ON CONFLICT (id) DO NOTHING;
+
+            INSERT INTO orders.orders
+            SELECT (pg_catalog.jsonb_populate_record(
+                NULL::orders.orders,
+                pg_catalog.to_jsonb(source) ||
+                pg_catalog.jsonb_build_object(
+                    'id','66666666-6666-6666-6666-6666666666b2',
+                    'quote_id','55555555-5555-5555-5555-5555555555b2',
+                    'public_id',@public_id,
+                    'status','IN_TRANSIT',
+                    'version',2))).*
+            FROM orders.orders source
+            WHERE id='66666666-6666-6666-6666-666666666666'
+            ON CONFLICT (id) DO NOTHING;
+
+            INSERT INTO orders.public_tracking_tokens(id,order_id,owner_org_id,token_hash,expires_at,revoked_at)
+            VALUES (
+              '77777777-7777-7777-7777-7777777777b2',
+              '66666666-6666-6666-6666-6666666666b2',
+              '11111111-1111-1111-1111-111111111111',
+              extensions.digest(pg_catalog.convert_to(@token,'UTF8'),'sha256'),
+              clock_timestamp()+interval '1 day',
+              NULL)
+            ON CONFLICT (id) DO NOTHING;
+
+            INSERT INTO orders.order_events(id,order_id,owner_org_id,aggregate_version,event_type,public_event_code,payload,occurred_at)
+            VALUES (
+              '88888888-8888-8888-8888-8888888888b2',
+              '66666666-6666-6666-6666-6666666666b2',
+              '11111111-1111-1111-1111-111111111111',
+              1,'PICKED_UP','PICKED_UP','{}',clock_timestamp()-interval '2 minutes')
+            ON CONFLICT (id) DO NOTHING;
+            """,
+            connection);
+        command.Parameters.AddWithValue("public_id", SecondPublicOrderId);
+        command.Parameters.AddWithValue("token", SecondTrackingToken);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private sealed class RecordedRender
+    {
+        public string Path { get; set; } = string.Empty;
+        public string Text { get; set; } = string.Empty;
     }
 
     /// <summary>
