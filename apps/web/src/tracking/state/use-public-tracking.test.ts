@@ -42,10 +42,15 @@ vi.mock("../realtime/public-tracking-realtime", () => ({
   },
 }));
 
-// Synthetic tokens and projections only: canonical Base64URL of the bytes 1-32, 33-64 and 65-96.
+/** A synthetic tracking token: the canonical Base64URL of the 32 bytes `first`, `first + 1`, … */
+const syntheticToken = (first: number) =>
+  Buffer.from(Array.from({ length: 32 }, (_, index) => first + index)).toString("base64url");
+
+// Synthetic tokens and projections only: the AI-24 test vector (bytes 1-32), and the bytes 33-64 and 65-96 derived
+// when the suite runs.
 const token = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
-const otherToken = "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A";
-const unknownToken = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A";
+const otherToken = syntheticToken(33);
+const unknownToken = syntheticToken(65);
 const apiBaseUrl = "https://api.synthetic.local";
 const otherApiBaseUrl = "https://api-2.synthetic.local";
 const projection = {

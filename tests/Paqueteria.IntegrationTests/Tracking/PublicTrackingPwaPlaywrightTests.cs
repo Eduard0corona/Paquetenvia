@@ -23,12 +23,12 @@ public sealed class PublicTrackingPwaPlaywrightTests(
     private const string PrivacyNoticeUrl = "https://avisos.synthetic.test/aviso-de-privacidad";
 
     /// <summary>X41: a second synthetic link, the canonical Base64URL of the bytes 33 to 64, seeded by this class.</summary>
-    private const string SecondTrackingToken = "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A";
+    private static readonly string SecondTrackingToken = SyntheticTrackingToken(33);
 
     private const string SecondPublicOrderId = "ORD_zyxwvutsrqponmlkjihgfe";
 
     /// <summary>X41: a well-formed synthetic token (the bytes 65 to 96) that no link has, so the API answers 404.</summary>
-    private const string UnknownTrackingToken = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A";
+    private static readonly string UnknownTrackingToken = SyntheticTrackingToken(65);
 
     private const string LookupPath = "/api/v1/tracking/";
     private const string LoadingHeading = "Consultando tu envío…";
@@ -490,6 +490,14 @@ public sealed class PublicTrackingPwaPlaywrightTests(
         command.Parameters.AddWithValue("token", SecondTrackingToken);
         await command.ExecuteNonQueryAsync();
     }
+
+    /// <summary>
+    /// A synthetic tracking token derived when the suite runs: the canonical Base64URL (no padding) of the 32 bytes
+    /// <paramref name="first"/>, <paramref name="first"/> + 1, and so on.
+    /// </summary>
+    private static string SyntheticTrackingToken(int first) =>
+        System.Buffers.Text.Base64Url.EncodeToString(
+            Enumerable.Range(first, 32).Select(value => (byte)value).ToArray());
 
     private sealed class RecordedRender
     {
