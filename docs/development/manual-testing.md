@@ -8,11 +8,19 @@ proveedores, credenciales ni datos reales.
 ## Requisitos y límites de seguridad
 
 - SDK .NET `10.0.405`, Node `24.13.0`, pnpm `11.15.1`, PowerShell 7 y Docker.
-- Windows: Docker Desktop con contenedores Linux (backend WSL2) y el repositorio
-  clonado sin conversión de fin de línea:
-  `git clone --config core.autocrlf=false <URL del repositorio>`. Con la
-  conversión por defecto de Git para Windows, el baseline AI-06/AI-18 cambia de
-  hash y `Doctor` se detiene con un mensaje que indica cómo volver a clonar.
+- Windows: Docker Desktop con contenedores Linux (backend WSL2). El
+  `.gitattributes` de la raíz impide que Git convierta los fines de línea de los
+  dos archivos del baseline cuyo hash verifica `Bootstrap`
+  (`docs/normative/v0.6/database/AI-06_SCHEMA.sql` y
+  `AI-18_DATABASE_ROLE_MODEL.sql`). Para este flujo basta un `git clone` normal,
+  aunque Git para Windows convierta por defecto (`core.autocrlf=true`). La regla
+  no cubre el resto del paquete normativo: con esa conversión, los demás
+  archivos de `docs/normative/v0.6/` (`.md`, `.yaml`, `.json`…) se extraen con
+  CRLF y `validate_contracts.py` reporta hashes que no coinciden con
+  `MANIFEST.json`. Quien vaya a ejecutar ese validador o a editar contratos debe
+  clonar sin conversión:
+  `git clone --config core.autocrlf=false <URL del repositorio>`. Un clon
+  anterior al `.gitattributes` se corrige como indica la sección siguiente.
 - Los puertos de API (`5080`), Worker (`5081`) y web (`3000`) son fijos;
   `Doctor` y `Start` fallan con un mensaje claro si otro programa los ocupa. Los
   de PostgreSQL, Redis, MinIO y Mailpit se cambian en `deploy/.env.local` (si aún
@@ -27,6 +35,41 @@ proveedores, credenciales ni datos reales.
 - `.local/` contiene estado, PIDs, logs y secretos runtime locales ignorados.
   `PrintAccess` nunca muestra passwords de PostgreSQL, Redis o MinIO.
 - Todo nombre, contacto, teléfono, dirección y objeto del seed es sintético.
+
+### Clon de Windows anterior al `.gitattributes`
+
+Un clon hecho con `core.autocrlf=true` antes de que existiera `.gitattributes`
+conserva los dos SQL del baseline con CRLF aun después de actualizarse, y
+`Doctor` se detiene con un mensaje que indica cómo volver a clonar. Ante
+cualquier duda, un clon nuevo es lo más seguro. Para corregir el clon existente,
+opere sólo sobre esas dos rutas exactas y revise primero que no tengan cambios
+locales:
+
+```powershell
+$baseline = @(
+  "docs/normative/v0.6/database/AI-06_SCHEMA.sql",
+  "docs/normative/v0.6/database/AI-18_DATABASE_ROLE_MODEL.sql"
+)
+git status --short -- $baseline
+git diff --cached --stat -- $baseline
+git diff --ignore-cr-at-eol --stat -- $baseline
+```
+
+`git status` puede marcar los dos archivos como modificados sólo por los CRLF.
+Las otras dos órdenes no deben imprimir nada: la primera muestra cambios
+preparados (staged) y la segunda cambios de contenido sin preparar, sin contar
+los fines de línea. Si alguna imprime algo, guarde la diferencia
+(`git diff HEAD -- $baseline > baseline-local.patch`) y use un clon nuevo; el
+baseline no se edita a mano. Si no imprimen nada, vuelva a extraer sólo esos dos
+archivos y compruebe el resultado:
+
+```powershell
+Remove-Item -LiteralPath $baseline
+git checkout -- $baseline
+git ls-files --eol -- $baseline   # ambos con w/lf
+pwsh ./tools/dev-platform.ps1 Doctor
+dotnet run --project tools/Paqueteria.DatabaseMigrator -- verify   # Baseline v0.6: VERIFIED
+```
 
 ## Recorrido de 10–15 minutos
 

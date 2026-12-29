@@ -1,0 +1,2 @@
+# DBA-001 verifies the SHA-256 of these exact bytes: Git must never convert their line endings.
+docs/normative/v0.6/database/*.sql -text
