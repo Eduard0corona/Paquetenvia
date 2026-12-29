@@ -82,11 +82,8 @@ Recorrido de una orden completa desde la interfaz:
    público de seguimiento. Ábralo en otra ventana: muestra la guía, el estado y
    el historial, sin datos de contacto.
 
-Con `next dev`, la primera carga del seguimiento puede mostrar «El seguimiento
-no está disponible temporalmente»; **Reintentar** (o la consulta automática de
-30 segundos) lo carga. Es un efecto del modo desarrollo de React, no de la API.
-`next dev` también reescribe `apps/web/next-env.d.ts`; no lo incluya en un
-commit (`git checkout -- apps/web/next-env.d.ts`).
+`next dev` reescribe `apps/web/next-env.d.ts`; no lo incluya en un commit
+(`git checkout -- apps/web/next-env.d.ts`).
 
 Para crear una orden mediante contratos reales de API:
 

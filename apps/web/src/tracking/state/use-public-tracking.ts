@@ -33,6 +33,19 @@ export interface PublicTrackingState {
   readonly refresh: () => void;
 }
 
+/**
+ * Public tracking state for one tracking link.
+ *
+ * Contract: a mount serves one `token` and one `apiBaseUrl` for its whole
+ * life. Changing either without a remount is not supported: the previous
+ * projection and view are not reset, and the realtime callbacks and the 404
+ * `stop()` of the previous link share this mount's refs. Give a new link a new
+ * mount (for example a `key`). PublicTrackingShell meets this by reading the
+ * token once per mount; the API base is fixed for the page load. An App Router
+ * soft navigation between two `/track/...` URLs keeps the shell mounted with
+ * its first token, so links between tracking pages must be full page loads;
+ * the app has no such link today.
+ */
 export function usePublicTracking(
   token: string | null,
   apiBaseUrl: string,
@@ -66,7 +79,7 @@ export function usePublicTracking(
       const request = api
         .getProjection(token, controller.signal)
         .then((next) => {
-          if (stopped.current) return null;
+          if (stopped.current || controller.signal.aborted) return null;
           projectionRef.current = next;
           setProjection(next);
           setLastUpdated(new Date());
@@ -75,7 +88,7 @@ export function usePublicTracking(
           return next;
         })
         .catch(async (error: unknown) => {
-          if (stopped.current) return null;
+          if (stopped.current || controller.signal.aborted) return null;
           const category =
             error instanceof PublicTrackingApiError
               ? error.category
@@ -95,8 +108,8 @@ export function usePublicTracking(
           return null;
         })
         .finally(() => {
-          activeRequest.current = null;
-          requestAbort.current = null;
+          if (activeRequest.current === request) activeRequest.current = null;
+          if (requestAbort.current === controller) requestAbort.current = null;
         });
       activeRequest.current = request;
       return request;
@@ -158,7 +171,11 @@ export function usePublicTracking(
 
     return () => {
       stopped.current = true;
+      // React may run this effect again on the same component (StrictMode in
+      // `next dev`): the next run must start its own request, not reuse this one.
       requestAbort.current?.abort();
+      requestAbort.current = null;
+      activeRequest.current = null;
       if (polling !== null) clearInterval(polling);
       if (debounce.current !== null) clearTimeout(debounce.current);
       document.removeEventListener("visibilitychange", visible);
