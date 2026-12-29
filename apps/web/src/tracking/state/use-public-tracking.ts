@@ -44,7 +44,8 @@ export interface PublicTrackingState {
  * token once per mount; the API base is fixed for the page load. An App Router
  * soft navigation between two `/track/...` URLs keeps the shell mounted with
  * its first token, so links between tracking pages must be full page loads;
- * the app has no such link today.
+ * the app has no such link today. `src/tracking/tracking-soft-navigation-policy.test.ts`
+ * fails on any in-app soft navigation to `/track`.
  */
 export function usePublicTracking(
   token: string | null,
