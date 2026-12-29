@@ -33,6 +33,19 @@ export interface PublicTrackingState {
   readonly refresh: () => void;
 }
 
+/**
+ * Public tracking state for one tracking link.
+ *
+ * Contract: a mount serves one `token` and one `apiBaseUrl` for its whole
+ * life. Changing either without a remount is not supported: the previous
+ * projection and view are not reset, and the realtime callbacks and the 404
+ * `stop()` of the previous link share this mount's refs. Give a new link a new
+ * mount (for example a `key`). PublicTrackingShell meets this by reading the
+ * token once per mount; the API base is fixed for the page load. An App Router
+ * soft navigation between two `/track/...` URLs keeps the shell mounted with
+ * its first token, so links between tracking pages must be full page loads;
+ * the app has no such link today.
+ */
 export function usePublicTracking(
   token: string | null,
   apiBaseUrl: string,
