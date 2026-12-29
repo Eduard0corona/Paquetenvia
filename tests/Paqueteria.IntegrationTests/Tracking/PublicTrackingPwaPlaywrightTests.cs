@@ -228,8 +228,10 @@ public sealed class PublicTrackingPwaPlaywrightTests(
     /// X41 ("Corregirlo"): an App Router soft navigation between two synthetic tracking links, made with the router that
     /// next/link and useRouter drive (<c>window.next.router.push</c>), follows the address. The second link shows with
     /// nothing of the first from the first render after the address changes, it is requested and gets its own
-    /// TrackingHub connection while the first one closes; Back shows the first link again; a malformed link and an
-    /// unknown one show the uniform not-found view, the malformed one without a request. The document loads once.
+    /// TrackingHub connection while the first one closes. Back and Forward, with a router that has to fetch the restored
+    /// page and is held, never paint the previous link at the new address; the same link (a query change) never
+    /// resets. A malformed link and an unknown one show the uniform not-found view, the malformed one without a
+    /// request. The document loads once.
     /// </summary>
     [Fact]
     [Trait("Category", "PublicTrackingPwa")]
@@ -286,6 +288,21 @@ public sealed class PublicTrackingPwaPlaywrightTests(
             StringComparison.Ordinal);
 
         var page = await context.NewPageAsync();
+        await page.AddInitScriptAsync(BeforeRouterSamplerScript);
+        var rscDelay = new RscDelay();
+        await page.RouteAsync(
+            $"{web.BaseAddress.GetLeftPart(UriPartial.Authority)}/track/**",
+            async route =>
+            {
+                var headers = await route.Request.AllHeadersAsync();
+                if (rscDelay.Enabled && headers.TryGetValue("rsc", out var rsc) && rsc == "1")
+                {
+                    rscDelay.Delayed.Enqueue(new Uri(route.Request.Url).AbsolutePath);
+                    await Task.Delay(RscDelayMilliseconds);
+                }
+
+                await route.ContinueAsync();
+            });
         var lookups = new ConcurrentQueue<string>();
         var documentLoads = 0;
         page.Request += (_, request) =>
@@ -323,27 +340,58 @@ public sealed class PublicTrackingPwaPlaywrightTests(
         Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
         Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
 
-        // Back to A. The browser changes the address before the router renders (popstate), so only the result is
-        // checked here.
+        // Back to A, then Forward to B, each with a slow router: Back/Forward (popstate) changes the address before the
+        // router handles it, and router.refresh() has dropped Next's back/forward cache, so the router must fetch the
+        // restored page, and that fetch is held for 1.5 s. Every painted frame at the new
+        // address, and the view right after the router's own popstate listener, show nothing of the previous link.
         sent = lookups.Count;
-        await page.GoBackAsync();
-        await page.WaitForURLAsync($"**/track/{PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken}");
+        var firstAddress = $"/track/{PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken}";
+        var secondAddress = $"/track/{SecondTrackingToken}";
+        await TraverseWithSlowRouterAsync(page, rscDelay, back: true, firstAddress);
         await ExpectTrackingAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
         await AssertShowsNothingOfAsync(page, SecondPublicOrderId, "En tránsito");
+        await AssertNoPaintedFrameShowsAsync(page, firstAddress, SecondPublicOrderId);
         AssertOnlyRequested(lookups, sent, PostgreSqlSecurityWebApplicationFactory.ValidTrackingToken);
         Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
         Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
 
-        // A malformed link: the uniform not-found view, without a request, and A's connection closes.
+        sent = lookups.Count;
+        await TraverseWithSlowRouterAsync(page, rscDelay, back: false, secondAddress);
+        await ExpectTrackingAsync(page, SecondPublicOrderId, "En tránsito");
+        await AssertShowsNothingOfAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        await AssertNoPaintedFrameShowsAsync(page, secondAddress, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId);
+        AssertOnlyRequested(lookups, sent, SecondTrackingToken);
+        Assert.True(await recorder.WaitForNextTrackingAcceptedAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
+
+        // Control, the same link: a push that only adds a query, then Back and Forward with the same slow router. B
+        // stays on screen in every painted frame, with no loading view, and nothing is requested again.
+        sent = lookups.Count;
+        await StartFrameSamplingAsync(page);
+        await SoftNavigateAsync(page, $"{secondAddress}?vista=1");
+        await TraverseWithSlowRouterAsync(page, rscDelay, back: true, secondAddress, sample: false);
+        await TraverseWithSlowRouterAsync(page, rscDelay, back: false, $"{secondAddress}?vista=1", sample: false);
+        var unchanged = await ReadFramesAsync(page);
+        Assert.Contains(unchanged, frame => frame.Phase == "frame");
+        Assert.All(
+            unchanged.Where(frame => frame.Phase != "before-router"),
+            frame =>
+            {
+                Assert.Contains(SecondPublicOrderId, frame.Text, StringComparison.Ordinal);
+                Assert.DoesNotContain(LoadingHeading, frame.Text, StringComparison.Ordinal);
+            });
+        Assert.Equal(sent, lookups.Count);
+
+        // A malformed link: the uniform not-found view, without a request, and B's connection closes.
         sent = lookups.Count;
         await page.EvaluateAsync(RecordRendersScript);
         await SoftNavigateAsync(page, "/track/not-valid");
         await page.Locator("main h1").GetByText(NotFoundHeading, new() { Exact = true }).WaitForAsync();
-        await AssertShowsNothingOfAsync(page, PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId, "En reparto");
+        await AssertShowsNothingOfAsync(page, SecondPublicOrderId, "En tránsito");
         await AssertEveryRenderAtAddressAsync(
             page,
             "/track/not-valid",
-            PostgreSqlSecurityWebApplicationFactory.ValidPublicOrderId);
+            SecondPublicOrderId);
         Assert.True(await recorder.WaitForNextTrackingClosedAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(sent, lookups.Count);
 
@@ -386,6 +434,115 @@ public sealed class PublicTrackingPwaPlaywrightTests(
           window.__x41Observer.observe(document.body, { subtree: true, childList: true, characterData: true });
         }
         """;
+
+    private const int RscDelayMilliseconds = 1500;
+
+    /// <summary>
+    /// Registered before any page script, so it runs before the router's own popstate listener: what the document
+    /// holds when the address has already changed and the router has not handled the traversal yet.
+    /// </summary>
+    private const string BeforeRouterSamplerScript =
+        """
+        addEventListener("popstate", () => window.__x41Frames?.push({
+          path: location.pathname,
+          text: document.querySelector("main")?.innerText ?? "",
+          phase: "before-router",
+        }));
+        """;
+
+    /// <summary>
+    /// Samples, from now on, the address and the view at every animation frame (what is painted) and right after the
+    /// router's own popstate listener.
+    /// </summary>
+    private const string StartFrameSamplingScript =
+        """
+        () => {
+          const sample = phase => window.__x41Frames.push({
+            path: location.pathname,
+            text: document.querySelector("main")?.innerText ?? "",
+            phase,
+          });
+          window.__x41Frames = [];
+          if (!window.__x41AfterRouter) {
+            window.__x41AfterRouter = true;
+            addEventListener("popstate", () => sample("after-router"));
+          }
+          cancelAnimationFrame(window.__x41Raf);
+          const tick = () => {
+            sample("frame");
+            window.__x41Raf = requestAnimationFrame(tick);
+          };
+          tick();
+        }
+        """;
+
+    private static Task StartFrameSamplingAsync(IPage page) => page.EvaluateAsync(StartFrameSamplingScript);
+
+    private static Task<SampledFrame[]> ReadFramesAsync(IPage page) =>
+        page.EvaluateAsync<SampledFrame[]>("() => { cancelAnimationFrame(window.__x41Raf); return window.__x41Frames; }");
+
+    /// <summary>
+    /// Drops Next's back/forward cache (router.refresh()), holds the router's fetches of the restored page, and goes
+    /// Back or Forward to <paramref name="pathAndQuery"/>, checking that the router fetched that page while held. With
+    /// <paramref name="sample"/>, frames are sampled from just before the traversal.
+    /// </summary>
+    private static async Task TraverseWithSlowRouterAsync(
+        IPage page,
+        RscDelay rscDelay,
+        bool back,
+        string pathAndQuery,
+        bool sample = true)
+    {
+        var refreshed = page.WaitForResponseAsync(response =>
+            response.Request.Headers.TryGetValue("rsc", out var rsc) && rsc == "1");
+        await page.EvaluateAsync("() => window.next.router.refresh()");
+        await refreshed;
+        if (sample)
+        {
+            await StartFrameSamplingAsync(page);
+        }
+
+        rscDelay.Enabled = true;
+        var delayedBefore = rscDelay.Delayed.Count;
+        if (back)
+        {
+            await page.GoBackAsync();
+        }
+        else
+        {
+            await page.GoForwardAsync();
+        }
+
+        await page.WaitForURLAsync(url => new Uri(url).PathAndQuery == pathAndQuery);
+        await WaitForDelayedFetchAsync(rscDelay, delayedBefore, pathAndQuery.Split('?')[0]);
+        rscDelay.Enabled = false;
+    }
+
+    /// <summary>The router fetched the restored page while the delay was on: the traversal had a slow router.</summary>
+    private static async Task WaitForDelayedFetchAsync(RscDelay rscDelay, int delayedBefore, string path)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!rscDelay.Delayed.Skip(delayedBefore).Contains(path) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Contains(path, rscDelay.Delayed.Skip(delayedBefore));
+    }
+
+    /// <summary>
+    /// No frame painted at <paramref name="path"/>, and no view right after the router's popstate listener, held the
+    /// previous link; the first such view was the loading view or the new link.
+    /// </summary>
+    private static async Task AssertNoPaintedFrameShowsAsync(IPage page, string path, string previousPublicOrderId)
+    {
+        var frames = (await ReadFramesAsync(page)).Where(frame => frame.Path == path).ToArray();
+        var seen = frames.Where(frame => frame.Phase != "before-router").ToArray();
+        Assert.Contains(seen, frame => frame.Phase == "after-router");
+        Assert.Contains(seen, frame => frame.Phase == "frame");
+        Assert.All(seen, frame => Assert.DoesNotContain(previousPublicOrderId, frame.Text, StringComparison.Ordinal));
+        Assert.Contains(frames, frame => frame.Phase == "before-router");
+    }
 
     /// <summary>The App Router soft navigation that next/link and useRouter().push make.</summary>
     private static async Task SoftNavigateAsync(IPage page, string path)
@@ -498,6 +655,27 @@ public sealed class PublicTrackingPwaPlaywrightTests(
     private static string SyntheticTrackingToken(int first) =>
         System.Buffers.Text.Base64Url.EncodeToString(
             Enumerable.Range(first, 32).Select(value => (byte)value).ToArray());
+
+    private sealed class SampledFrame
+    {
+        public string Path { get; set; } = string.Empty;
+        public string Text { get; set; } = string.Empty;
+        public string Phase { get; set; } = string.Empty;
+    }
+
+    /// <summary>The switch and the record of the delay that the test puts on the router's fetches (RSC requests).</summary>
+    private sealed class RscDelay
+    {
+        private volatile bool _enabled;
+
+        public bool Enabled
+        {
+            get => _enabled;
+            set => _enabled = value;
+        }
+
+        public ConcurrentQueue<string> Delayed { get; } = new();
+    }
 
     private sealed class RecordedRender
     {
