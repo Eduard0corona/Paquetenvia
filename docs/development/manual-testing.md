@@ -8,11 +8,15 @@ proveedores, credenciales ni datos reales.
 ## Requisitos y límites de seguridad
 
 - SDK .NET `10.0.405`, Node `24.13.0`, pnpm `11.15.1`, PowerShell 7 y Docker.
-- Windows: Docker Desktop con contenedores Linux (backend WSL2) y el repositorio
-  clonado sin conversión de fin de línea:
-  `git clone --config core.autocrlf=false <URL del repositorio>`. Con la
-  conversión por defecto de Git para Windows, el baseline AI-06/AI-18 cambia de
-  hash y `Doctor` se detiene con un mensaje que indica cómo volver a clonar.
+- Windows: Docker Desktop con contenedores Linux (backend WSL2). El
+  `.gitattributes` de la raíz impide que Git convierta los fines de línea del
+  baseline AI-06/AI-18 (`docs/normative/v0.6/database/*.sql`), cuyo hash
+  verifica `Bootstrap`; un `git clone` normal sirve aunque Git para Windows
+  convierta por defecto (`core.autocrlf=true`). Un clon hecho antes de ese
+  archivo conserva los dos SQL con CRLF aun después de actualizarse, y `Doctor`
+  se detiene con un mensaje que indica cómo volver a clonar. Con el clon ya
+  actualizado basta con volver a extraerlos:
+  `Remove-Item ./docs/normative/v0.6/database/*.sql; git checkout -- ./docs/normative/v0.6/database/`.
 - Los puertos de API (`5080`), Worker (`5081`) y web (`3000`) son fijos;
   `Doctor` y `Start` fallan con un mensaje claro si otro programa los ocupa. Los
   de PostgreSQL, Redis, MinIO y Mailpit se cambian en `deploy/.env.local` (si aún
