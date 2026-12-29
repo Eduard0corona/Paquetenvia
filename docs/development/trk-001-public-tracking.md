@@ -343,6 +343,21 @@ CI conserva ocho jobs y agrega `Validate public tracking`: restore locked,
 frozen install, Chromium, PostgreSQL/PostGIS, Kestrel, Next, Worker/outbox,
 TrackingHub, `.trx` al fallar, diagnósticos redacted y limpieza.
 
+## Actualización X38 y X40: un enlace de seguimiento por montaje (2026-12-29)
+
+Decisiones del owner, literales (preguntas hechas en español el 2026-12-29):
+
+- X38. Pregunta: «Al probar el entorno local, la página de seguimiento mostró «no disponible» en la primera carga hasta pulsar Reintentar. Es una falla de la app: al montarse dos veces (eso pasa en desarrollo) reutiliza una petición ya cancelada. La corrección son unas líneas en el archivo del seguimiento, ya probadas: la página carga a la primera y sus 67 pruebas pasan. ¿La corrijo?». Respuesta: «Corregirla en un PR (Recommended)». Implementada en #419.
+- X40. Pregunta: «¿Agrego esa prueba?», después de explicar que, si dentro de la app se pasa de un enlace de seguimiento a otro sin recargar, la página sigue mostrando el primero; que hoy nada en la app hace esa navegación; que soportarlo bien es un cambio mayor, y que lo barato es una prueba que falle si alguien agrega un enlace así. Respuesta: «Agregar la prueba». Implementada en #421.
+
+Contrato vigente:
+
+- `use-public-tracking.ts` admite un solo enlace por montaje. `PublicTrackingShell` lee el token una vez (inicializador de `useState`) y la base de la API es fija durante la carga de página.
+- Una navegación suave del App Router de `/track/A` a `/track/B` no remonta la página: sigue mostrando la proyección de A y no pide B (reproducido con datos sintéticos en #419). Cambiar `token` o `apiBaseUrl` sin desmontar no reinicia `projection`, `view` ni `lastUpdated`, y las callbacks de tiempo real comparten las referencias del montaje. Este comportamiento no está corregido en tiempo de ejecución.
+- `tracking-soft-navigation-policy.test.ts` (#421) falla si el código de `apps/web/src` navega sin recarga hacia `/track` con `next/link`, `next/form`, `useRouter` (`push`, `replace`, `prefetch`), `redirect`, `permanentRedirect`, `NextResponse.redirect` o `history.pushState`/`replaceState`. Mostrar, copiar o compartir la URL, y un `<a href>` que recarga la página, siguen permitidos.
+- La prueba no detecta URLs calculadas en tiempo de ejecución, métodos sobre objetos, componentes envoltorio que pasan su propia prop a `<Link>` ni un `redirects()` futuro en `next.config.ts`. Por eso no acredita aislamiento frente a cualquier URL.
+- Regla: toda navegación nueva hacia el seguimiento debe ser una carga completa de página y llevar una prueba de navegador. Antes del piloto se evalúa corregir en tiempo de ejecución el cambio de identidad (token o base) con pruebas de navegador.
+
 ## Riesgos, límites y rollback
 
 - El bearer vive en URL/historial; ingress/CDN deben redactar paths.
