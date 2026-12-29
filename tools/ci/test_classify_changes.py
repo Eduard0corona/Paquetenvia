@@ -541,6 +541,14 @@ class FullTriggerTests(unittest.TestCase):
         docs = next(domain for domain in CONFIG["domains"] if domain["name"] == "DOCS")
         self.assertFalse(any(pattern.match(".gitleaks.toml") for pattern in docs["compiled"]))
 
+    def test_gitattributes_forces_full(self):
+        """A .gitattributes rule decides the bytes Git checks out for any tracked file, the pinned baseline included."""
+        for path in (".gitattributes", "apps/web/.gitattributes"):
+            with self.subTest(path=path):
+                plan = classify([path])
+                self.assert_full(plan, "FULL:GIT_ATTRIBUTES")
+                self.assertEqual(["GIT_ATTRIBUTES"], plan["domains"])
+
     def test_unknown_path_forces_full_and_is_reported(self):
         plan = classify(["apps/web/src/newarea/x.ts", "docs/adr/y.md"])
         self.assert_full(plan, "FULL:UNMATCHED_PATHS")

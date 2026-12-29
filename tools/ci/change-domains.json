@@ -257,6 +257,13 @@
       "full": true
     },
     {
+      "name": "GIT_ATTRIBUTES",
+      "patterns": [
+        "**/.gitattributes"
+      ],
+      "full": true
+    },
+    {
       "name": "CI_SELF",
       "patterns": [
         ".github/workflows/ci.yml",
