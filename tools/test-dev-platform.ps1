@@ -208,7 +208,11 @@ function Test-ProcessOwnershipIdentity {
         # Windows records are read by Windows PowerShell, where startTimeUtc stays an ISO-8601 string.
         $windowsPersisted = [pscustomobject]@{ pid = 4242; startTimeUtc = [string]$windowsRecord["startTimeUtc"] }
         Assert-True (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $process -RunningOnWindows) "Windows same StartTime must be owned"
+        # PowerShell 7 reads the persisted ISO-8601 value back as a DateTime; ownership must survive that round trip.
+        $windowsReloaded = ([pscustomobject]$windowsRecord | ConvertTo-Json -Depth 8) | ConvertFrom-Json
+        Assert-True (Test-ProcessIdentityMatch -Record $windowsReloaded -Process $process -RunningOnWindows) "a Windows record reloaded from JSON must be owned"
         $drifted = [pscustomobject]@{ Id = 4242; StartTime = $process.StartTime.AddSeconds(2) }
+        Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsReloaded -Process $drifted -RunningOnWindows)) "a reloaded Windows record beyond tolerance must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $drifted -RunningOnWindows)) "Windows StartTime beyond tolerance must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record ([pscustomobject]@{ pid = 4242 }) -Process $process -RunningOnWindows)) "Windows record without startTimeUtc must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $null -RunningOnWindows)) "a missing process must be unowned"
@@ -291,8 +295,110 @@ function Test-BaselineLineEndingGuard {
     Write-Host "Baseline line-ending checks passed."
 }
 
+. (Join-Path $PSScriptRoot "local-environment.common.ps1")
+foreach ($functionName in @("Read-JsonFile", "Assert-HostEnvironmentVariables", "Test-OwnedProcess",
+        "Assert-StartedHosts", "Wait-Http", "Stop-ProcessTree", "Stop-OwnedProcessRecord")) {
+    . ([scriptblock]::Create((Get-PlatformFunctionText $functionName)))
+}
+
+function Test-HostEnvironmentGuard {
+    $requiredHostVariables = @("AWS_ACCESS_KEY_ID", "ProofStorage__Region", "ProofStorage__Bucket")
+    $path = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-env-" + [Guid]::NewGuid().ToString("N"))
+    try {
+        Set-Content -LiteralPath $path -Value @("AWS_ACCESS_KEY_ID=synthetic-value", "ProofStorage__Region=")
+        $message = $null
+        try { Assert-HostEnvironmentVariables $path } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch 'ProofStorage__Region, ProofStorage__Bucket' -or
+            $message -notmatch '\.env\.example' -or $message -match 'synthetic-value|AWS_ACCESS_KEY_ID') {
+            throw "Host environment guard did not name exactly the missing or empty variables: $message"
+        }
+        Set-Content -LiteralPath $path -Value @("AWS_ACCESS_KEY_ID=a", "ProofStorage__Region=b", "ProofStorage__Bucket=c")
+        Assert-HostEnvironmentVariables $path
+    }
+    finally { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+    Write-Host "Host environment variable checks passed."
+}
+
+function Test-StartupHostVerification {
+    . $processIdentity
+    $runningOnWindows = $env:OS -eq "Windows_NT"
+    $TimeoutSeconds = 60
+    $applicationPorts = @("Api", "Worker", "Web" | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+    $startedProcesses = @{}
+    $pidRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-start-" + [Guid]::NewGuid().ToString("N"))
+    $logRoot = $pidRoot
+    $endpoint = @{ Ready = $true }
+    # Test double: Wait-Http resolves this function before the cmdlet.
+    function Invoke-WebRequest {
+        if (-not $endpoint.Ready) { throw "Synthetic endpoint is not listening." }
+        return [pscustomobject]@{ StatusCode = 200 }
+    }
+    function Start-Double([string] $Command) {
+        $process = Start-Process -FilePath $shellCommand -PassThru -ArgumentList @("-NoProfile", "-Command", "`"$Command`"")
+        $null = $process.Handle
+        return $process
+    }
+    function Write-Record([string] $Name, $Process, $Identity) {
+        $record = [ordered]@{ name = $Name; pid = $Process.Id }
+        $record += $Identity
+        $record["processPath"] = $sleeperPath
+        $record["repositoryRoot"] = $repositoryRoot
+        [pscustomobject]$record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pidRoot "$($Name.ToLowerInvariant()).json")
+    }
+    function Assert-WaitFails([string] $Case, [string] $Pattern) {
+        $message = $null
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        try { Wait-Http "http://127.0.0.1:1/health" "API live" -VerifyHosts } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch $Pattern) { throw "Startup verification regression ($Case): $message" }
+        if ($message -match 'synthetic') { throw "Startup failure exposed log content ($Case)." }
+        if ($watch.Elapsed.TotalSeconds -ge 30) { throw "Startup verification was not immediate ($Case)." }
+    }
+    New-Item -ItemType Directory -Path $pidRoot -Force | Out-Null
+    $sleeper = $null
+    try {
+        $sleeper = Start-Double "Start-Sleep -Seconds 300"
+        $sleeperPath = $sleeper.Path
+        $identity = Get-ProcessIdentityRecord -Process $sleeper -RunningOnWindows:$runningOnWindows
+        $dead = Start-Double "exit 7"
+        if (-not $dead.WaitForExit(60000)) { throw "The synthetic host did not exit." }
+        Set-Content -LiteralPath (Join-Path $logRoot "worker.err.log") -Value @(
+            "Unhandled exception. Host=127.0.0.1;Password='synthetic one';Port=1",
+            "https://storage.invalid/object?X-Amz-Signature=synthetic-two",
+            "Bearer synthetic-three")
+
+        foreach ($name in @("Api", "Worker", "Web")) { Write-Record $name $sleeper $identity }
+        Wait-Http "http://127.0.0.1:1/health" "API live" -VerifyHosts
+
+        $endpoint.Ready = $false
+        Write-Record "Worker" $dead $identity
+        $startedProcesses["Worker"] = $dead
+        Assert-WaitFails "Worker exits while API is pending" 'Worker exited during startup \(exit code 7\)\. See .*worker\.err\.log'
+        $endpoint.Ready = $true
+        Assert-WaitFails "endpoint answers 200 with a dead host" 'Worker exited during startup'
+        Remove-Item -LiteralPath (Join-Path $pidRoot "worker.json")
+        Assert-WaitFails "missing record" 'Worker has no process record'
+
+        $reused = [ordered]@{}
+        if ($runningOnWindows) { $reused["startTimeUtc"] = $sleeper.StartTime.AddHours(-1).ToUniversalTime().ToString("O") }
+        else { $reused["startTimeTicks"] = [long]$identity["startTimeTicks"] - 1000 }
+        Write-Record "Worker" $sleeper $reused
+        Assert-WaitFails "reused PID" 'Worker cannot be verified: PID \d+ is not the process this script started'
+        Stop-OwnedProcessRecord (Read-JsonFile (Join-Path $pidRoot "worker.json"))
+        if ($sleeper.HasExited) { throw "Stop terminated a process it does not own." }
+        Stop-OwnedProcessRecord (Read-JsonFile (Join-Path $pidRoot "api.json"))
+        if (-not $sleeper.WaitForExit(10000)) { throw "Stop did not terminate an owned process reloaded from JSON." }
+    }
+    finally {
+        if ($null -ne $sleeper -and -not $sleeper.HasExited) { $sleeper.Kill() }
+        Remove-Item -LiteralPath $pidRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Startup host verification checks passed."
+}
+
 Test-WindowsArgumentQuoting
 Test-BaselineLineEndingGuard
+Test-HostEnvironmentGuard
+Test-StartupHostVerification
 
 if ($CI) { $Full = $true }
 if ($Full) {

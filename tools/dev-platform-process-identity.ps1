@@ -61,10 +61,16 @@ function Test-ProcessIdentityMatch($Record, $Process, [switch] $RunningOnWindows
     try {
         if ($RunningOnWindows) {
             if ($null -eq $Record.psobject.Properties["startTimeUtc"]) { return $false }
-            $recordedStart = [DateTimeOffset]::Parse(
-                $Record.startTimeUtc,
-                [Globalization.CultureInfo]::InvariantCulture,
-                [Globalization.DateTimeStyles]::RoundtripKind)
+            # ConvertFrom-Json returns a DateTime in PowerShell 7 and a string in Windows PowerShell. Casting that
+            # DateTime back to a string would drop its UTC kind and shift the start time by the local offset.
+            $recordedStart = if ($Record.startTimeUtc -is [DateTime]) {
+                [DateTimeOffset]$Record.startTimeUtc.ToUniversalTime()
+            } else {
+                [DateTimeOffset]::Parse(
+                    $Record.startTimeUtc,
+                    [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::RoundtripKind)
+            }
             $actualStart = [DateTimeOffset]$Process.StartTime.ToUniversalTime()
             return [Math]::Abs(($actualStart - $recordedStart).TotalSeconds) -lt 1
         }

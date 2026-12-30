@@ -99,6 +99,14 @@ así que en un entorno existente no crea el login `paqueteria_local_realtime` ni
 aplica el paso `20261012000100_AddRealtimeDispatcherRole`; sin ellos
 `/health/ready` reporta `realtime_outbox_dispatcher` Unhealthy y `Start` falla.
 
+Un `deploy/.env.local` antiguo no se actualiza solo. Si le faltan variables que
+API y Worker necesitan, `Doctor`, `Bootstrap` y `Start` se detienen e indican
+cuáles copiar de `deploy/.env.example`. Si API, Worker o web terminan durante el
+arranque, o su identidad no puede comprobarse, `Start` falla enseguida e indica
+el proceso, el código de salida si se conoce y la ruta del log; la causa se lee en
+ese archivo, que sólo contiene el último arranque. `-TimeoutSeconds` limita cada
+espera por separado, no el arranque completo.
+
 Abra `http://127.0.0.1:3000/dev`. Active primero **Synthetic dispatcher (MFA)**
 y navegue a Operations. Después vuelva a `/dev`, cambie a **Synthetic own
 driver** y abra Driver PWA. El cambio elimina ambas sesiones en memoria antes de
