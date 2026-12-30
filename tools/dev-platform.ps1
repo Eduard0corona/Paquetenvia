@@ -55,6 +55,8 @@ $requiredHostVariables = @(
     "ProofStorage__Region",
     "ProofStorage__Bucket"
 )
+# Hosts launched by this invocation, kept only to report their exit code.
+$startedProcesses = @{}
 # DBA-001 verifies the SHA-256 of these exact bytes; a CRLF checkout changes them.
 $baselineFiles = @(
     "docs/normative/v0.6/database/AI-06_SCHEMA.sql",
@@ -526,8 +528,8 @@ function Start-OwnedProcess(
         $command = "exec " + ((@($FilePath) + $Arguments | ForEach-Object {
             ConvertTo-PosixShellLiteral $_
         }) -join " ") +
-            " >> " + (ConvertTo-PosixShellLiteral $outputPath) +
-            " 2>> " + (ConvertTo-PosixShellLiteral $errorPath)
+            " > " + (ConvertTo-PosixShellLiteral $outputPath) +
+            " 2> " + (ConvertTo-PosixShellLiteral $errorPath)
         $start = [System.Diagnostics.ProcessStartInfo]::new()
         $start.FileName = "/bin/sh"
         $start.WorkingDirectory = $ProcessWorkingDirectory
@@ -540,6 +542,9 @@ function Start-OwnedProcess(
         Start-Sleep -Milliseconds 100
         $process.Refresh()
     }
+    # Reading Handle now keeps ExitCode available after the process ends on Windows.
+    $null = $process.Handle
+    $startedProcesses[$Name] = $process
     $record = [ordered]@{
         name = $Name
         pid = $process.Id
@@ -629,35 +634,43 @@ function Set-WebListenerOwnership {
     Write-JsonFile $pidPath ([pscustomobject]$record)
 }
 
-function Get-StartupFailureDetail([string] $Name) {
-    $path = Join-Path $logRoot "$($Name.ToLowerInvariant()).err.log"
-    $lines = @(Get-Content -LiteralPath $path -Encoding utf8 -ErrorAction SilentlyContinue |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    # .NET puts the cause on the "Unhandled exception" line; otherwise the last line is the most useful.
-    $detail = $lines | Where-Object { $_ -like "Unhandled exception*" } | Select-Object -Last 1
-    if ($null -eq $detail) { $detail = $lines | Select-Object -Last 1 }
-    if ($null -eq $detail) { $detail = "No error output was written." }
-    $detail = $detail -replace '(?i)(Password|Pwd|Secret|Token)=[^;\s]+', '$1=[redacted]'
-    return "$detail Full log: $path"
-}
-
-function Assert-ApplicationProcessAlive([string] $Name) {
-    $record = Read-JsonFile (Join-Path $pidRoot "$($Name.ToLowerInvariant()).json")
-    if ($null -eq $record) { return }
-    $process = Get-Process -Id $record.pid -ErrorAction SilentlyContinue
-    if ($null -eq $process -or $process.HasExited) {
-        throw "$Name exited during startup. $(Get-StartupFailureDetail $Name)"
+function Assert-StartedHosts {
+    # Every host must still be the process this script recorded. The message carries no log text: stderr can hold
+    # credentials in any format, so the cause stays in the local log file.
+    foreach ($name in @($applicationPorts | ForEach-Object { $_.Name })) {
+        $key = $name.ToLowerInvariant()
+        $record = Read-JsonFile (Join-Path $pidRoot "$key.json")
+        if ($null -eq $record) { throw "$name has no process record; its startup cannot be verified." }
+        $process = Get-Process -Id $record.pid -ErrorAction SilentlyContinue
+        if ($null -eq $process -or $process.HasExited) {
+            $exitCode = "unknown"
+            $started = $startedProcesses[$name]
+            if ($null -ne $started -and $started.Id -eq $record.pid -and $started.HasExited -and $null -ne $started.ExitCode) {
+                $exitCode = $started.ExitCode
+            }
+            throw "$name exited during startup (exit code $exitCode). See $(Join-Path $logRoot "$key.err.log")."
+        }
+        if (-not (Test-OwnedProcess $record $process)) {
+            throw "$name cannot be verified: PID $($record.pid) is not the process this script started. It was not stopped."
+        }
     }
 }
 
-function Wait-Http([string] $Uri, [string] $Label, [string] $ProcessName) {
+function Wait-Http([string] $Uri, [string] $Label, [switch] $VerifyHosts) {
+    # -TimeoutSeconds limits each wait separately, not the whole startup.
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
+        if ($VerifyHosts) { Assert-StartedHosts }
+        $ready = $false
         try {
             $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 5
-            if ($response.StatusCode -eq 200) { return }
+            $ready = $response.StatusCode -eq 200
         } catch { Start-Sleep -Milliseconds 500 }
-        if (-not [string]::IsNullOrWhiteSpace($ProcessName)) { Assert-ApplicationProcessAlive $ProcessName }
+        if ($ready) {
+            # A 200 only counts while the recorded hosts are alive; another program could be answering.
+            if ($VerifyHosts) { Assert-StartedHosts }
+            return
+        }
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     throw "$Label did not become ready at $Uri."
 }
@@ -679,38 +692,39 @@ function Invoke-Start {
     } else { "src/Paqueteria.Worker/bin/Debug/net10.0/Paqueteria.Worker" })
     $node = Get-Command node -ErrorAction Stop
     $nextCli = Join-Path $repositoryRoot "apps/web/node_modules/next/dist/bin/next"
-    Set-HostConfiguration Api
-    $env:ASPNETCORE_URLS = $apiUrl
-    Start-OwnedProcess Api $apiHost @()
-    Set-HostConfiguration Worker
-    $env:ASPNETCORE_URLS = $workerUrl
-    Start-OwnedProcess Worker $workerHost @()
-    Clear-WebSensitiveEnvironment
-    $env:NODE_ENV = "development"
-    $env:PAQUETERIA_DEV_PORTAL_ENABLED = "true"
-    $env:NEXT_PUBLIC_API_BASE_URL = $apiUrl
-    # /ops/orders/new confirms an order only with owner-set acceptance versions (Azure sets them per deployment);
-    # locally the web uses the synthetic versions that FreshOrder and the seed send.
-    $env:PAQUETERIA_TERMS_VERSION = "local-synthetic-v1"
-    $env:PAQUETERIA_PRIVACY_VERSION = "local-synthetic-v1"
-    # The web CSP connect-src must list the signed-upload storage origin.
-    $presignUrl = $env:ProofStorage__PublicPresignUrl
-    $env:PAQUETERIA_CSP_CONNECT_SOURCES = if ([string]::IsNullOrWhiteSpace($presignUrl)) { $null } else {
-        ([Uri]$presignUrl).GetLeftPart([UriPartial]::Authority)
-    }
-    Start-OwnedProcess `
-        -Name Web `
-        -FilePath $node.Path `
-        -Arguments @($nextCli, "dev", "--hostname", "127.0.0.1", "--port", "3000") `
-        -ProcessWorkingDirectory (Join-Path $repositoryRoot "apps/web")
     try {
+        Set-HostConfiguration Api
+        $env:ASPNETCORE_URLS = $apiUrl
+        Start-OwnedProcess Api $apiHost @()
+        Set-HostConfiguration Worker
+        $env:ASPNETCORE_URLS = $workerUrl
+        Start-OwnedProcess Worker $workerHost @()
+        Clear-WebSensitiveEnvironment
+        $env:NODE_ENV = "development"
+        $env:PAQUETERIA_DEV_PORTAL_ENABLED = "true"
+        $env:NEXT_PUBLIC_API_BASE_URL = $apiUrl
+        # /ops/orders/new confirms an order only with owner-set acceptance versions (Azure sets them per deployment);
+        # locally the web uses the synthetic versions that FreshOrder and the seed send.
+        $env:PAQUETERIA_TERMS_VERSION = "local-synthetic-v1"
+        $env:PAQUETERIA_PRIVACY_VERSION = "local-synthetic-v1"
+        # The web CSP connect-src must list the signed-upload storage origin.
+        $presignUrl = $env:ProofStorage__PublicPresignUrl
+        $env:PAQUETERIA_CSP_CONNECT_SOURCES = if ([string]::IsNullOrWhiteSpace($presignUrl)) { $null } else {
+            ([Uri]$presignUrl).GetLeftPart([UriPartial]::Authority)
+        }
+        Start-OwnedProcess `
+            -Name Web `
+            -FilePath $node.Path `
+            -Arguments @($nextCli, "dev", "--hostname", "127.0.0.1", "--port", "3000") `
+            -ProcessWorkingDirectory (Join-Path $repositoryRoot "apps/web")
         Write-Host "Waiting for API, Worker and Web (up to $TimeoutSeconds s per check)..."
-        Wait-Http "$apiUrl/health/live" "API live" Api
-        Wait-Http "$apiUrl/health/ready" "API ready" Api
-        Wait-Http "$workerUrl/health/live" "Worker live" Worker
-        Wait-Http "$workerUrl/health/ready" "Worker ready" Worker
-        Wait-Http "$webUrl/health" "Web" Web
+        Wait-Http "$apiUrl/health/live" "API live" -VerifyHosts
+        Wait-Http "$apiUrl/health/ready" "API ready" -VerifyHosts
+        Wait-Http "$workerUrl/health/live" "Worker live" -VerifyHosts
+        Wait-Http "$workerUrl/health/ready" "Worker ready" -VerifyHosts
+        Wait-Http "$webUrl/health" "Web" -VerifyHosts
         Set-WebListenerOwnership
+        Assert-StartedHosts
     }
     catch {
         Write-Host "Startup failed. Inspect $logRoot/api.err.log, worker.err.log or web.err.log."

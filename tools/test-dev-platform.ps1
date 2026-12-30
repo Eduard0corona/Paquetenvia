@@ -296,8 +296,8 @@ function Test-BaselineLineEndingGuard {
 }
 
 . (Join-Path $PSScriptRoot "local-environment.common.ps1")
-foreach ($functionName in @("Read-JsonFile", "Assert-HostEnvironmentVariables", "Get-StartupFailureDetail",
-        "Assert-ApplicationProcessAlive", "Wait-Http")) {
+foreach ($functionName in @("Read-JsonFile", "Assert-HostEnvironmentVariables", "Test-OwnedProcess",
+        "Assert-StartedHosts", "Wait-Http", "Stop-ProcessTree", "Stop-OwnedProcessRecord")) {
     . ([scriptblock]::Create((Get-PlatformFunctionText $functionName)))
 }
 
@@ -319,39 +319,86 @@ function Test-HostEnvironmentGuard {
     Write-Host "Host environment variable checks passed."
 }
 
-function Test-StartupFailsFast {
+function Test-StartupHostVerification {
+    . $processIdentity
+    $runningOnWindows = $env:OS -eq "Windows_NT"
     $TimeoutSeconds = 60
+    $applicationPorts = @("Api", "Worker", "Web" | ForEach-Object { [pscustomobject]@{ Name = $_ } })
+    $startedProcesses = @{}
     $pidRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-start-" + [Guid]::NewGuid().ToString("N"))
     $logRoot = $pidRoot
-    New-Item -ItemType Directory -Path $pidRoot -Force | Out-Null
-    try {
-        $process = Start-Process -FilePath $shellCommand -Wait -PassThru -ArgumentList @("-NoProfile", "-Command", "exit")
-        [pscustomobject]@{ name = "Api"; pid = $process.Id } | ConvertTo-Json |
-            Set-Content -LiteralPath (Join-Path $pidRoot "api.json")
-        Set-Content -LiteralPath (Join-Path $logRoot "api.err.log") -Value @(
-            "Unhandled exception. Synthetic: Host=127.0.0.1;Password=synthetic-value;Port=1", "   at Program.Main()")
-        $port = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
-        $port.Start(); $closedPort = $port.LocalEndpoint.Port; $port.Stop()
+    $endpoint = @{ Ready = $true }
+    # Test double: Wait-Http resolves this function before the cmdlet.
+    function Invoke-WebRequest {
+        if (-not $endpoint.Ready) { throw "Synthetic endpoint is not listening." }
+        return [pscustomobject]@{ StatusCode = 200 }
+    }
+    function Start-Double([string] $Command) {
+        $process = Start-Process -FilePath $shellCommand -PassThru -ArgumentList @("-NoProfile", "-Command", "`"$Command`"")
+        $null = $process.Handle
+        return $process
+    }
+    function Write-Record([string] $Name, $Process, $Identity) {
+        $record = [ordered]@{ name = $Name; pid = $Process.Id }
+        $record += $Identity
+        $record["processPath"] = $sleeperPath
+        $record["repositoryRoot"] = $repositoryRoot
+        [pscustomobject]$record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pidRoot "$($Name.ToLowerInvariant()).json")
+    }
+    function Assert-WaitFails([string] $Case, [string] $Pattern) {
         $message = $null
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        try { Wait-Http "http://127.0.0.1:$closedPort/health" "API live" Api } catch { $message = $_.Exception.Message }
-        if ($null -eq $message -or $message -notmatch 'Api exited during startup' -or
-            $message -notmatch 'Unhandled exception\. Synthetic' -or $message -notmatch 'api\.err\.log') {
-            throw "Startup wait did not report the exited process: $message"
-        }
-        if ($message -match 'synthetic-value') { throw "Startup failure detail exposed a password." }
-        if ($watch.Elapsed.TotalSeconds -ge 30) { throw "Startup wait did not fail fast ($($watch.Elapsed.TotalSeconds) s)." }
-        [pscustomobject]@{ name = "Api"; pid = $PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pidRoot "api.json")
-        Assert-ApplicationProcessAlive Api
+        try { Wait-Http "http://127.0.0.1:1/health" "API live" -VerifyHosts } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch $Pattern) { throw "Startup verification regression ($Case): $message" }
+        if ($message -match 'synthetic') { throw "Startup failure exposed log content ($Case)." }
+        if ($watch.Elapsed.TotalSeconds -ge 30) { throw "Startup verification was not immediate ($Case)." }
     }
-    finally { Remove-Item -LiteralPath $pidRoot -Recurse -Force -ErrorAction SilentlyContinue }
-    Write-Host "Startup fail-fast checks passed."
+    New-Item -ItemType Directory -Path $pidRoot -Force | Out-Null
+    $sleeper = $null
+    try {
+        $sleeper = Start-Double "Start-Sleep -Seconds 300"
+        $sleeperPath = $sleeper.Path
+        $identity = Get-ProcessIdentityRecord -Process $sleeper -RunningOnWindows:$runningOnWindows
+        $dead = Start-Double "exit 7"
+        if (-not $dead.WaitForExit(60000)) { throw "The synthetic host did not exit." }
+        Set-Content -LiteralPath (Join-Path $logRoot "worker.err.log") -Value @(
+            "Unhandled exception. Host=127.0.0.1;Password='synthetic one';Port=1",
+            "https://storage.invalid/object?X-Amz-Signature=synthetic-two",
+            "Bearer synthetic-three")
+
+        foreach ($name in @("Api", "Worker", "Web")) { Write-Record $name $sleeper $identity }
+        Wait-Http "http://127.0.0.1:1/health" "API live" -VerifyHosts
+
+        $endpoint.Ready = $false
+        Write-Record "Worker" $dead $identity
+        $startedProcesses["Worker"] = $dead
+        Assert-WaitFails "Worker exits while API is pending" 'Worker exited during startup \(exit code 7\)\. See .*worker\.err\.log'
+        $endpoint.Ready = $true
+        Assert-WaitFails "endpoint answers 200 with a dead host" 'Worker exited during startup'
+        Remove-Item -LiteralPath (Join-Path $pidRoot "worker.json")
+        Assert-WaitFails "missing record" 'Worker has no process record'
+
+        $reused = [ordered]@{}
+        if ($runningOnWindows) { $reused["startTimeUtc"] = $sleeper.StartTime.AddHours(-1).ToUniversalTime().ToString("O") }
+        else { $reused["startTimeTicks"] = [long]$identity["startTimeTicks"] - 1000 }
+        Write-Record "Worker" $sleeper $reused
+        Assert-WaitFails "reused PID" 'Worker cannot be verified: PID \d+ is not the process this script started'
+        Stop-OwnedProcessRecord (Read-JsonFile (Join-Path $pidRoot "worker.json"))
+        if ($sleeper.HasExited) { throw "Stop terminated a process it does not own." }
+        Stop-OwnedProcessRecord (Read-JsonFile (Join-Path $pidRoot "api.json"))
+        if (-not $sleeper.WaitForExit(10000)) { throw "Stop did not terminate an owned process reloaded from JSON." }
+    }
+    finally {
+        if ($null -ne $sleeper -and -not $sleeper.HasExited) { $sleeper.Kill() }
+        Remove-Item -LiteralPath $pidRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Startup host verification checks passed."
 }
 
 Test-WindowsArgumentQuoting
 Test-BaselineLineEndingGuard
 Test-HostEnvironmentGuard
-Test-StartupFailsFast
+Test-StartupHostVerification
 
 if ($CI) { $Full = $true }
 if ($Full) {
