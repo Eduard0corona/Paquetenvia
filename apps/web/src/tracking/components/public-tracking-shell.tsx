@@ -1,7 +1,7 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { clientApiBaseUrl } from "../../lib/api-base-url";
-import { useState } from "react";
 import {
   publicTrackingHeading,
   resolvePublicTrackingBrand,
@@ -32,14 +32,7 @@ export interface PublicTrackingShellProps {
 export function PublicTrackingShell({
   privacyNoticeUrl,
 }: Readonly<PublicTrackingShellProps>) {
-  // Read once per mount (usePublicTracking's contract). A soft navigation to
-  // another /track URL would keep this token: link tracking pages with a full
-  // page load (tracking-soft-navigation-policy.test.ts guards it).
-  const [token] = useState<string | null | undefined>(() => {
-    if (typeof window === "undefined") return undefined;
-    const route = parsePublicTrackingPathname(window.location.pathname);
-    return route.kind === "tracking" ? route.token : null;
-  });
+  const token = useAddressToken();
   const apiBaseUrl = clientApiBaseUrl();
   const state = usePublicTracking(
     token ?? null,
@@ -172,6 +165,22 @@ export function PublicTrackingShell({
       </article>
     </main>
   );
+}
+
+/**
+ * The token of the address the browser shows, read on the client only, so the
+ * server render of the generic /track shell never holds it (`undefined` there:
+ * the loading view). `usePathname` follows App Router soft navigations, so going
+ * from /track/A to /track/B gives B and usePublicTracking switches links (X41).
+ * `window.location` is not read during render: the router updates the history
+ * only after it commits the new address. Anything but a canonical tracking path
+ * is `null`, the uniform not-found view without a request.
+ */
+function useAddressToken(): string | null | undefined {
+  const pathname = usePathname();
+  if (typeof window === "undefined") return undefined;
+  const route = parsePublicTrackingPathname(pathname);
+  return route.kind === "tracking" ? route.token : null;
 }
 
 /**

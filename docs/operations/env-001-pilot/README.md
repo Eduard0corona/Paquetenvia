@@ -1703,6 +1703,10 @@ The AZR-001 guards only glob `deploy/azure/*` and never read `deploy/azure/pilot
 
 **Unverified until the first real deployment:**
 
+- Public tracking token in logs (X42, `docs/development/trk-001-public-tracking.md`): the `/track/<token>` HTML and
+  Next's RSC navigation responses carry the token inside Next's internal router payload, which the owner accepted.
+  On the first deployment, check that neither the Container Apps ingress nor the API logs (`ContainerAppConsoleLogs_CL`,
+  Application Insights requests) keep a `/track/<token>` path or a `token` query value.
 - ARM-level acceptance of every property: the Defender settings API `2025-01-01`, route
   `customDomains` with `bindingType: Auto`, and HTTP validation of the apex managed certificate on a
   route.
