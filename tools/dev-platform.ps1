@@ -46,6 +46,15 @@ $applicationPorts = @(
     [pscustomobject]@{ Name = "Worker"; Port = 5081 },
     [pscustomobject]@{ Name = "Web"; Port = 3000 }
 )
+# Set-HostConfiguration reads these from the environment file; the API and the Worker exit at startup without them.
+$requiredHostVariables = @(
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "ProofStorage__ServiceUrl",
+    "ProofStorage__PublicPresignUrl",
+    "ProofStorage__Region",
+    "ProofStorage__Bucket"
+)
 # DBA-001 verifies the SHA-256 of these exact bytes; a CRLF checkout changes them.
 $baselineFiles = @(
     "docs/normative/v0.6/database/AI-06_SCHEMA.sql",
@@ -131,6 +140,16 @@ function Ensure-EnvironmentFile {
             throw "Environment file not found: $resolvedEnvironmentFile"
         }
         Copy-Item -LiteralPath $environmentExample -Destination $resolvedEnvironmentFile
+    }
+}
+
+function Assert-HostEnvironmentVariables([string] $Path) {
+    # An environment file copied from an older .env.example is never updated, so name what it lacks (never values).
+    $environment = Read-LocalEnvironmentFile -Path $Path
+    $missing = @($requiredHostVariables | Where-Object { [string]::IsNullOrWhiteSpace($environment[$_]) })
+    if ($missing.Count -gt 0) {
+        throw ("$Path lacks a value for: $($missing -join ', '). Copy those entries from deploy/.env.example " +
+            "(ProofStorage__Bucket must equal your MINIO_BUCKET) and retry.")
     }
 }
 
@@ -295,6 +314,7 @@ function Invoke-Doctor {
         Write-Host "deploy/.env.local does not exist yet; Doctor checks deploy/.env.example, which Bootstrap copies to deploy/.env.local."
         $doctorEnvironmentFile = $environmentExample
     }
+    Assert-HostEnvironmentVariables $doctorEnvironmentFile
     Assert-DockerAvailable
     $context = Get-LocalEnvironmentContext `
         -ComposeFile (Join-Path $repositoryRoot "deploy/docker-compose.yml") `
@@ -609,13 +629,35 @@ function Set-WebListenerOwnership {
     Write-JsonFile $pidPath ([pscustomobject]$record)
 }
 
-function Wait-Http([string] $Uri, [string] $Label) {
+function Get-StartupFailureDetail([string] $Name) {
+    $path = Join-Path $logRoot "$($Name.ToLowerInvariant()).err.log"
+    $lines = @(Get-Content -LiteralPath $path -Encoding utf8 -ErrorAction SilentlyContinue |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    # .NET puts the cause on the "Unhandled exception" line; otherwise the last line is the most useful.
+    $detail = $lines | Where-Object { $_ -like "Unhandled exception*" } | Select-Object -Last 1
+    if ($null -eq $detail) { $detail = $lines | Select-Object -Last 1 }
+    if ($null -eq $detail) { $detail = "No error output was written." }
+    $detail = $detail -replace '(?i)(Password|Pwd|Secret|Token)=[^;\s]+', '$1=[redacted]'
+    return "$detail Full log: $path"
+}
+
+function Assert-ApplicationProcessAlive([string] $Name) {
+    $record = Read-JsonFile (Join-Path $pidRoot "$($Name.ToLowerInvariant()).json")
+    if ($null -eq $record) { return }
+    $process = Get-Process -Id $record.pid -ErrorAction SilentlyContinue
+    if ($null -eq $process -or $process.HasExited) {
+        throw "$Name exited during startup. $(Get-StartupFailureDetail $Name)"
+    }
+}
+
+function Wait-Http([string] $Uri, [string] $Label, [string] $ProcessName) {
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         try {
             $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 5
             if ($response.StatusCode -eq 200) { return }
         } catch { Start-Sleep -Milliseconds 500 }
+        if (-not [string]::IsNullOrWhiteSpace($ProcessName)) { Assert-ApplicationProcessAlive $ProcessName }
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     throw "$Label did not become ready at $Uri."
 }
@@ -623,6 +665,8 @@ function Wait-Http([string] $Uri, [string] $Label) {
 function Invoke-Start {
     if (-not (Test-Path $accessPath)) { Invoke-Bootstrap }
     Ensure-Directories
+    Ensure-EnvironmentFile
+    Assert-HostEnvironmentVariables $resolvedEnvironmentFile
     $apiProject = Join-Path $repositoryRoot "src/Paqueteria.Api/Paqueteria.Api.csproj"
     $workerProject = Join-Path $repositoryRoot "src/Paqueteria.Worker/Paqueteria.Worker.csproj"
     Invoke-Checked $dotnetCommand @("build", $apiProject, "--no-restore", "--configuration", "Debug")
@@ -660,15 +704,17 @@ function Invoke-Start {
         -Arguments @($nextCli, "dev", "--hostname", "127.0.0.1", "--port", "3000") `
         -ProcessWorkingDirectory (Join-Path $repositoryRoot "apps/web")
     try {
-        Wait-Http "$apiUrl/health/live" "API live"
-        Wait-Http "$apiUrl/health/ready" "API ready"
-        Wait-Http "$workerUrl/health/live" "Worker live"
-        Wait-Http "$workerUrl/health/ready" "Worker ready"
-        Wait-Http "$webUrl/health" "Web"
+        Write-Host "Waiting for API, Worker and Web (up to $TimeoutSeconds s per check)..."
+        Wait-Http "$apiUrl/health/live" "API live" Api
+        Wait-Http "$apiUrl/health/ready" "API ready" Api
+        Wait-Http "$workerUrl/health/live" "Worker live" Worker
+        Wait-Http "$workerUrl/health/ready" "Worker ready" Worker
+        Wait-Http "$webUrl/health" "Web" Web
         Set-WebListenerOwnership
     }
     catch {
         Write-Host "Startup failed. Inspect $logRoot/api.err.log, worker.err.log or web.err.log."
+        Write-Host "Processes that did start keep running; use Stop to close them."
         throw
     }
     Write-Host "Paquetenvia local ready"

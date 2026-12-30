@@ -208,7 +208,11 @@ function Test-ProcessOwnershipIdentity {
         # Windows records are read by Windows PowerShell, where startTimeUtc stays an ISO-8601 string.
         $windowsPersisted = [pscustomobject]@{ pid = 4242; startTimeUtc = [string]$windowsRecord["startTimeUtc"] }
         Assert-True (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $process -RunningOnWindows) "Windows same StartTime must be owned"
+        # PowerShell 7 reads the persisted ISO-8601 value back as a DateTime; ownership must survive that round trip.
+        $windowsReloaded = ([pscustomobject]$windowsRecord | ConvertTo-Json -Depth 8) | ConvertFrom-Json
+        Assert-True (Test-ProcessIdentityMatch -Record $windowsReloaded -Process $process -RunningOnWindows) "a Windows record reloaded from JSON must be owned"
         $drifted = [pscustomobject]@{ Id = 4242; StartTime = $process.StartTime.AddSeconds(2) }
+        Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsReloaded -Process $drifted -RunningOnWindows)) "a reloaded Windows record beyond tolerance must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $drifted -RunningOnWindows)) "Windows StartTime beyond tolerance must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record ([pscustomobject]@{ pid = 4242 }) -Process $process -RunningOnWindows)) "Windows record without startTimeUtc must be unowned"
         Assert-True (-not (Test-ProcessIdentityMatch -Record $windowsPersisted -Process $null -RunningOnWindows)) "a missing process must be unowned"
@@ -291,8 +295,63 @@ function Test-BaselineLineEndingGuard {
     Write-Host "Baseline line-ending checks passed."
 }
 
+. (Join-Path $PSScriptRoot "local-environment.common.ps1")
+foreach ($functionName in @("Read-JsonFile", "Assert-HostEnvironmentVariables", "Get-StartupFailureDetail",
+        "Assert-ApplicationProcessAlive", "Wait-Http")) {
+    . ([scriptblock]::Create((Get-PlatformFunctionText $functionName)))
+}
+
+function Test-HostEnvironmentGuard {
+    $requiredHostVariables = @("AWS_ACCESS_KEY_ID", "ProofStorage__Region", "ProofStorage__Bucket")
+    $path = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-env-" + [Guid]::NewGuid().ToString("N"))
+    try {
+        Set-Content -LiteralPath $path -Value @("AWS_ACCESS_KEY_ID=synthetic-value", "ProofStorage__Region=")
+        $message = $null
+        try { Assert-HostEnvironmentVariables $path } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch 'ProofStorage__Region, ProofStorage__Bucket' -or
+            $message -notmatch '\.env\.example' -or $message -match 'synthetic-value|AWS_ACCESS_KEY_ID') {
+            throw "Host environment guard did not name exactly the missing or empty variables: $message"
+        }
+        Set-Content -LiteralPath $path -Value @("AWS_ACCESS_KEY_ID=a", "ProofStorage__Region=b", "ProofStorage__Bucket=c")
+        Assert-HostEnvironmentVariables $path
+    }
+    finally { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
+    Write-Host "Host environment variable checks passed."
+}
+
+function Test-StartupFailsFast {
+    $TimeoutSeconds = 60
+    $pidRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("dev-platform-start-" + [Guid]::NewGuid().ToString("N"))
+    $logRoot = $pidRoot
+    New-Item -ItemType Directory -Path $pidRoot -Force | Out-Null
+    try {
+        $process = Start-Process -FilePath $shellCommand -Wait -PassThru -ArgumentList @("-NoProfile", "-Command", "exit")
+        [pscustomobject]@{ name = "Api"; pid = $process.Id } | ConvertTo-Json |
+            Set-Content -LiteralPath (Join-Path $pidRoot "api.json")
+        Set-Content -LiteralPath (Join-Path $logRoot "api.err.log") -Value @(
+            "Unhandled exception. Synthetic: Host=127.0.0.1;Password=synthetic-value;Port=1", "   at Program.Main()")
+        $port = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $port.Start(); $closedPort = $port.LocalEndpoint.Port; $port.Stop()
+        $message = $null
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        try { Wait-Http "http://127.0.0.1:$closedPort/health" "API live" Api } catch { $message = $_.Exception.Message }
+        if ($null -eq $message -or $message -notmatch 'Api exited during startup' -or
+            $message -notmatch 'Unhandled exception\. Synthetic' -or $message -notmatch 'api\.err\.log') {
+            throw "Startup wait did not report the exited process: $message"
+        }
+        if ($message -match 'synthetic-value') { throw "Startup failure detail exposed a password." }
+        if ($watch.Elapsed.TotalSeconds -ge 30) { throw "Startup wait did not fail fast ($($watch.Elapsed.TotalSeconds) s)." }
+        [pscustomobject]@{ name = "Api"; pid = $PID } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $pidRoot "api.json")
+        Assert-ApplicationProcessAlive Api
+    }
+    finally { Remove-Item -LiteralPath $pidRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "Startup fail-fast checks passed."
+}
+
 Test-WindowsArgumentQuoting
 Test-BaselineLineEndingGuard
+Test-HostEnvironmentGuard
+Test-StartupFailsFast
 
 if ($CI) { $Full = $true }
 if ($Full) {
